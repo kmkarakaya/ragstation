@@ -15,9 +15,34 @@ import {
 } from "../embeddings/index.js";
 import { describeEmbeddingReadiness } from "../readiness.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
-import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
+import { activeVectorStoreId, desiredVectorStoreId, normalizeEmbeddingServiceId } from "../collections/indexState.js";
+import { FALLBACK_EMBEDDING_DEFAULT, INSTALL_VECTOR_STORE_ACTION, type EmbeddingDefault } from "../collections/defaults.js";
 import { recommendedActionFor, unique } from "../readiness.js";
 import { HttpError } from "./errors.js";
+import { describeVectorStore, describeVectorStores, vectorStoresFor } from "../vectorstores/resolver.js";
+import { LEGACY_VECTOR_STORE_ID } from "../vectorstores/settings.js";
+import type { VectorStoreResolver } from "../vectorstores/types.js";
+
+/**
+ * A collection may only use an installed store: any other id is refused with 422 VECTOR_STORE_NOT_INSTALLED (the
+ * request is well-formed, the server just does not have that store), listing the installed ones. While there is no
+ * store at all (a new install before the setup page is done): 409 NO_VECTOR_STORE.
+ */
+export function assertVectorStoreInstalled(vectorStores: VectorStoreResolver, vectorStoreId: string): void {
+  if (describeVectorStore(vectorStores, vectorStoreId)) return;
+  const installed = describeVectorStores(vectorStores).map((store) => store.id);
+  if (installed.length === 0) {
+    throw new HttpError(409, "NO_VECTOR_STORE", `No vector database is installed on this server yet. ${INSTALL_VECTOR_STORE_ACTION}`, {
+      recommendedActions: [INSTALL_VECTOR_STORE_ACTION],
+    });
+  }
+  throw new HttpError(
+    422,
+    "VECTOR_STORE_NOT_INSTALLED",
+    `Vector store "${vectorStoreId}" is not installed on this server; choose one of: ${installed.join(", ")} (GET /v1/admin/vector-stores).`,
+    { vectorStoreId, installedVectorStores: installed },
+  );
+}
 
 export type CollectionValidationIssue = {
   code: string;
@@ -56,6 +81,10 @@ export type CollectionValidationDraft = {
   sourceFolder?: string | null;
   /** openai-compatible: the embedding service (null/undefined = none chosen). */
   embeddingServiceId?: string | null;
+  /** The store the next re-index builds in (default "chroma"). */
+  vectorStoreId?: string;
+  /** The store the active index is in. */
+  activeVectorStoreId?: string;
   chunkSize: number;
   chunkOverlap: number;
   retrievalK: number;
@@ -74,6 +103,7 @@ export type CollectionValidationDraft = {
 
 export type CollectionValidationHealthChecks = {
   checkChromaHealth?: typeof checkChromaHealth;
+  checkVectorStoreHealth?: typeof checkChromaHealth;
   checkEmbeddingTarget?: typeof checkEmbeddingTarget;
 };
 
@@ -111,6 +141,8 @@ const REINDEX_FIELDS = new Set([
   "embeddingModel",
   "embeddingServiceId",
   "sourceFolder",
+  // A move to another store takes effect with the next re-index (which copies the stored vectors over).
+  "vectorStoreId",
 ]);
 
 const EMBEDDING_FIELDS = new Set([
@@ -137,6 +169,7 @@ const VALIDATION_FIELD_ORDER = [
   "embeddingProvider",
   "embeddingModel",
   "embeddingServiceId",
+  "vectorStoreId",
 ];
 
 function buildImpact(draft: CollectionValidationDraft): CollectionValidationImpact {
@@ -189,15 +222,19 @@ function hasChangedField(draft: CollectionValidationDraft, fields: Set<string>):
   return draft.changedFields.some((field) => fields.has(field));
 }
 
+/**
+ * A create request with the server's defaults filled in. `embeddingDefault` is the tenant's default embedding
+ * (resolveCollectionDefaults: the setup wizard's or Settings' choice, else the built-in model).
+ */
 export function buildCreateCollectionInput(
   input: Partial<CreateCollectionInput>,
   runtimeConfig: ResolvedConfig,
+  embeddingDefault: EmbeddingDefault = FALLBACK_EMBEDDING_DEFAULT,
 ): CreateCollectionInput {
   // The collection's documents are uploaded into its own folder (data/collections/<id>) once it exists.
   return {
     displayName: input.displayName as string,
     description: input.description,
-    embeddingServiceId: input.embeddingServiceId,
     systemPrompt: input.systemPrompt,
     rerankModel: input.rerankModel,
     rerankCandidates: input.rerankCandidates,
@@ -206,28 +243,36 @@ export function buildCreateCollectionInput(
     keywordWeight: input.keywordWeight,
     neighbourPassages: input.neighbourPassages ?? runtimeConfig.collectionDefaults.neighbourPassages,
     neighbourWindow: input.neighbourWindow,
+    // Not named: the first installed store (the routes pass the tenant's default store explicitly).
+    vectorStoreId: input.vectorStoreId || runtimeConfig.vectorStores?.[0]?.id || LEGACY_VECTOR_STORE_ID,
     distanceMetric: input.distanceMetric ?? runtimeConfig.collectionDefaults.distanceMetric,
     chunkSize: input.chunkSize ?? runtimeConfig.collectionDefaults.chunkSize,
     chunkOverlap: input.chunkOverlap ?? runtimeConfig.collectionDefaults.chunkOverlap,
     retrievalK: input.retrievalK ?? runtimeConfig.collectionDefaults.retrievalK,
     retrievalDistanceThreshold:
       input.retrievalDistanceThreshold ?? runtimeConfig.collectionDefaults.retrievalDistanceThreshold,
-    ...defaultEmbeddingForCreate(input),
+    ...defaultEmbeddingForCreate(input, embeddingDefault),
   };
 }
 
 /**
- * A new collection that names no provider uses the built-in model. With openai-compatible the model must be given
- * (it depends on the chosen embedding service).
+ * The embedding of a new collection. A request that names no provider gets the default's provider. The default's
+ * model (and, for openai-compatible, its service) fill in what the request leaves out, as long as the request does
+ * not pick another provider or service. Otherwise the built-in provider falls back to its default model, and
+ * openai-compatible needs the model in the request (it depends on the chosen embedding service).
  */
 function defaultEmbeddingForCreate(
   input: Partial<CreateCollectionInput>,
-): { embeddingProvider: EmbeddingProvider; embeddingModel: string } {
-  const provider = input.embeddingProvider ?? "builtin";
-  if (input.embeddingModel) {
-    return { embeddingProvider: provider, embeddingModel: input.embeddingModel };
-  }
-  return { embeddingProvider: provider, embeddingModel: provider === "builtin" ? DEFAULT_BUILTIN_EMBEDDING_MODEL : "" };
+  embeddingDefault: EmbeddingDefault,
+): { embeddingProvider: EmbeddingProvider; embeddingModel: string; embeddingServiceId?: string } {
+  const provider = input.embeddingProvider ?? embeddingDefault.provider;
+  const followsDefault = provider === embeddingDefault.provider
+    && (provider !== "openai-compatible" || !input.embeddingServiceId || input.embeddingServiceId === embeddingDefault.serviceId);
+  const embeddingServiceId = input.embeddingServiceId
+    ?? (provider === "openai-compatible" && followsDefault ? embeddingDefault.serviceId ?? undefined : undefined);
+  const embeddingModel = input.embeddingModel
+    || (followsDefault ? embeddingDefault.model : provider === "builtin" ? DEFAULT_BUILTIN_EMBEDDING_MODEL : "");
+  return { embeddingProvider: provider, embeddingModel, ...(embeddingServiceId ? { embeddingServiceId } : {}) };
 }
 
 export function buildCreateValidationDraft(
@@ -251,6 +296,7 @@ export function buildCreateValidationDraft(
     embeddingProvider: input.embeddingProvider ?? "builtin",
     embeddingModel: input.embeddingModel,
     embeddingServiceId: input.embeddingServiceId ?? null,
+    vectorStoreId: input.vectorStoreId || LEGACY_VECTOR_STORE_ID,
     chunkSize: input.chunkSize,
     chunkOverlap: input.chunkOverlap,
     retrievalK: input.retrievalK,
@@ -298,6 +344,9 @@ function buildChangedFields(collection: RagCollection, patch: UpdateCollectionPa
       changed.push("embeddingServiceId");
     }
   }
+  if (patch.vectorStoreId !== undefined && patch.vectorStoreId !== desiredVectorStoreId(collection)) {
+    changed.push("vectorStoreId");
+  }
 
   return changed;
 }
@@ -334,6 +383,8 @@ export function buildUpdateValidationDraft(
     embeddingProvider: patch.embeddingProvider ?? collection.embeddingProvider,
     embeddingModel: patch.embeddingModel ?? collection.embeddingModel,
     embeddingServiceId: patch.embeddingServiceId !== undefined ? patch.embeddingServiceId : collection.embeddingServiceId ?? null,
+    vectorStoreId: patch.vectorStoreId ?? desiredVectorStoreId(collection),
+    activeVectorStoreId: activeVectorStoreId(collection) ?? undefined,
     chunkSize: patch.chunkSize ?? collection.chunkSize,
     chunkOverlap: patch.chunkOverlap ?? collection.chunkOverlap,
     retrievalK: patch.retrievalK ?? collection.retrievalK,
@@ -399,9 +450,20 @@ export async function validateCollectionDraft(
   registry?: CollectionRegistry,
   context?: RequestContext,
   healthChecks: CollectionValidationHealthChecks = {},
+  vectorStores?: VectorStoreResolver,
 ): Promise<CollectionValidationResult> {
   const blockers: CollectionValidationIssue[] = [];
   const warnings: CollectionValidationIssue[] = [];
+  const stores = vectorStoresFor(runtimeConfig, vectorStores);
+  // The store the next re-index builds in, and the one the active index is read from (installed ones only).
+  const targetStoreId = draft.vectorStoreId || LEGACY_VECTOR_STORE_ID;
+  const targetStore = describeVectorStore(stores, targetStoreId);
+  const activeStore = draft.activePhysicalCollection
+    ? describeVectorStore(stores, draft.activeVectorStoreId || LEGACY_VECTOR_STORE_ID)
+    : null;
+  const healthCheckFor = (kind: string) => (kind === "chroma"
+    ? healthChecks.checkChromaHealth ?? checkChromaHealth
+    : healthChecks.checkVectorStoreHealth ?? checkChromaHealth);
   const hasAnyChanges = draft.changedFields.length > 0;
   const requiresReindexChecks = draft.mode === "create" || !hasAnyChanges || hasChangedField(draft, REINDEX_FIELDS);
   const requiresEmbeddingChecks = draft.mode === "create" || !hasAnyChanges || hasChangedField(draft, EMBEDDING_FIELDS);
@@ -427,8 +489,8 @@ export async function validateCollectionDraft(
         target: { provider: draft.embeddingProvider, model: draft.embeddingModel, serviceId: draft.embeddingServiceId },
       }).then((target) => (healthChecks.checkEmbeddingTarget ?? checkEmbeddingTarget)(runtimeConfig, target))
       : Promise.resolve(null),
-    requiresChromaChecks
-      ? (healthChecks.checkChromaHealth ?? checkChromaHealth)(runtimeConfig).catch((error) => ({
+    requiresChromaChecks && targetStore
+      ? healthCheckFor(targetStore.kind)(runtimeConfig, { store: stores.get(targetStore.id) }).catch((error) => ({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
         details: {
@@ -436,9 +498,10 @@ export async function validateCollectionDraft(
         },
       }))
       : Promise.resolve(null),
-    requiresChromaChecks && draft.activePhysicalCollection
-      ? (healthChecks.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, {
+    requiresChromaChecks && draft.activePhysicalCollection && activeStore
+      ? healthCheckFor(activeStore.kind)(runtimeConfig, {
         collectionName: draft.activePhysicalCollection,
+        store: stores.get(activeStore.id),
       }).catch((error) => ({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
@@ -473,17 +536,27 @@ export async function validateCollectionDraft(
     }
   }
 
-  if (chromaResult) {
+  if (requiresChromaChecks && !targetStore) {
+    blockers.push(makeIssue(
+      "VECTOR_STORE_NOT_INSTALLED",
+      `Vector store "${targetStoreId}" is not installed on this server.`,
+      runtimeConfig,
+    ));
+  }
+
+  if (chromaResult && targetStore) {
     if (!chromaResult.ok) {
+      const where = targetStore.location ? ` at ${targetStore.location}` : "";
       blockers.push(makeIssue(
-        "CHROMA_UNREACHABLE",
-        `Chroma is not reachable at ${runtimeConfig.chromaUrl}. ${chromaResult.error ?? ""}`.trim(),
+        targetStore.kind === "chroma" ? "CHROMA_UNREACHABLE" : "VECTOR_STORE_UNREACHABLE",
+        `${targetStore.label} is not reachable${where}. ${chromaResult.error ?? ""}`.trim(),
         runtimeConfig,
       ));
     }
   }
 
-  if (draft.activePhysicalCollection && activePhysicalResult && chromaResult?.ok) {
+  // (In the target store, an unreachable store is already a blocker above; another store's index is checked alone.)
+  if (draft.activePhysicalCollection && activePhysicalResult && (activeStore?.id !== targetStore?.id || chromaResult?.ok)) {
     const readable = activePhysicalResult?.details?.collectionReadable === true;
     if (!readable) {
       warnings.push(makeIssue(

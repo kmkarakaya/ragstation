@@ -93,6 +93,68 @@
     color: #475569;
 }
 
+/* The one-time setup wizard looks like the sign-in page; its lists can be long, so the page scrolls. */
+.setup-wizard-shell {
+    height: 100vh;
+    overflow-y: auto;
+    align-items: flex-start;
+}
+
+.setup-wizard__content {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 560px);
+    margin: auto 0;
+}
+
+/* The setup stepper: a number or a check mark and the step's name; only steps already reached can be clicked. */
+.setup-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    padding: 0.25rem 0.25rem;
+    color: #475569;
+    text-align: left;
+}
+
+.setup-step:disabled {
+    cursor: default;
+}
+
+.setup-step:not(:disabled):hover {
+    color: #4338ca;
+}
+
+.setup-step__mark {
+    display: inline-flex;
+    height: 1.5rem;
+    width: 1.5rem;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.setup-step[aria-current="step"] {
+    color: #4338ca;
+    font-weight: 600;
+}
+
+.setup-step[aria-current="step"] .setup-step__mark {
+    border-color: #4f46e5;
+    background: #4f46e5;
+    color: #fff;
+}
+
+.setup-step[data-done="true"] .setup-step__mark {
+    border-color: #10b981;
+    background: #d1fae5;
+    color: #047857;
+}
+
 .auth-panel {
     border: 1px solid rgba(148, 163, 184, 0.45);
     border-radius: 1.5rem;
@@ -187,7 +249,8 @@
         align-items: flex-start;
     }
 
-    .auth-shell__content {
+    .auth-shell__content,
+    .setup-wizard__content {
         grid-template-columns: 1fr;
     }
 

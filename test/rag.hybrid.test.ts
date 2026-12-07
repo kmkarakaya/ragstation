@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { Document } from "@langchain/core/documents";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { answerQuestion, retrieveSources, RagQueryError, type KeywordChunkFetcher } from "../src/rag.js";
+import { mockChromaSearch, type SearchPair } from "./helpers/chromaSearch.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
@@ -36,7 +36,7 @@ const fetched = (id: string, text: string, distance: number) => new Document({
 
 function mockVector(t: any, hits: unknown[]) {
   t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-  t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
+  mockChromaSearch(t.mock, () => hits as SearchPair[]);
 }
 
 function indexWith(chunks: Array<ReturnType<typeof keywordChunk>>): SqliteKeywordIndex {
@@ -69,7 +69,7 @@ describe("hybrid search in retrieveSources", () => {
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 1.2 }, k: 4,
-      hybrid: { weight: 5 }, keywordIndex: index, fetchKeywordChunks, audit,
+      hybrid: { weight: 5, distanceMetric: "l2" }, keywordIndex: index, fetchKeywordChunks, audit,
     });
     // The weight 5 puts the keyword-only chunk first; the others keep their vector order.
     assert.deepEqual(result.sources.map((source) => source.documentId), ["d", "a", "b", "c"]);
@@ -87,7 +87,7 @@ describe("hybrid search in retrieveSources", () => {
     mockVector(t, vectorHits());
     const index = indexWith([keywordChunk("c", "gamma notes about zx77")]);
     const result = await retrieveSources("zx77", {
-      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index,
+      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("c", "gamma notes", 0.3)],
     });
     assert.equal(result.keyword?.weight, 1, "null weight = the default");
@@ -101,7 +101,7 @@ describe("hybrid search in retrieveSources", () => {
     const index = indexWith([keywordChunk("c", "gamma notes about zx77"), keywordChunk("a", "alpha zx77 overview")]);
     let calls = 0;
     const result = await retrieveSources("zx77", {
-      ...base, runtimeConfig: config, k: 3, hybrid: { weight: 5 }, keywordIndex: index,
+      ...base, runtimeConfig: config, k: 3, hybrid: { weight: 5, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async () => { calls += 1; return []; },
     });
     assert.equal(calls, 0, "the vector search already has these chunks and their distances");
@@ -121,7 +121,7 @@ describe("hybrid search in retrieveSources", () => {
     const index = indexWith([keywordChunk("a", "alpha zx77 overview"), keywordChunk("d", ZX_TEXT), keywordChunk("e", "spare zx77 part list")]);
     const asked: string[][] = [];
     const result = await retrieveSources("zx77", {
-      ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 1.2 }, k: 5, hybrid: { weight: 5 }, keywordIndex: index,
+      ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 1.2 }, k: 5, hybrid: { weight: 5, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async (input) => {
         asked.push([...input.ids].sort());
         return [fetched("d", ZX_TEXT, 0.8), fetched("e", "spare zx77 part list", 0.7)];
@@ -141,7 +141,7 @@ describe("hybrid search in retrieveSources", () => {
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.5 }, k: 3,
-      hybrid: { weight: 5 }, keywordIndex: index,
+      hybrid: { weight: 5, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("d", ZX_TEXT, 0.9)],
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
@@ -156,7 +156,7 @@ describe("hybrid search in retrieveSources", () => {
     for (const keywordIndex of [noTable, undefined]) {
       const audit: Record<string, unknown> = {};
       const result = await retrieveSources("ZX77", {
-        ...base, runtimeConfig: config, k: 3, hybrid: { weight: 2 }, keywordIndex, audit,
+        ...base, runtimeConfig: config, k: 3, hybrid: { weight: 2, distanceMetric: "l2" }, keywordIndex, audit,
         fetchKeywordChunks: async () => { throw new Error("must not be called"); },
       });
       assert.deepEqual(result.keyword, { applied: false, reason: "keyword_index_missing", matches: 0, weight: 2 });
@@ -171,7 +171,7 @@ describe("hybrid search in retrieveSources", () => {
     mockVector(t, vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const result = await retrieveSources("?", {
-      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index,
+      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null, distanceMetric: "l2" }, keywordIndex: index,
     });
     assert.deepEqual(result.keyword, { applied: false, reason: "no_terms", matches: 0, weight: 1 });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
@@ -184,7 +184,7 @@ describe("hybrid search in retrieveSources", () => {
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("ZX77", {
-      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index, audit,
+      ...base, runtimeConfig: config, k: 3, hybrid: { weight: null, distanceMetric: "l2" }, keywordIndex: index, audit,
       fetchKeywordChunks: async () => { throw new Error("chroma exploded"); },
     });
     assert.deepEqual(result.keyword, { applied: false, reason: "failed", matches: 0, weight: 1 });
@@ -199,7 +199,7 @@ describe("hybrid search in retrieveSources", () => {
     const client = new AbortController();
     await assert.rejects(
       retrieveSources("ZX77", {
-        ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index, abortSignal: client.signal,
+        ...base, runtimeConfig: config, k: 3, hybrid: { weight: null, distanceMetric: "l2" }, keywordIndex: index, abortSignal: client.signal,
         fetchKeywordChunks: async () => { client.abort(); throw new Error("aborted"); },
       }),
       (error) => error instanceof RagQueryError && error.code === "CLIENT_CLOSED_REQUEST",
@@ -225,7 +225,7 @@ describe("hybrid search in retrieveSources", () => {
     const index = indexWith(Array.from({ length: 40 }, (_unused, n) => keywordChunk(`k${n}`, "shared term here")));
     let asked = 0;
     await retrieveSources("shared", {
-      ...base, runtimeConfig: config, k: 5, hybrid: { weight: null }, keywordIndex: index,
+      ...base, runtimeConfig: config, k: 5, hybrid: { weight: null, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async (input) => { asked = input.ids.length; return []; },
     });
     assert.equal(asked, 15, "three times k");
@@ -238,7 +238,7 @@ describe("hybrid search in answerQuestion", () => {
     const invoke = t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const index = indexWith([keywordChunk("a", "alpha overview"), keywordChunk("d", ZX_TEXT)]);
     const result = await answerQuestion("ZX77", {
-      ...base, ...CHAT, runtimeConfig: config, hybrid: { weight: 2 }, keywordIndex: index,
+      ...base, ...CHAT, runtimeConfig: config, hybrid: { weight: 2, distanceMetric: "l2" }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("d", ZX_TEXT, 0.9)],
     });
     assert.deepEqual(result.keyword, { applied: true, matches: 1, weight: 2 });

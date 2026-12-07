@@ -74,7 +74,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    # A v* tag also gets a GitHub Release, after its image is published, with docker-compose.yml and env.example attached. The notes
+    # A v* tag also gets a GitHub Release, after its image is published, with the compose files and env.example attached. The notes
     # are the version's section of CHANGELOG.md (scripts/release-notes.sh fails, and no release is made, if it has none).
     needs: publish
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -95,8 +95,9 @@ jobs:
           bash scripts/release-notes.sh "$TAG" > release-notes.md
           flags="--latest"
           case "$TAG" in *-*) flags="--prerelease --latest=false" ;; esac
-          # docker-compose.yml is attached, so README's releases/latest/download link always matches the latest image;
-          # .env.example too, as env.example (GitHub renames assets that start with a dot), which the install steps
-          # download as .env.
+          # The compose file is attached, so README's releases/latest/download links always match the latest image
+          # (the model catalogs are in the image). .env.example too, as env.example (GitHub renames assets that start with a
+          # dot), which the install steps download as .env.
           cp .env.example env.example
-          gh release create "$TAG" --verify-tag --title "RAGStation ${TAG#v}" --notes-file release-notes.md $flags docker-compose.yml env.example
+          gh release create "$TAG" --verify-tag --title "RAGStation ${TAG#v}" --notes-file release-notes.md $flags \
+            docker-compose.yml env.example

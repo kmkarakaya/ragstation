@@ -3,6 +3,7 @@ import { emptyDefaultPromptState } from "./views/promptEditor.js";
 import { emptyModelDiscovery } from "./views/editor.js";
 import { emptyLocalModelsState } from "./views/localModels.js";
 import { emptyEmbeddingServicesState, emptyServiceViewState } from "./views/services.js";
+import { emptySetupWizardState } from "./views/setupWizard.js";
 
 /**
  * RAGStation admin panel (static).
@@ -41,6 +42,7 @@ export const EDIT_FIELD_IDS = {
     embeddingProvider: "editEmbeddingProvider",
     embeddingServiceId: "editEmbeddingService",
     embeddingModel: "editEmbeddingModel",
+    vectorStoreId: "editVectorStore",
 };
 
 export let state = {
@@ -62,6 +64,12 @@ export let state = {
     users: { loaded: false, loading: false, data: null, error: null },
     // GET /v1/admin/settings: the server's settings, by group.
     settings: { loaded: false, loading: false, data: null, error: null, saving: false },
+    // GET /v1/admin/collection-defaults: the vector database and embedding of new collections (Settings card).
+    collectionDefaults: { data: null, error: null, saving: false },
+    // GET /v1/admin/setup-wizard: the one-time setup after the first admin (only while it is shown).
+    setupWizard: emptySetupWizardState(),
+    // GET /v1/admin/installations: the databases and models that can be installed from Settings, and the running installation.
+    installations: { data: null, error: null, current: null, starting: false, lost: false },
     auth: {
         authenticated: false,
         // No user yet (GET /v1/admin/setup): the sign-in page shows the setup form.
@@ -83,10 +91,13 @@ export let state = {
     selectedCollection: null,
     // Where focus was before the inspector opened (it returns there on close).
     inspectorReturnFocus: null,
-    // Index jobs followed until they finish (id -> { collectionId, collectionName }), for the "finished" message.
+    // Index jobs followed until they finish (id -> { collectionId, collectionName, sourceStoreId }), for the
+    // "finished" message. sourceStoreId: the store the collection's index was in while the job ran.
     watchedJobs: new Map(),
     // Progress of the open collection's running job, as the server reports it (GET /jobs/:id `progress`).
     activeJobProgress: null,
+    // The store that job builds in ({ jobId, storeId }, GET /jobs/:id `targetVectorStoreId`); null when not known.
+    activeJobTarget: null,
     // Whether the collection inspector is open (its data is polled only then).
     inspectorOpen: false,
     selectedReadiness: null,
@@ -175,6 +186,40 @@ export const elements = {
     authSessionTenant: document.getElementById("authSessionTenant"),
     authSessionExpiry: document.getElementById("authSessionExpiry"),
     dashboardShell: document.getElementById("dashboardShell"),
+    setupWizardShell: document.getElementById("setupWizardShell"),
+    setupWizardSteps: document.getElementById("setupWizardSteps"),
+    setupWizardError: document.getElementById("setupWizardError"),
+    setupWizardForm: document.getElementById("setupWizardForm"),
+    setupWizardStepStore: document.getElementById("setupWizardStepStore"),
+    setupWizardStepModel: document.getElementById("setupWizardStepModel"),
+    setupWizardStepReview: document.getElementById("setupWizardStepReview"),
+    setupWizardStepInstall: document.getElementById("setupWizardStepInstall"),
+    setupWizardReview: document.getElementById("setupWizardReview"),
+    setupWizardManual: document.getElementById("setupWizardManual"),
+    setupWizardOllamaModel: document.getElementById("setupWizardOllamaModel"),
+    setupWizardDefaultModel: document.getElementById("setupWizardDefaultModel"),
+    setupWizardDefaultChat: document.getElementById("setupWizardDefaultChat"),
+    setupWizardStepRerank: document.getElementById("setupWizardStepRerank"),
+    setupWizardRerankers: document.getElementById("setupWizardRerankers"),
+    setupWizardDefaultReranker: document.getElementById("setupWizardDefaultReranker"),
+    setupWizardOllamaAnswers: document.getElementById("setupWizardOllamaAnswers"),
+    setupWizardInstallStatus: document.getElementById("setupWizardInstallStatus"),
+    setupWizardInstallItems: document.getElementById("setupWizardInstallItems"),
+    setupWizardInstallLost: document.getElementById("setupWizardInstallLost"),
+    setupWizardInstallManual: document.getElementById("setupWizardInstallManual"),
+    setupWizardInstallResult: document.getElementById("setupWizardInstallResult"),
+    setupWizardInstallActions: document.getElementById("setupWizardInstallActions"),
+    setupWizardNav: document.getElementById("setupWizardNav"),
+    setupWizardStores: document.getElementById("setupWizardStores"),
+    setupWizardModels: document.getElementById("setupWizardModels"),
+    setupWizardStepAnswers: document.getElementById("setupWizardStepAnswers"),
+    setupWizardChatModels: document.getElementById("setupWizardChatModels"),
+    setupWizardSample: document.getElementById("setupWizardSample"),
+    setupWizardSampleNote: document.getElementById("setupWizardSampleNote"),
+    setupWizardBack: document.getElementById("setupWizardBack"),
+    setupWizardLater: document.getElementById("setupWizardLater"),
+    setupWizardNext: document.getElementById("setupWizardNext"),
+    setupWizardFinish: document.getElementById("setupWizardFinish"),
     authBar: document.getElementById("authBar"),
     authBadge: document.getElementById("authBadge"),
     navItems: document.querySelectorAll(".nav-item"),
@@ -337,6 +382,13 @@ export const elements = {
     editEmbeddingModel: document.getElementById("editEmbeddingModel"),
     editEmbeddingProvider: document.getElementById("editEmbeddingProvider"),
     editEmbeddingService: document.getElementById("editEmbeddingService"),
+    editVectorStore: document.getElementById("editVectorStore"),
+    vectorStoreField: document.getElementById("vectorStoreField"),
+    vectorStoreChoice: document.getElementById("vectorStoreChoice"),
+    vectorStoreChoiceHint: document.getElementById("vectorStoreChoiceHint"),
+    vectorStoreSingle: document.getElementById("vectorStoreSingle"),
+    vectorStoreSingleName: document.getElementById("vectorStoreSingleName"),
+    vectorStoreSingleHint: document.getElementById("vectorStoreSingleHint"),
     embeddingServiceField: document.getElementById("embeddingServiceField"),
     linkEmbeddingServices: document.getElementById("linkEmbeddingServices"),
     esWarnings: document.getElementById("esWarnings"),

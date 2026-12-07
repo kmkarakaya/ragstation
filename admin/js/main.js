@@ -19,6 +19,7 @@ import { changeJobsStatusFilter, closeJobDetail, getVisibleSelectableJobIds, goT
 import { runPlayground, setPlaygroundMode } from "./views/playground.js";
 import { bindLocalModelsEvents } from "./views/localModels.js";
 import { bindEmbeddingServicesEvents } from "./views/services.js";
+import { bindSetupWizardEvents } from "./views/setupWizard.js";
 
 /** Wires one audit checkbox picker (open, search, All, Clear, each checkbox); every change reloads the log from the first page. */
 function bindAuditFilterPicker({ toggle, panel, search, all, clear, list, datasetKey, attribute, allValues, setValues, renderList }) {
@@ -314,6 +315,7 @@ export function bindEvents() {
     setupChatbotTab();
     bindEmbeddingServicesEvents();
     bindLocalModelsEvents();
+    bindSetupWizardEvents();
 
     elements.pgModeBtns.forEach((button) => {
         button.addEventListener("click", () => {

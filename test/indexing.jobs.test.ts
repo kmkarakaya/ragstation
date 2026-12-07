@@ -183,6 +183,7 @@ describe("indexing jobs", () => {
       changes: null,
       targetEmbeddingProvider: "builtin",
       targetEmbeddingModel: "embed-test",
+      targetVectorStoreId: "chroma",
       createdAt: "2026-06-04T00:00:00.000Z",
       updatedAt: "2026-06-04T00:00:00.000Z",
     } as const;
@@ -334,6 +335,7 @@ describe("indexing jobs", () => {
           version: input.version,
           status: "building",
           chromaConfiguration: input.chromaConfiguration,
+          vectorStoreId: input.vectorStoreId ?? "chroma",
           createdAt: "2026-06-04T00:00:00.000Z",
         };
       },

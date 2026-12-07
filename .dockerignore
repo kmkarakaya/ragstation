@@ -6,6 +6,7 @@ dist
 .env
 .env.*
 chroma_data
+ca-bundle.pem
 # Documents and the registry stay outside the image; only the English sample documents are shipped.
 data/*
 !data/sample

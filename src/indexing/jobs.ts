@@ -16,6 +16,8 @@ import type { EmbeddingTarget } from "../embeddings/index.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
 import { resolveEmbeddingTarget, targetApiKey } from "../embeddings/services.js";
 import { redactSecret } from "../providers/openaiCompatible.js";
+import { vectorStoresFor } from "../vectorstores/resolver.js";
+import type { VectorStoreResolver } from "../vectorstores/types.js";
 
 const JOB_PHASE_COUNT = 6;
 
@@ -79,6 +81,8 @@ export async function runIndexJob(input: {
   logEvent?: OperationalLogSink;
   /** The keyword index (hybrid search) the build writes every chunk to; none = no keyword index is written. */
   keywordIndex?: KeywordIndex;
+  /** The installed vector stores (the job's target store and the collection's active store are looked up here). */
+  vectorStores?: VectorStoreResolver;
   deps?: {
     /** Replaces the physical build (tests); the incremental fields of its result may be left out. */
     buildPhysicalCollection?: (input: Parameters<typeof buildPhysicalCollection>[0]) => Promise<
@@ -182,6 +186,7 @@ export async function runIndexJob(input: {
         collectionId: collection.id,
         version: targetVersion,
         chromaConfiguration: job.targetChromaConfiguration,
+        vectorStoreId: job.targetVectorStoreId,
       });
       await recordJobEvent(registry, jobId, {
         status: "running",
@@ -223,6 +228,8 @@ export async function runIndexJob(input: {
         embeddingTarget,
         targetPhysicalCollection: job.targetPhysicalCollection,
         targetVersion,
+        // The store the job was created for; the active index is read from the collection's active store.
+        targetVectorStoreId: job.targetVectorStoreId,
         runtimeConfig,
         jobId,
         signal,
@@ -240,7 +247,10 @@ export async function runIndexJob(input: {
         },
         // The folder check compares this with the folder later (also after a failed job, so it does not retry in a loop).
         onSourceSnapshot: recordSource,
-        ...(input.keywordIndex ? { deps: { keywordIndex: input.keywordIndex } } : {}),
+        deps: {
+          vectorStores: vectorStoresFor(runtimeConfig, input.vectorStores),
+          ...(input.keywordIndex ? { keywordIndex: input.keywordIndex } : {}),
+        },
       });
 
       job = await registry.completeIndexJob(jobId, {
@@ -251,6 +261,7 @@ export async function runIndexJob(input: {
         activeVersion: targetVersion,
         retentionMs: runtimeConfig.cleanupRetentionMs,
         indexSettings: result.indexSettings,
+        ...(typeof result.dimensions === "number" ? { dimensions: result.dimensions } : {}),
       });
     
       log(`Job ${jobId} completed successfully.`);

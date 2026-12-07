@@ -1,4 +1,4 @@
-# RAGStation image. Used by docker-compose.yml together with Chroma.
+# RAGStation image. Used by docker-compose.yml for the backend and for the installer.
 # Must stay glibc-based (Debian): onnxruntime-node, used by the built-in embedding model, has no musl/Alpine build.
 
 # ---- build: compile TypeScript and install production dependencies ----
@@ -33,10 +33,16 @@ RUN set -e; \
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
+# For the installer service (node dist/installer/main.js), the only container that gets Docker's socket.
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json LICENSE ./
 COPY admin ./admin
+# The databases and models the setup page offers.
+COPY catalog ./catalog
 COPY test_frontend ./test_frontend
 # Sample documents for the collection created on the first start. Outside data/, which is a bind mount.
 COPY data/sample ./samples

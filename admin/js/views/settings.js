@@ -1,11 +1,14 @@
-import { adminMutationRequest, adminSettingsUrl, apiRequest } from "../api.js";
+import { adminCollectionDefaultsUrl, adminMutationRequest, adminSettingsUrl, apiRequest } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { clearNode, createButton, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
+import { loadConfigDefaults, loadModelDiscovery } from "./editor.js";
+import { createInstallationsCard, loadInstallations, renderSettingsCard as renderInstallationsCard } from "./installations.js";
 
 // Settings: the server's settings (GET/PUT /v1/admin/settings). Every label, description, limit, default and option
 // comes from the API; a saved value applies at once. Only the machine (port, Chroma address, folders, CPU threads)
-// is set in .env.
+// is set in .env. The defaults for new collections (vector database, embedding model) have their own API
+// (GET/PUT /v1/admin/collection-defaults), first set by the setup wizard.
 
 const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-sm";
 const CARD_TITLE = "text-sm font-bold uppercase text-slate-500";
@@ -25,7 +28,8 @@ export function settingValues() {
 export async function loadSettings() {
     state.settings.loading = true;
     try {
-        state.settings.data = await apiRequest(adminSettingsUrl());
+        const [data] = await Promise.all([apiRequest(adminSettingsUrl()), loadCollectionDefaults(), canAdminAction("manageSettings") ? loadInstallations() : null]);
+        state.settings.data = data;
         state.settings.error = null;
         state.settings.loaded = true;
     } catch (error) {
@@ -33,6 +37,140 @@ export async function loadSettings() {
     } finally {
         state.settings.loading = false;
         renderSettings();
+    }
+}
+
+/** GET /v1/admin/collection-defaults; a failure only hides that card. */
+async function loadCollectionDefaults() {
+    try {
+        state.collectionDefaults.data = await apiRequest(adminCollectionDefaultsUrl());
+        state.collectionDefaults.error = null;
+    } catch (error) {
+        state.collectionDefaults.error = error;
+    }
+}
+
+function embeddingKey(choice) {
+    return `${choice.provider}|${choice.serviceId || ""}|${choice.model}`;
+}
+
+/** The models a default can be: the built-in ones and every embedding service's (GET /v1/admin/models). */
+function embeddingChoices(current) {
+    const discovery = state.modelDiscovery || {};
+    const choices = (discovery.builtinModels || []).map((model) => ({ provider: "builtin", model, serviceId: null, label: `${model} (built in)` }));
+    (discovery.services || []).forEach((service) => (service.models || []).forEach((model) => {
+        choices.push({ provider: "openai-compatible", model, serviceId: service.id, label: `${model} (${service.name})` });
+    }));
+    if (current && !choices.some((choice) => embeddingKey(choice) === embeddingKey(current))) {
+        choices.unshift({ ...current, label: `${current.model} (${current.provider === "builtin" ? "built in" : current.serviceId})` });
+    }
+    return choices;
+}
+
+/** A label above a select, joined by for= (never markup from data). */
+function selectField(id, labelText, select) {
+    const field = createEl("div", "space-y-1");
+    const label = createEl("label", "text-sm font-medium text-slate-800", labelText);
+    label.htmlFor = id;
+    select.id = id;
+    field.appendChild(label);
+    field.appendChild(select);
+    return field;
+}
+
+/** Settings card: the vector database, embedding model and reranker new collections get (GET/PUT /v1/admin/collection-defaults). */
+function renderCollectionDefaultsCard(canChange) {
+    const card = createEl("section", CARD);
+    card.appendChild(createEl("h3", `mb-1 ${CARD_TITLE}`, "Defaults for new collections"));
+    card.appendChild(createEl("p", "mb-4 text-xs text-slate-500",
+        "The vector database, embedding model and reranker a new collection uses when it names none (first chosen in the setup wizard). "
+        + "Each collection can still choose another installed database or model; existing collections keep theirs."));
+    const data = state.collectionDefaults.data;
+    if (!data?.defaults) {
+        card.appendChild(createEl("p", "text-sm text-slate-500", state.collectionDefaults.error ? "Could not load the defaults for new collections." : "Loading the defaults..."));
+        return card;
+    }
+    const defaults = data.defaults;
+    const form = createEl("form", "grid grid-cols-1 gap-4 md:grid-cols-2");
+
+    const storeSelect = createEl("select", INPUT);
+    (Array.isArray(data.vectorStores) ? data.vectorStores : []).forEach((store) => {
+        const option = createEl("option", "", `${store.label} (${store.id})`);
+        option.value = store.id;
+        storeSelect.appendChild(option);
+    });
+    storeSelect.value = defaults.vectorStoreId;
+    storeSelect.disabled = !canChange;
+    form.appendChild(selectField("defaultsVectorStore", "Vector database", storeSelect));
+
+    const choices = embeddingChoices(defaults.embedding);
+    const modelSelect = createEl("select", INPUT);
+    choices.forEach((choice) => {
+        const option = createEl("option", "", choice.label);
+        option.value = embeddingKey(choice);
+        modelSelect.appendChild(option);
+    });
+    modelSelect.value = embeddingKey(defaults.embedding);
+    modelSelect.disabled = !canChange;
+    form.appendChild(selectField("defaultsEmbeddingModel", "Embedding model", modelSelect));
+
+    const rerankSelect = createEl("select", INPUT);
+    const rerankers = (state.modelDiscovery?.rerankModels || []).map((model) => model.id);
+    if (defaults.rerankModel && !rerankers.includes(defaults.rerankModel)) rerankers.unshift(defaults.rerankModel);
+    ["", ...rerankers].forEach((id) => {
+        const option = createEl("option", "", id || "None");
+        option.value = id;
+        rerankSelect.appendChild(option);
+    });
+    rerankSelect.value = defaults.rerankModel || "";
+    rerankSelect.disabled = !canChange;
+    form.appendChild(selectField("defaultsRerankModel", "Reranker", rerankSelect));
+
+    const meta = defaults.source === "stored" && defaults.updatedBy
+        ? `Chosen by ${defaults.updatedBy} on ${formatDateTime(defaults.updatedAt)}.`
+        : "Not chosen yet: the built-in model and the first installed vector database.";
+    form.appendChild(createEl("p", "text-xs text-slate-400 md:col-span-2", meta));
+
+    if (canChange) {
+        const actions = createEl("div", "flex justify-end md:col-span-2");
+        const save = createEl("button", "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700", "Save defaults");
+        save.type = "submit";
+        actions.appendChild(save);
+        form.appendChild(actions);
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            const choice = choices.find((entry) => embeddingKey(entry) === modelSelect.value);
+            if (!choice) return;
+            void saveCollectionDefaults(storeSelect.value, choice, rerankSelect.value || null, save);
+        });
+    }
+    card.appendChild(form);
+    return card;
+}
+
+async function saveCollectionDefaults(vectorStoreId, choice, rerankModel, button) {
+    if (state.collectionDefaults.saving) return;
+    state.collectionDefaults.saving = true;
+    setButtonLoading(button, true, "Saving...");
+    try {
+        state.collectionDefaults.data = await adminMutationRequest(adminCollectionDefaultsUrl(), {
+            method: "PUT",
+            body: JSON.stringify({
+                vectorStoreId,
+                embedding: { provider: choice.provider, model: choice.model, ...(choice.serviceId ? { serviceId: choice.serviceId } : {}) },
+                rerankModel,
+            }),
+        });
+        showToast("Saved: new collections use these defaults.", "success");
+        renderSettings();
+        // The collection form and its model suggestions show the new defaults.
+        loadConfigDefaults();
+        loadModelDiscovery();
+    } catch (error) {
+        showErrorToast(error, "Could not save the defaults");
+    } finally {
+        state.collectionDefaults.saving = false;
+        setButtonLoading(button, false, "Save defaults");
     }
 }
 
@@ -104,6 +242,11 @@ export function renderSettings() {
             ? "Server settings for everyone who uses this server. A saved change applies at once; no restart. Only the machine (port, Chroma address, folders, CPU threads) is set in .env."
             : "Server settings for everyone who uses this server. Only admins change them.");
     grid.appendChild(intro);
+    grid.appendChild(renderCollectionDefaultsCard(canChange));
+    if (canChange) {
+        grid.appendChild(createInstallationsCard());
+        renderInstallationsCard();
+    }
 
     const form = createEl("form", "space-y-6");
     const fields = [];

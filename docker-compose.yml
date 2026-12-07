@@ -1,16 +1,25 @@
-# Stack: backend + Chroma. Embeddings run inside the backend by default (built-in model, downloaded on
-# the first indexing into ./models); no Ollama is needed.
+# Stack: the backend and a small installer, plus the vector databases and the Ollama you choose on the setup page.
 #
 # This file works on its own: download it into an empty folder and run `docker compose up -d`; the
-# prebuilt backend image is pulled from ghcr.io. In a clone of the repo, `docker compose up -d --build`
+# prebuilt image is pulled from ghcr.io. In a clone of the repo, `docker compose up -d --build`
 # builds the image from your working copy instead.
 #
-#   docker compose up -d          # everything
+#   docker compose up -d          # backend + installer, plus what .env turns on (COMPOSE_PROFILES)
 #   docker compose up -d chroma   # only Chroma, for running the backend with `npm run dev`
 #
+# Vector databases and models: the first start downloads none. The setup page after the first admin asks which ones you
+# want and installs exactly those; more can be added later under Settings. Each database, and Ollama, has a profile of
+# its own name below. What is installed is in .env: COMPOSE_PROFILES (the containers) and RAG_VECTOR_STORES (the
+# databases the backend offers). LanceDB needs no container (./data/lancedb). The databases keep their data in Docker
+# volumes (a Chroma from an earlier version in ./chroma_data): `docker compose down -v` deletes the volumes.
+#
+# Behind a proxy that inspects TLS (re-signs HTTPS), downloads from inside the containers fail ("fetch failed",
+# "certificate signed by unknown authority"): set EXTRA_CA_CERTS in .env to this computer's CA bundle (see .env.example).
+#
 # First start: `docker compose logs backend` shows a setup code. Open http://localhost:3010/admin and create the
-# first admin with it. A "Sample documents" collection is created and indexed on the first start. Create your own
-# collections there and upload documents in their Documents tab; they are stored in ./data/collections.
+# first admin with it. The one-time setup page then asks for the vector databases, the embedding models and, if you want
+# written answers, the chat models, installs them, and creates a "Sample documents" collection (unless you untick it).
+# Create your own collections there and upload documents in their Documents tab; they are stored in ./data/collections.
 #
 # Documents you already have: set RAG_SOURCE_FOLDERS_HOST_DIR in .env to a folder on this computer (e.g.
 # C:/Users/<you>/Documents), or put folders into ./source-folders. Admins pick a subfolder when creating a
@@ -18,8 +27,8 @@
 #
 # Two places for settings:
 #   - .env next to this file (the install steps download it as .env, release asset env.example): only the
-#     machine, e.g. BACKEND_HOST_PORT / CHROMA_HOST_PORT (default 3010 / 8000). After a change run
-#     `docker compose up -d` again.
+#     machine, e.g. BACKEND_HOST_PORT / CHROMA_HOST_PORT (default 3010 / 8000) and the databases above. After a
+#     change run `docker compose up -d` again.
 #   - the admin panel (Settings, Users, Embedding services, Chat services): everything else, applied at once.
 #
 # Embedding and chat services (Ollama, OpenAI, ...) are added in the admin panel (Embedding services, Chat services),
@@ -30,19 +39,135 @@
 services:
   chroma:
     image: chromadb/chroma:1.5.9
+    profiles: [chroma]
     ports:
       - "${CHROMA_HOST_PORT:-8000}:8000"
     volumes:
-      - ./chroma_data:/data
+      # The folder of earlier versions, or the volume below (the installer sets CHROMA_DATA for a new Chroma).
+      - ${CHROMA_DATA:-./chroma_data}:/data
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    profiles: [qdrant]
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  pgvector:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    profiles: [pgvector]
+    environment:
+      POSTGRES_USER: ragstation
+      POSTGRES_DB: ragstation
+      # Made by the installer (random). The database keeps the password of its first start; changing it here later
+      # does not change it there.
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:-}
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    # Room for parallel vector index builds (the default 64 MB is too small for large HNSW indexes).
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ragstation", "-d", "ragstation"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  weaviate:
+    image: semitechnologies/weaviate:1.39.17
+    profiles: [weaviate]
+    environment:
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      DEFAULT_VECTORIZER_MODULE: none
+      CLUSTER_HOSTNAME: node1
+      DISABLE_TELEMETRY: "true"
+      # Classes are made only by the backend: a write never re-creates a class that was just dropped.
+      AUTOSCHEMA_ENABLED: "false"
+    # HTTP on 8080 and gRPC on 50051, both reachable only inside this stack (the backend uses both).
+    volumes:
+      - weaviate_data:/var/lib/weaviate
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/v1/.well-known/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Milvus standalone with its embedded etcd and local storage: one container, no MinIO. Needs 2 GB of RAM or more.
+  milvus:
+    image: milvusdb/milvus:v2.6.27
+    profiles: [milvus]
+    # The embedded etcd reads its settings from a file the image does not have; without it Milvus crashes at start.
+    command:
+      - sh
+      - -c
+      - |
+        cat > /milvus/configs/embedEtcd.yaml <<'EOF'
+        listen-client-urls: http://0.0.0.0:2379
+        advertise-client-urls: http://0.0.0.0:2379
+        quota-backend-bytes: 4294967296
+        auto-compaction-mode: revision
+        auto-compaction-retention: '1000'
+        EOF
+        exec milvus run standalone
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+    volumes:
+      - milvus_data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 10s
+      start_period: 90s
+      timeout: 20s
+      retries: 6
+    restart: unless-stopped
+
+  # Ollama in Docker (CPU), for the models chosen on the setup page. Ollama already running on this computer
+  # (with a GPU, for example) is used without this service: http://host.docker.internal:11434/v1.
+  ollama:
+    image: ollama/ollama:0.40.19
+    profiles: [ollama]
+    environment:
+      # Ollama (Go) adds every certificate in these folders to the list of its image: EXTRA_CA_CERTS, when it is set,
+      # then the image's own folder. (SSL_CERT_FILE would replace the list.)
+      SSL_CERT_DIR: ${EXTRA_CA_CERTS:+/etc/ragstation/ca:}/etc/ssl/certs
+    volumes:
+      - ollama_data:/root/.ollama
+      - ${EXTRA_CA_CERTS:-/dev/null}:/etc/ragstation/ca/extra-ca.pem:ro
     restart: unless-stopped
 
   backend:
-    image: ghcr.io/kmkarakaya/ragstation:latest
+    # The official image, unless RAGSTATION_IMAGE in .env names another one (a build of your own, for example
+    # ragstation:local, so that it does not carry the official name).
+    image: ${RAGSTATION_IMAGE:-ghcr.io/kmkarakaya/ragstation:latest}
     build: .
     ports:
       - "${BACKEND_HOST_PORT:-3010}:3010"
     environment:
+      # The vector databases that are installed (the installer writes them to .env; none = not yet) and their addresses.
+      RAG_VECTOR_STORES: ${RAG_VECTOR_STORES:-none}
       RAG_CHROMA_URL: http://chroma:8000
+      RAG_QDRANT_URL: http://qdrant:6333
+      RAG_PGVECTOR_URL: postgres://ragstation:${PGVECTOR_PASSWORD:-}@pgvector:5432/ragstation
+      RAG_WEAVIATE_URL: http://weaviate:8080
+      RAG_WEAVIATE_GRPC_URL: http://weaviate:50051
+      RAG_MILVUS_ADDRESS: milvus:19530
+      RAG_LANCEDB_DIR: /app/data/lancedb
+      # The Ollama of the setup page: http://ollama:11434/v1 (the service above) or
+      # http://host.docker.internal:11434/v1 (on this computer). Empty = none.
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-}
+      # How the backend asks the installer below to install something.
+      RAG_INSTALLER_SOCKET: /run/ragstation/installer.sock
+      # A company CA (EXTRA_CA_CERTS in .env), added to Node's own list; empty = off.
+      NODE_EXTRA_CA_CERTS: ${EXTRA_CA_CERTS:+/etc/ragstation/ca-bundle.pem}
       # CPU threads of the built-in embedding model (empty or 0 = automatic).
       RAG_EMBEDDING_BUILTIN_THREADS: ${RAG_EMBEDDING_BUILTIN_THREADS:-}
       # Set to false to skip the sample collection on the first start.
@@ -52,18 +177,70 @@ services:
       # Where the server folders are inside the container (see the volume below).
       RAG_SOURCE_FOLDERS_DIR: /app/source-folders
     volumes:
-      # Uploaded documents (./data/collections/<collection id>) and the SQLite registry.
+      # Uploaded documents (./data/collections/<collection id>), the SQLite registry and LanceDB tables.
       - ./data:/app/data
       # Built-in embedding models, downloaded once on the first indexing and kept across restarts.
       - ./models:/app/models
       # Existing document folders that collections can read (read-only; never changed by RAGStation).
       - ${RAG_SOURCE_FOLDERS_HOST_DIR:-./source-folders}:/app/source-folders:ro
+      - installer_socket:/run/ragstation
+      - ${EXTRA_CA_CERTS:-/dev/null}:/etc/ragstation/ca-bundle.pem:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Started first when they run; a database that is not chosen is skipped.
     depends_on:
       chroma:
         condition: service_started
+        required: false
+      qdrant:
+        condition: service_started
+        required: false
+      pgvector:
+        condition: service_healthy
+        required: false
+      weaviate:
+        condition: service_healthy
+        required: false
+      milvus:
+        condition: service_started
+        required: false
+      ollama:
+        condition: service_started
+        required: false
     restart: unless-stopped
     # Time to stop cleanly (restart, stop, updates): a running index job is marked failed ("Interrupted: ...")
     # instead of staying "running". Built-in embedding batches can keep the backend busy for several seconds.
     stop_grace_period: 30s
+
+  # Installs the databases and the Ollama chosen in the panel: it downloads their images, names them in .env and starts
+  # them. It is the only container with Docker's socket, which is close to administrator rights on this computer, so it
+  # has no network and no port; only the backend reaches it, through the socket in the shared volume, and it installs
+  # the services of this file and nothing else. Without it (delete this service and the RAG_INSTALLER_SOCKET line),
+  # the setup page shows the .env lines and the command to run yourself.
+  installer:
+    image: ${RAGSTATION_IMAGE:-ghcr.io/kmkarakaya/ragstation:latest}
+    build: .
+    command: ["node", "dist/installer/main.js"]
+    network_mode: none
+    cap_drop: [ALL]
+    # .env belongs to you: the installer (root in its container) must be able to change it and leave it yours.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/project
+      - installer_socket:/run/ragstation
+    restart: unless-stopped
+
+volumes:
+  installer_socket:
+  chroma_data:
+  qdrant_data:
+  pgvector_data:
+  weaviate_data:
+  milvus_data:
+  ollama_data:

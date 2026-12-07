@@ -152,7 +152,28 @@ export function createServiceKindHelpers(kind: ServiceKind) {
     return { connection: kind.connectionOf(service), name: service.displayName };
   }
 
-  return { notFound, duplicateUrlWarnings, assertUniqueName, requireWritable, requireConnection };
+  /**
+   * Validates and stores a new service: the body is checked like POST {basePath}'s, the name must be free, the limit
+   * applies at once. The route and the server's own services (the setup page's Ollama) are created through it.
+   */
+  async function create(context: RequestContext, body: unknown): Promise<{ service: ServiceConnection; warnings: string[] }> {
+    const parsed = createSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY", `Invalid ${kind.label}`, { issues: parsed.error.issues });
+    }
+    await assertUniqueName(context, parsed.data.name);
+    const warnings = await duplicateUrlWarnings(context, parsed.data.baseUrl);
+    const service = await kind.store.create(context, {
+      displayName: parsed.data.name,
+      baseUrl: parsed.data.baseUrl,
+      apiKey: parsed.data.apiKey,
+      maxParallelRequests: parsed.data.maxParallelRequests,
+    });
+    kind.onLimitChanged?.(service.id, service.maxParallelRequests);
+    return { service, warnings };
+  }
+
+  return { notFound, duplicateUrlWarnings, assertUniqueName, requireWritable, requireConnection, create };
 }
 
 /** Registers GET/POST {basePath}, POST {basePath}/test, PATCH/DELETE {basePath}/:serviceId. */
@@ -202,21 +223,9 @@ export function registerServiceConnectionRoutes(
 
   router.post(basePath, ...options.middleware, async (req, res, next) => {
     try {
-      const parsed = createSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw new HttpError(400, "INVALID_REQUEST_BODY", `Invalid ${kind.label}`, { issues: parsed.error.issues });
-      }
       const ctx = context(res);
-      await helpers.assertUniqueName(ctx, parsed.data.name);
-      const duplicates = await helpers.duplicateUrlWarnings(ctx, parsed.data.baseUrl);
-      const service = await kind.store.create(ctx, {
-        displayName: parsed.data.name,
-        baseUrl: parsed.data.baseUrl,
-        apiKey: parsed.data.apiKey,
-        maxParallelRequests: parsed.data.maxParallelRequests,
-      });
-      kind.onLimitChanged?.(service.id, service.maxParallelRequests);
-      res.status(201).json({ service: await serializedOne(ctx, service.id), warnings: duplicates });
+      const { service, warnings } = await helpers.create(ctx, req.body);
+      res.status(201).json({ service: await serializedOne(ctx, service.id), warnings });
     } catch (error) {
       next(error);
     }

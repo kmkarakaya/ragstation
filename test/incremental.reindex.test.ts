@@ -12,6 +12,8 @@ import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../src/ingestion/chunking.js";
 import { config } from "../src/config.js";
 import { createChromaIndexReader, type ActiveIndexReader, type IndexedChunk } from "../src/collections/chromaCollections.js";
+import { ChromaClient } from "chromadb";
+import { ChromaVectorStore } from "../src/vectorstores/chroma.js";
 import type { CollectionIndexSnapshot, CreateIndexJobEventInput, IndexJobPlan, RagCollection } from "../src/collections/types.js";
 
 const snapshot: CollectionIndexSnapshot = {
@@ -667,7 +669,7 @@ describe("incremental re-index: more cases", () => {
 });
 
 describe("createChromaIndexReader", () => {
-  it("lists ids and metadata only, page by page, and reads texts and vectors by id", async () => {
+  it("lists ids and metadata only, page by page, and reads texts and vectors by id", async (t) => {
     const all = Array.from({ length: 2500 }, (_, index) => ({ id: `c${index}`, metadata: { chunkIndex: index } }));
     const calls: Array<{ ids?: string[]; include?: string[]; limit?: number; offset?: number }> = [];
     const collection = {
@@ -688,10 +690,12 @@ describe("createChromaIndexReader", () => {
         return all.length;
       },
     };
+    // The Chroma adapter under the reader, over a fake Chroma collection.
+    t.mock.method(ChromaClient.prototype, "getCollection", async () => collection as any);
     const reader = createChromaIndexReader({
       name: "rag_test",
       runtimeConfig: config,
-      client: { getCollection: async () => collection } as any,
+      store: new ChromaVectorStore({ url: "http://127.0.0.1:1" }),
     });
 
     const listed = await reader.listChunks();

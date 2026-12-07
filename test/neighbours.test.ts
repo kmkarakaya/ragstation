@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { RagSource } from "../src/rag.js";
-import { buildNeighbourContext, joinOverlapping, neighbourChunkIndexes } from "../src/neighbours.js";
+import { buildNeighbourContext, joinOverlapping, neighbourChunkIds } from "../src/neighbours.js";
 
 const src = (sourcePath: string, chunkIndex: number, content: string, extra: Record<string, unknown> = {}): RagSource => ({
   sourcePath,
@@ -10,15 +10,25 @@ const src = (sourcePath: string, chunkIndex: number, content: string, extra: Rec
   ...extra,
 });
 
-describe("neighbourChunkIndexes", () => {
-  it("lists the indexes around the found ones, excluding the found ones", () => {
-    assert.deepEqual(neighbourChunkIndexes([src("a", 5, "x"), src("a", 6, "y")], 1), [4, 7]);
-    assert.deepEqual(neighbourChunkIndexes([src("a", 5, "x"), src("a", 6, "y")], 2), [3, 4, 7, 8]);
+describe("neighbourChunkIds", () => {
+  const inDocument = (documentId: string, chunkIndex: number) => src("a", chunkIndex, "x", { documentId });
+
+  it("lists the ids around the found ones, excluding the found ones", () => {
+    assert.deepEqual(neighbourChunkIds([inDocument("a", 5), inDocument("a", 6)], 1).sort(), ["a:4", "a:7"]);
+    assert.deepEqual(neighbourChunkIds([inDocument("a", 5), inDocument("a", 6)], 2).sort(), ["a:3", "a:4", "a:7", "a:8"]);
   });
 
-  it("stays at 0 and does not fail on a source without a chunkIndex", () => {
-    assert.deepEqual(neighbourChunkIndexes([src("a", 0, "x")], 1), [1]);
-    assert.deepEqual(neighbourChunkIndexes([{ content: "no index" }], 1), []);
+  it("also lists the ids in the documents before and after in the same file (sheets, slides), as far as the distance", () => {
+    assert.deepEqual(neighbourChunkIds([inDocument("file:abc:2", 5)], 1), ["file:abc:2:4", "file:abc:1:4", "file:abc:2:6", "file:abc:3:6"]);
+    assert.deepEqual(
+      neighbourChunkIds([inDocument("file:abc:2", 5)], 2).filter((id) => id.endsWith(":3") || id.endsWith(":7")),
+      ["file:abc:2:3", "file:abc:1:3", "file:abc:0:3", "file:abc:2:7", "file:abc:3:7", "file:abc:4:7"],
+    );
+  });
+
+  it("stays at 0 and does not fail on a source without a chunkIndex or a documentId", () => {
+    assert.deepEqual(neighbourChunkIds([inDocument("file:abc:0", 0)], 1), ["file:abc:0:1", "file:abc:1:1"]);
+    assert.deepEqual(neighbourChunkIds([{ content: "no index" }, src("a", 3, "no document")], 1), []);
   });
 });
 

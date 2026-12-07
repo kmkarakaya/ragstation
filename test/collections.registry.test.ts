@@ -754,7 +754,7 @@ describe("sqlite collection registry", () => {
     assert.equal(readyV2?.activeEmbeddingModel, "embed-v2");
   });
 
-  it("marks a building physical record as failed_build when a job fails", async () => {
+  it("marks a building physical record as failed_build, due for one cleanup pass, when a job fails", async () => {
     const { job } = await createRunningJob();
 
     await registry.failIndexJob(job.id, "simulated build failure");
@@ -766,10 +766,29 @@ describe("sqlite collection registry", () => {
     assert.equal(failedJob?.status, "failed");
     assert.equal(physical?.status, "failed_build");
     assert.equal(physical?.cleanupError, "simulated build failure");
-    assert.equal(due.length, 0);
+    // The build removes its half-built index only best effort, so the cleanup makes one pass: due from the failure on.
+    assert.ok(failedJob?.finishedAt);
+    assert.equal(physical?.deleteAfter, failedJob.finishedAt);
+    assert.deepEqual(due.map((record) => [record.name, record.status]), [[job.targetPhysicalCollection, "failed_build"]]);
   });
 
-  it("marks stale building records as failed_build", async () => {
+  it("marks the building record of a cancelled job as failed_build, due for one cleanup pass", async () => {
+    const { job } = await createRunningJob();
+
+    const cancelledJob = await registry.cancelIndexJob(job.id);
+
+    const physical = await registry.getPhysicalCollection(job.targetPhysicalCollection);
+    const due = await registry.listDuePhysicalCollectionsForCleanup(new Date().toISOString(), 10);
+
+    assert.equal(cancelledJob.status, "cancelled");
+    assert.equal(physical?.status, "failed_build");
+    assert.equal(physical?.cleanupError, "Cancelled by user");
+    assert.ok(cancelledJob.finishedAt);
+    assert.equal(physical?.deleteAfter, cancelledJob.finishedAt);
+    assert.deepEqual(due.map((record) => [record.name, record.status]), [[job.targetPhysicalCollection, "failed_build"]]);
+  });
+
+  it("marks stale building records as failed_build, due for one cleanup pass", async () => {
     const { collectionId, job } = await createRunningJob();
 
     const failedCount = await registry.failStaleJobs(-1);
@@ -785,10 +804,69 @@ describe("sqlite collection registry", () => {
     assert.equal(collection?.status, "failed");
     assert.equal(physical?.status, "failed_build");
     assert.equal(physical?.cleanupError, STALE_JOB_ERROR);
-    assert.equal(due.length, 0);
+    // Its process died: nothing removed the half-built index, so the cleanup makes one pass.
+    assert.ok(staleJob?.finishedAt);
+    assert.equal(physical?.deleteAfter, staleJob.finishedAt);
+    assert.deepEqual(due.map((record) => [record.name, record.status]), [[job.targetPhysicalCollection, "failed_build"]]);
   });
 
-  it("lists only due delete_pending and cleanup_failed physical collections", async () => {
+  it("keeps a failed build failed_build with the job's error through its cleanup pass", async () => {
+    const { job } = await createRunningJob();
+    const name = job.targetPhysicalCollection;
+    await registry.failIndexJob(job.id, "vector store went away");
+
+    // A pass that fails: only the next attempt moves (the error stays the job's, not the cleanup's).
+    const retryAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    await registry.markPhysicalCollectionCleanupFailed(name, "connect ECONNREFUSED", retryAt);
+    let record = await registry.getPhysicalCollection(name);
+    assert.equal(record?.status, "failed_build");
+    assert.equal(record?.cleanupError, "vector store went away");
+    assert.equal(record?.deleteAfter, retryAt);
+    assert.deepEqual(await registry.listDuePhysicalCollectionsForCleanup(new Date().toISOString(), 10), []);
+    assert.deepEqual((await registry.listDuePhysicalCollectionsForCleanup(retryAt, 10)).map((item) => item.name), [name]);
+    // Without a retry time it stays due when it was.
+    await registry.markPhysicalCollectionCleanupFailed(name, "connect ECONNREFUSED");
+    assert.equal((await registry.getPhysicalCollection(name))?.deleteAfter, retryAt);
+
+    // A pass that succeeds: still failed_build with the job's error, never due again.
+    await registry.markPhysicalCollectionDeleted(name);
+    record = await registry.getPhysicalCollection(name);
+    assert.equal(record?.status, "failed_build");
+    assert.equal(record?.cleanupError, "vector store went away");
+    assert.equal(record?.deleteAfter, undefined);
+    assert.equal(record?.deletedAt, undefined);
+    assert.deepEqual(await registry.listDuePhysicalCollectionsForCleanup("2099-01-01T00:00:00.000Z", 10), []);
+    // It had its pass: it is not pending any more.
+    await assert.rejects(() => registry.markPhysicalCollectionDeleted(name), /not pending cleanup/i);
+    await assert.rejects(() => registry.markPhysicalCollectionCleanupFailed(name, "again", retryAt), /not pending cleanup retry/i);
+    assert.equal((await registry.getPhysicalCollection(name))?.deleteAfter, undefined);
+  });
+
+  it("keeps the cleanup bookkeeping of retired records: cleanup_failed with the cleanup's error, then deleted", async () => {
+    const { job } = await createRunningJob();
+    const name = job.targetPhysicalCollection;
+    rawDb.prepare(`
+      UPDATE physical_collections
+      SET status = 'delete_pending', retired_at = @at, delete_after = @at
+      WHERE name = @name
+    `).run({ name, at: "2026-06-04T11:00:00.000Z" });
+
+    await registry.markPhysicalCollectionCleanupFailed(name, "connect ECONNREFUSED", "2026-06-04T13:00:00.000Z");
+    let record = await registry.getPhysicalCollection(name);
+    assert.equal(record?.status, "cleanup_failed");
+    assert.equal(record?.cleanupError, "connect ECONNREFUSED");
+    assert.equal(record?.deleteAfter, "2026-06-04T13:00:00.000Z");
+
+    await registry.markPhysicalCollectionDeleted(name);
+    record = await registry.getPhysicalCollection(name);
+    assert.equal(record?.status, "deleted");
+    assert.ok(record?.deletedAt);
+    assert.equal(record?.cleanupError, undefined);
+    assert.equal(record?.deleteAfter, "2026-06-04T13:00:00.000Z");
+    assert.deepEqual(await registry.listDuePhysicalCollectionsForCleanup("2099-01-01T00:00:00.000Z", 10), []);
+  });
+
+  it("lists only due delete_pending, cleanup_failed and failed_build physical collections", async () => {
     const collection = await registry.createCollection(context, collectionInput);
     const dueNow = "2026-06-04T12:00:00.000Z";
 
@@ -843,11 +921,23 @@ describe("sqlite collection registry", () => {
       status: "delete_pending",
       deleteAfter: "2026-06-04T12:30:00.000Z",
     });
-    await seedPhysical({
+    // A failed build is due once, for what it may have left; after that pass it has no delete_after.
+    const dueFailedBuild = await seedPhysical({
       version: "20260604t120200_000z",
       status: "failed_build",
       deleteAfter: "2026-06-04T11:00:00.000Z",
       cleanupError: "build failed",
+    });
+    await seedPhysical({
+      version: "20260604t120210_000z",
+      status: "failed_build",
+      cleanupError: "build failed, already cleaned up",
+    });
+    await seedPhysical({
+      version: "20260604t120220_000z",
+      status: "failed_build",
+      deleteAfter: "2026-06-04T12:30:00.000Z",
+      cleanupError: "build failed, next attempt later",
     });
     await seedPhysical({
       version: "20260604t120300_000z",
@@ -875,6 +965,7 @@ describe("sqlite collection registry", () => {
     assert.deepEqual(
       due.map((record) => ({ name: record.name, status: record.status })),
       [
+        { name: dueFailedBuild, status: "failed_build" },
         { name: dueDeletePending, status: "delete_pending" },
         { name: dueCleanupFailed, status: "cleanup_failed" },
       ],
@@ -1215,6 +1306,7 @@ describe("sqlite collection registry", () => {
       version: "20260604t121000_000z",
       status: "active",
     });
+    // A failed build without delete_after: it already had its cleanup pass.
     const failedBuildName = await seedPhysical({
       version: "20260604t121500_000z",
       status: "failed_build",
@@ -1223,6 +1315,10 @@ describe("sqlite collection registry", () => {
 
     await assert.rejects(
       () => registry.markPhysicalCollectionDeleted(activeName),
+      /not pending cleanup/i,
+    );
+    await assert.rejects(
+      () => registry.markPhysicalCollectionDeleted(failedBuildName),
       /not pending cleanup/i,
     );
     await assert.rejects(

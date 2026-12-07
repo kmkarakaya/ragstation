@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
+import { mockChromaSearch } from "./helpers/chromaSearch.js";
 import { ChromaClient } from "chromadb";
 import { config, type ResolvedConfig } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
@@ -16,7 +16,7 @@ mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (_text: string, hoo
   hooks.onStart?.();
   return [0.1, 0.2, 0.3];
 });
-mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => (
+mockChromaSearch(mock, async () => (
   [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha." }, 0.2]] as any
 ));
 const getCollection = mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);

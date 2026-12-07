@@ -127,6 +127,9 @@ Default summary response shape:
     "chroma": { "ok": true },
     "chat": { "ok": true, "configured": true }
   },
+  "vectorStores": [
+    { "id": "chroma", "kind": "chroma", "label": "Chroma", "reachable": true, "latencyMs": 3, "url": "http://127.0.0.1:8000", "activeCollections": 2 }
+  ],
   "config": {
     "port": 3010,
     "chatModel": "gemma3:4b",
@@ -210,6 +213,8 @@ Answer generation is optional: without a chat LLM (the shipped default) the back
 
 The chat LLM check is a free, cached (30 s per service) `GET {baseUrl}/models` request to the tenant's chat service, never a generation. Its readiness codes (capability `query` only) are listed under [collection readiness](#get-v1ragcollectionscollectionidready), plus `CHAT_NOT_CONFIGURED` as `skip` and `CHAT_MODEL_AVAILABLE` as `pass`. `GET /ready?details=true` returns `capabilities: { retrieve: { ready, message }, query: { enabled, ready, message }, index: { ready, message } }` and `dependencies.chat: { configured, baseUrl, model, reachable, authOk, modelListed, ok, latencyMs, httpStatus?, availableModels?, error? }` (`modelListed` is `true`, `false`, or `"unknown"`; the API key is never returned).
 
+**Vector databases.** Every installed store (`RAG_VECTOR_STORES`, [configuration](./configuration.md#vector-databases)) is checked and listed in `vectorStores`: `id`, `kind`, `label`, `reachable`, `latencyMs`, `url` (its address with passwords and keys replaced by `***`; `null` when it has none) and `activeCollections` (the tenant's collections whose active index is in it). The Chroma store keeps the check codes `CHROMA_REACHABLE` / `CHROMA_UNREACHABLE` and the fields `config.chromaUrl` (summary), `chromaUrl`, `chromaLatencyMs` and `dependencies.chroma` (details); when Chroma is not installed, `chromaUrl` and `chromaLatencyMs` are `null` and `dependencies.chroma` is absent. Every other store reports `VECTOR_STORE_REACHABLE` / `VECTOR_STORE_UNREACHABLE` with `details.vectorStoreId`; the details payload also has `dependencies.vectorStores` (`[{ id, ok, latencyMs }]`). A store that cannot be reached is a **blocker** (retrieve, query and index) only when it holds active indexes of the tenant, or when it is the only store; otherwise it is a **warning**. Active indexes of the tenant in a store that is not installed (any more) are the blocker `VECTOR_STORE_NOT_INSTALLED` (retrieve and query) with `details.vectorStoreId` and `details.activeCollections`. On a new install without a database the list is empty, nothing is ready and the blocker is `NO_VECTOR_STORE`.
+
 Embeddings are not part of `/ready` (there is no default embedding to check); each collection's embedding is checked by its collection `/ready` (`modelAvailability`; the check and its codes are described there; a passing check is `EMBEDDING_MODEL_READY`). The API key is never returned.
 
 Use `/ready` for deployment, operations, and environment diagnostics (more in [operations.md](./operations.md#health-and-readiness)). `blockers` and `warnings` describe capability readiness, while `operationalAlerts` and `operations` provide aggregate queue, cleanup, and runtime context. For collection-specific frontend state, use `GET /v1/rag/collections/:collectionId/ready`.
@@ -227,6 +232,8 @@ Public collection list and detail responses use a sanitized DTO:
   "indexedFileCount": 40,
   "chunkCount": 1200,
   "activeVersion": "v-2026-06-27",
+  "vectorStoreId": "chroma",
+  "activeVectorStoreId": "chroma",
   "updatedAt": "2026-06-27T20:00:00.000Z",
   "indexState": {
     "status": "synced",
@@ -237,7 +244,9 @@ Public collection list and detail responses use a sanitized DTO:
       "chunkOverlap": 200,
       "embeddingProvider": "builtin",
       "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-      "embeddingServiceId": null
+      "embeddingServiceId": null,
+      "vectorStoreId": "chroma",
+      "embeddingDimensions": 768
     },
     "desiredSnapshot": {
       "distanceMetric": "cosine",
@@ -245,7 +254,8 @@ Public collection list and detail responses use a sanitized DTO:
       "chunkOverlap": 200,
       "embeddingProvider": "builtin",
       "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-      "embeddingServiceId": null
+      "embeddingServiceId": null,
+      "vectorStoreId": "chroma"
     },
     "changedFields": [],
     "documentsChanged": false,
@@ -262,6 +272,7 @@ Notes:
 - Public DTOs do not expose top-level `tenantId`, `embeddingProvider`, `embeddingModel`, `activePhysicalCollection`, `activeEmbeddingProvider`, or `activeEmbeddingModel`.
 - `indexState` snapshots include `embeddingProvider`, `embeddingModel` and `embeddingServiceId` (`null` for the built-in model): changing any of them in the admin configuration makes `indexState.status` `reindex_required` until a reindex completes. `indexState.documentsChanged` is `true` when documents were uploaded since the last successful index (this also makes the status `reindex_required`). `indexState.reasons` says why in machine-readable form: `no_active_index`, `settings_changed`, `documents_changed`, and `reading_improved` (this server version reads or splits documents better than the one that built the active index; re-index to use it, searches keep using the active index until then). It is empty when the collection is in sync.
 - Collections have no chat model of their own: the optional chat LLM used by `/query` is chosen per tenant (see `GET /ready` and the admin chat settings).
+- `vectorStoreId` is the vector database the next re-index builds in, `activeVectorStoreId` the one the searchable index is in (`null` before the first index); they differ after an admin moved the collection to another store, until the re-index that copies its vectors over.
 - `description`, `indexedFileCount`, `chunkCount`, `activeVersion`, and `indexState` may be `null`.
 - `indexedFileCount` is the number of files whose content is searchable (unsupported or unreadable files are not counted); it is `null` before the first index and for indexes built before the field existed, until the next reindex.
 - `status` can be `creating`, `indexing`, `ready`, `failed`, or `archived`.
@@ -361,6 +372,8 @@ Example: collection has no active physical collection yet, but a job is queued:
     "id": "job_001",
     "status": "queued"
   },
+  "vectorStore": null,
+  "desiredVectorStoreId": "chroma",
   "chromaReadable": false,
   "chromaCount": null,
   "modelAvailability": {
@@ -408,6 +421,8 @@ Example: collection is rebuilding, but the previous active snapshot is still rea
     "id": "job_001",
     "status": "queued"
   },
+  "vectorStore": { "id": "chroma", "kind": "chroma", "label": "Chroma", "installed": true, "readable": true, "count": 42 },
+  "desiredVectorStoreId": "chroma",
   "chromaReadable": true,
   "chromaCount": 42,
   "modelAvailability": {
@@ -442,10 +457,15 @@ Example: collection is rebuilding, but the previous active snapshot is still rea
 
 Embedding model nuance:
 
-- `modelAvailability.embeddingProvider` / `modelAvailability.embeddingModel` (and, for an `openai-compatible` embedding, `modelAvailability.embeddingServiceId`, the embedding service connection; absent for the built-in model) are the embedding the active index was built with, which is what live reads use right now. A new collection starts on the built-in model unless it names an embedding service; nothing changes an existing collection's embedding by itself.
+- `modelAvailability.embeddingProvider` / `modelAvailability.embeddingModel` (and, for an `openai-compatible` embedding, `modelAvailability.embeddingServiceId`, the embedding service connection; absent for the built-in model) are the embedding the active index was built with, which is what live reads use right now. A new collection that names no embedding starts on the default for new collections (the built-in model unless an admin chose another one); nothing changes an existing collection's embedding by itself.
 - If `modelAvailability.desiredEmbeddingProvider` / `desiredEmbeddingModel` appear, the admin configuration was changed and a reindex is still needed before live reads switch to that future embedding. Both fields appear together whenever the saved provider, model or embedding service differs from the active one (so also when only the service differs). `modelAvailability.desiredEmbeddingServiceId` accompanies them when the saved configuration names an embedding service.
 - This matters after an admin updates `embeddingProvider` or `embeddingModel` but before reindex completes.
 - `embeddingModelAvailable` comes from a cheap check of the active pair that never runs an embedding: the built-in model catalog and whether the model is already in the `RAG_EMBEDDING_CACHE_DIR` folder for `builtin` (a not-yet-downloaded built-in model still counts as available; it downloads on first use), or the service's free, cached `GET {baseUrl}/models` for `openai-compatible`.
+
+Vector store nuance:
+
+- `vectorStore` is the store of the active index (`id`, `kind`, `label`, `installed`, `readable`, `count` chunks); `null` without an active index. `chromaReadable` and `chromaCount` are the same values under their old names (any store, not only Chroma).
+- `desiredVectorStoreId` is the store the next re-index builds in. It differs from `vectorStore.id` after an admin moved the collection, until that re-index copies the stored vectors over; searches keep using `vectorStore` until then.
 
 Chat model nuance:
 
@@ -454,7 +474,7 @@ Chat model nuance:
 
 Possible readiness codes (inside the `200 OK` payload — these are distinct from the HTTP error codes below):
 
-- Blockers: `COLLECTION_NO_ACTIVE_PHYSICAL_COLLECTION`, `COLLECTION_ACTIVE_PHYSICAL_UNREADABLE`, `EMBEDDING_MODEL_UNSUPPORTED`, `EMBEDDING_PROVIDER_NOT_CONFIGURED`, `EMBEDDING_PROVIDER_UNREACHABLE`, `EMBEDDING_PROVIDER_AUTH_FAILED`, `EMBEDDING_MODEL_MISSING`, `CHAT_PROVIDER_UNREACHABLE`, `CHAT_PROVIDER_AUTH_FAILED`, `CHAT_MODEL_MISSING`, `CHAT_SERVICE_NOT_FOUND` (the chosen chat service is gone; the `CHAT_*` blockers only block `query`; `retrieve` stays available).
+- Blockers: `COLLECTION_NO_ACTIVE_PHYSICAL_COLLECTION`, `COLLECTION_ACTIVE_PHYSICAL_UNREADABLE`, `EMBEDDING_MODEL_UNSUPPORTED`, `EMBEDDING_PROVIDER_NOT_CONFIGURED`, `EMBEDDING_PROVIDER_UNREACHABLE`, `EMBEDDING_PROVIDER_AUTH_FAILED`, `EMBEDDING_MODEL_MISSING`, `CHAT_PROVIDER_UNREACHABLE`, `CHAT_PROVIDER_AUTH_FAILED`, `CHAT_MODEL_MISSING`, `CHAT_SERVICE_NOT_FOUND` (the chosen chat service is gone; the `CHAT_*` blockers only block `query`; `retrieve` stays available), `VECTOR_STORE_NOT_INSTALLED` (the active index, or the store the next re-index builds in, is in a vector store that is not installed on this server; for the latter `capabilities.reindex` is `false`).
 - Warnings: `COLLECTION_INDEX_JOB_ACTIVE`, `EMBEDDING_MODEL_NOT_DOWNLOADED` (non-blocking: the built-in model is downloaded once on the first indexing), `EMBEDDING_MODEL_UNVERIFIED` (the embedding service does not list its models), `CHAT_NOT_CONFIGURED` (retrieve-only; `/query` is disabled), `CHAT_MODEL_UNVERIFIED` (the provider does not list its models).
 Frontend rule:
 
@@ -721,11 +741,12 @@ data: { ...the same body as the JSON response... }
 | `EMBEDDING_PROVIDER_NOT_CONFIGURED` | `503` | The collection was indexed with the `openai-compatible` embedding provider, but its embedding service no longer exists |
 | `EMBEDDING_PROVIDER_UNREACHABLE` | `503` | The embedding service could not be reached, or the built-in embedding model could not be downloaded or loaded |
 | `EMBEDDING_PROVIDER_ERROR` | `502` | The embedding service returned an HTTP error (for example 401 bad API key, 404 unknown model, 429, 5xx). `details` includes `upstreamStatus`, `providerMessage` (API key redacted), `embeddingProvider`, `embeddingModel` |
-| `EMBEDDING_DIMENSION_MISMATCH` | `409` | The query embedding has a different vector size than the collection's index. `details` includes `expectedDimensions` and `gotDimensions`; reindex the collection |
+| `EMBEDDING_DIMENSION_MISMATCH` | `409` | The query embedding has a different vector size than the collection's index. `details` includes `expectedDimensions` and `gotDimensions`; reindex the collection. When the index recorded its vector length, this is checked before the vector store is called |
 | `CHAT_NOT_CONFIGURED` | `503` | `/query` only: the tenant has no chat LLM (retrieve-only), or the chat service it chose no longer exists (the message says which). No `Retry-After` header: this is a configuration state, not a transient error |
 | `CHAT_PROVIDER_UNREACHABLE` | `503` | `/query` only: the chat LLM API could not be reached |
 | `CHAT_PROVIDER_ERROR` | `502` | `/query` only: the chat LLM API returned an HTTP error (for example 401 bad API key, 404 unknown model, 429, 5xx). `details` includes `upstreamStatus`, `providerMessage` (API key redacted), `chatModel`, `embeddingModel` |
 | `COLLECTION_STORAGE_INCONSISTENT` | `503` | Metadata and physical storage disagree |
+| `VECTOR_STORE_NOT_INSTALLED` | `503` | The collection's active index is in a vector store that is not installed on this server any more (`details.vectorStoreId`); an operator adds it back to `RAG_VECTOR_STORES`, or moves the collection to an installed store and re-indexes it |
 | `RATE_LIMIT_EXCEEDED` | `429` | Operation-specific rate limit hit, or the access key's own limit |
 | `ACCESS_KEY_INVALID` | `401` | The `Authorization` header is not `Bearer <key>`, or the key does not exist (it may have been deleted) |
 | `ACCESS_KEY_REQUIRED` | `401` / `403` | `401`: the server requires an access key (the default; Settings > Apps & websites) and the request has none (and no admin session). `403`: a page of another website sent no key. `details.origin` names the website |

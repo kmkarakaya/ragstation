@@ -144,6 +144,23 @@ describe("admin panel static contract", () => {
     assert.ok(!js.includes("services[0]?.id || \"\";"));
   });
 
+  it("shows the one-time setup wizard and the defaults for new collections through their APIs", async () => {
+    const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
+    const wizard = await readAdminFile("js/views/setupWizard.js");
+
+    // A page of its own in place of the dashboard, not a dashboard view (no menu entry, no help topic).
+    assert.ok(html.includes('id="setupWizardShell"'));
+    assert.ok(!html.includes('data-view="setup-wizard"'));
+    assert.ok(html.includes('<label for="setupWizardSample"'));
+    // Whether it shows and what it offers come from the server; the choice is saved only there, with an action token.
+    assert.ok(js.includes("return `${API.admin}/setup-wizard`;"));
+    assert.ok(js.includes("return `${API.admin}/collection-defaults`;"));
+    assert.ok(wizard.includes('canAdminAction("manageSettings")'));
+    assert.ok(wizard.includes("adminMutationRequest(adminSetupWizardUrl(), {"));
+    assert.ok(js.includes("return openSetupWizardIfRequired("), "checked whenever the dashboard opens");
+    assert.ok(js.includes("adminMutationRequest(adminCollectionDefaultsUrl(), {"), "Settings changes the defaults later");
+  });
+
   it("manages chat services and the tenant's chat choice through the API in their own view", async () => {
     const [html, js] = await Promise.all([
       readAdminFile("index.html"),
@@ -282,6 +299,69 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("collectionIndexState"));
     assert.ok(js.includes("return apiRequest(url, {"));
     assert.ok(!js.includes("return adminMutationRequest(url, {"));
+  });
+
+  it("moves a collection to another vector database from its Settings tab", async () => {
+    const [html, js, storeMove, editor] = await Promise.all([
+      readAdminFile("index.html"),
+      readAdminScripts(),
+      readAdminFile(path.join("js", "storeMove.js")),
+      readAdminFile(path.join("js", "views", "editor.js")),
+    ]);
+
+    // An existing collection always sees where its index is: the select, or the only installed store by name.
+    for (const id of ["vectorStoreField", "vectorStoreChoice", "editVectorStore", "vectorStoreChoiceHint", "vectorStoreSingle", "vectorStoreSingleName", "vectorStoreSingleHint"]) {
+      assert.ok(html.includes(`id="${id}"`), `admin/index.html has id="${id}"`);
+    }
+    assert.ok(js.includes("storeFieldMode({ ...shown, storesKnown: Boolean(state.serverInfo) })"));
+    // The sentence under the select has one home (storeMove.js); the page's paragraph is filled on every sync.
+    assert.ok(html.includes('<p id="vectorStoreChoiceHint" class="mt-1 text-xs text-slate-500"></p>'));
+    assert.ok(editor.includes("elements.vectorStoreChoiceHint.textContent = storeChoiceHint(shown);"));
+    // Saving another store asks first, after the server's validation, and nothing is saved on Cancel.
+    const validated = js.indexOf("const validation = await validateCollectionOnServer(mode, id, payload);");
+    const asked = js.indexOf("await collectionStoreMove(payload, validation)");
+    const saved = js.indexOf('await adminMutationRequest(adminCollectionUrl(id), { method: "PATCH", body: JSON.stringify(payload) });');
+    assert.ok(validated > 0 && validated < asked && asked < saved, "validate, then ask, then PATCH");
+    assert.ok(js.includes("if (!answer) return;"));
+    // Save is disabled while the validation runs and loses the focus: it is focused again before the dialog opens,
+    // so Cancel or Escape puts the focus back on it.
+    const planned = editor.indexOf("await collectionStoreMove(payload, validation)");
+    const focused = editor.indexOf("setButtonLoading(elements.btnSave, false);\n            elements.btnSave.focus();");
+    const opened = editor.indexOf("await confirmDialog({ title: move.title");
+    assert.ok(planned > 0 && planned < focused && focused < opened, "Save is enabled and focused, then the dialog opens");
+    // "Start now" is ticked by default (the dialog's checkbox is unticked unless asked) and starts the usual re-index
+    // right after the PATCH: before the collection is loaded again, so it does not depend on that reload and the card
+    // never shows the move as not started in between.
+    assert.ok(js.includes("optionInput.checked = option.checked === true;"));
+    const patched = editor.indexOf('await adminMutationRequest(adminCollectionUrl(id), { method: "PATCH", body: JSON.stringify(payload) });');
+    const started = editor.indexOf('await startCollectionReindex(savedCollection, { mode: "auto", startedMessage: move.startedToast });');
+    const reloaded = editor.indexOf("refreshed = await loadAdminCollectionDetail(id);");
+    assert.ok(patched > 0 && patched < started && started < reloaded, "PATCH, then start, then reload");
+    assert.equal(editor.split("loadAdminCollectionDetail(id)").length - 1, 1, "the save reloads the collection once");
+    // A reload that fails after the PATCH is not a failed save: it has its own catch and its own words.
+    assert.ok(editor.includes("noteSavedWithoutReload(error, payload, sentValues);"));
+    assert.ok(editor.includes("Saved, but the collection could not be loaded again"));
+    // What needs new vectors is the server's answer together with the panel's list (the union is in storeMove.js),
+    // the validation's warnings say whether the index can be read, and the retention time is the server's setting.
+    assert.ok(editor.includes("validation.impact.reindexFields"));
+    assert.ok(editor.includes("reindexFields: Array.isArray(validation?.impact?.reindexFields) ? validation.impact.reindexFields : [],"));
+    assert.ok(editor.includes("warnings: Array.isArray(validation?.warnings) ? validation.warnings : [],"));
+    assert.ok(storeMove.includes("REINDEX_FIELDS.filter((field) => payload?.[field] !== undefined)"));
+    assert.ok(!/^const REINDEX_FIELDS/m.test(editor), "one list, in storeMove.js");
+    assert.ok(js.includes('item.key === "retiredIndexRetentionMinutes"'));
+    // A save after which nothing waits (a pending move taken back) does not say that a re-index is required: the
+    // collection as loaded again decides, and only the validation's warnings are shown.
+    assert.ok(editor.includes("savedWithoutReindexToast({ impact: validation.impact, collection: refreshed, payload, stores: installedVectorStores() })"));
+    assert.ok(editor.includes("renderCollectionValidation({ ...validation, impact: null }, getValidationTitle(mode));"));
+    // The decisions and the sentences are in a module without DOM access or imports, so tests load it.
+    assert.ok(!/\bdocument\.|\bwindow\.|^import /m.test(storeMove));
+    // The status box and the finished message take the job's store from the server.
+    assert.ok(js.includes("storeMoveCard({"));
+    // The card calls no store "not installed" while the installed stores are not loaded, and is drawn again when they arrive.
+    assert.ok(js.includes("storesKnown: Boolean(state.serverInfo),"));
+    assert.ok(js.includes("if (state.selectedCollection) renderCollectionIndexStateBanner();"));
+    assert.ok(js.includes("job?.targetVectorStoreId"));
+    assert.ok(js.includes("movedToast({ job, sourceStoreId: watched.sourceStoreId"));
   });
 
   it("uses session-derived rag headers and keeps validation requests token-free", async () => {
@@ -543,7 +623,8 @@ describe("admin panel static contract", () => {
     assert.equal(js.split("export async function confirmAndReindex(collection)").length - 1, 1, "one shared flow");
     assert.equal(js.split("await confirmAndReindex(").length - 1, 2, "the inspector button and the jobs list both use it");
     assert.equal(js.split('label: "Rebuild everything"').length - 1, 1, "the dialog exists once");
-    assert.equal(js.split("startCollectionReindex(").length - 1, 2, "only the definition and the shared flow call it");
+    // (A save that moves a collection to another vector database asked with its own dialog, after the server's validation.)
+    assert.equal(js.split("startCollectionReindex(").length - 1, 3, "only the definition, the shared flow and the move after a save call it");
     assert.equal(js.split("validateCollectionOnServer(\"update\", collection.id, {})").length - 1, 1, "validation exists once");
     // The definition, the row and the detail view use the same check.
     assert.equal(js.split("canReindexFromJob(job)").length - 1, 3);

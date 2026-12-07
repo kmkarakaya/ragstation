@@ -231,9 +231,22 @@ function renderConfigurationCard(ready) {
     const card = cardWithTitle("healthConfiguration", "Configuration");
     const list = createEl("div", "space-y-2");
     list.appendChild(keyValueRow("Chat LLM", ready?.chatModel ?? "not configured (search only)"));
-    const embedding = ready?.embeddingProvider ? `${ready.embeddingProvider} / ${ready.embeddingModel ?? "-"}` : "-";
+    // /ready does not report the embedding of new collections; GET /v1/admin/config/defaults does (modelDefaults).
+    const modelDefaults = state.configDefaults?.modelDefaults;
+    const embedding = modelDefaults?.embeddingProvider ? `${modelDefaults.embeddingProvider} / ${modelDefaults.embeddingModel || "-"}` : "-";
     list.appendChild(keyValueRow("Embedding for new collections", embedding));
-    list.appendChild(keyValueRow("Vector store", ready?.chromaUrl ?? "-"));
+    // Every installed vector database (GET /ready vectorStores); the first is the default of new collections.
+    const stores = Array.isArray(ready?.vectorStores) ? ready.vectorStores : [];
+    if (stores.length === 0) list.appendChild(keyValueRow("Vector store", ready?.chromaUrl ?? "-"));
+    stores.forEach((store, index) => {
+        const where = store.url ? `${store.url}, ` : "";
+        const reach = store.reachable ? "reachable" : "not reachable";
+        const active = `${formatCount(store.activeCollections ?? 0)} active ${Number(store.activeCollections) === 1 ? "index" : "indexes"}`;
+        list.appendChild(keyValueRow(
+            `Vector DB: ${store.label || store.id}${index === 0 ? " (default)" : ""}`,
+            `${where}${reach}, ${active}`,
+        ));
+    });
     list.appendChild(keyValueRow("Port", ready?.port ?? "-"));
     card.appendChild(list);
     return card;

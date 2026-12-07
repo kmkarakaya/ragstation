@@ -7,11 +7,12 @@ import { syncTabHelp } from "../help.js";
 import { formatJobCounts, jobRoute, watchJob } from "../jobWatch.js";
 import { recordRoute } from "../router.js";
 import { API, elements, state } from "../state.js";
+import { storeMoveCard } from "../storeMove.js";
 import { chatServiceName, loadChatSettings } from "./chatSettings.js";
 import { hasUnsavedChatbotChanges, loadChatbotTab, resetChatbotTab } from "./chatbot.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
 import { loadCollectionFiles, resetFilesTab } from "./documents.js";
-import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
+import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, installedVectorStores, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer, vectorStoreLabel } from "./editor.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
 import { loadUseInAppTab } from "./useInApp.js";
@@ -112,6 +113,16 @@ export function renderCollectionIndexStateBanner() {
     const hasActiveJob = Boolean(activeJob && (activeJob.status === "queued" || activeJob.status === "running"));
     const isIndexing = hasActiveJob || collection.status === "indexing";
     const changedFields = Array.isArray(indexState?.changedFields) ? indexState.changedFields : [];
+    // A move to another vector database has its own words: while the job that builds there is queued or running, and
+    // while the saved store only waits for a re-index. null in every other case.
+    const jobTarget = hasActiveJob && state.activeJobTarget?.jobId === activeJob.id ? state.activeJobTarget.storeId : null;
+    const move = storeMoveCard({
+        collection,
+        activeJob: isIndexing ? { targetVectorStoreId: jobTarget } : null,
+        stores: installedVectorStores(),
+        // Without server-info the list is empty, which does not mean that nothing is installed.
+        storesKnown: Boolean(state.serverInfo),
+    });
 
     // The box only shows when something needs attention; an up-to-date collection says so in its status badge.
     let title = null;
@@ -121,6 +132,10 @@ export function renderCollectionIndexStateBanner() {
         title = "A service is not available";
         tone = "fail";
         summary = "The vector store or the embedding service cannot be reached. Searching and re-indexing wait until it is back.";
+    } else if (isIndexing && move) {
+        title = move.title;
+        tone = "info";
+        summary = move.summary;
     } else if (isIndexing) {
         title = "Indexing";
         tone = "info";
@@ -133,6 +148,9 @@ export function renderCollectionIndexStateBanner() {
     } else if (indexState.status === "no_active_index") {
         title = "Not indexed yet";
         summary = indexState.note || "Nothing can be searched until the collection is indexed. Add documents, then re-index.";
+    } else if (indexState.reindexRequired && move) {
+        title = move.title;
+        summary = move.summary;
     } else if (indexState.reindexRequired) {
         title = "Re-index needed";
         summary = indexState.note || "The saved settings or documents changed since the last index. Searches use the previous index until you re-index.";
@@ -181,10 +199,14 @@ export function renderCollectionIndexStateBanner() {
     }
 }
 
-/** The progress the server reports for a running job (GET /jobs/:id); null when it cannot be loaded. */
-async function loadActiveJobProgress(jobId) {
+/**
+ * The progress the server reports for a running job and the store it builds in (GET /jobs/:id); null when it cannot
+ * be loaded.
+ */
+async function loadActiveJob(jobId) {
     try {
-        return (await apiRequest(`${API.admin}/jobs/${encodeURIComponent(jobId)}`))?.job?.progress ?? null;
+        const data = await apiRequest(`${API.admin}/jobs/${encodeURIComponent(jobId)}`);
+        return { progress: data?.job?.progress ?? null, targetVectorStoreId: data?.job?.targetVectorStoreId ?? null };
     } catch {
         return null;
     }
@@ -723,7 +745,7 @@ export async function updateReadinessTab({ quiet = false } = {}) {
     }
     const token = ++readinessToken;
     readinessInFlight = { token, collectionId };
-    const previousBanner = JSON.stringify([state.selectedCollection, state.selectedReadiness, state.activeJobProgress]);
+    const previousBanner = JSON.stringify([state.selectedCollection, state.selectedReadiness, state.activeJobProgress, state.activeJobTarget]);
     const previousActiveJobId = state.selectedReadiness?.activeJob?.id ?? null;
     const hasSnapshot = Boolean(state.selectedReadiness);
     const hasPhysicalSnapshot = Array.isArray(state.selectedPhysicalCollections);
@@ -765,9 +787,15 @@ export async function updateReadinessTab({ quiet = false } = {}) {
             const activeJob = readinessResult.value?.activeJob;
             if (activeJob && (activeJob.status === "queued" || activeJob.status === "running")) {
                 watchJob({ ...activeJob, collectionId }, state.selectedCollection?.displayName);
-                state.activeJobProgress = await loadActiveJobProgress(activeJob.id);
+                const job = await loadActiveJob(activeJob.id);
+                state.activeJobProgress = job?.progress ?? null;
+                // The store the job builds in (another one than the active index's: the collection is moving). A
+                // failed request keeps what is known about the same job.
+                if (job?.targetVectorStoreId) state.activeJobTarget = { jobId: activeJob.id, storeId: job.targetVectorStoreId };
+                else if (state.activeJobTarget?.jobId !== activeJob.id) state.activeJobTarget = null;
             } else {
                 state.activeJobProgress = null;
+                state.activeJobTarget = null;
             }
             if (!quiet || JSON.stringify(readinessResult.value) !== previousReadiness) renderReadinessData(readinessResult.value);
             else updatePlaygroundCapabilityState();
@@ -815,7 +843,7 @@ export async function updateReadinessTab({ quiet = false } = {}) {
         if (current && stillOpen) {
             state.isLoading.readiness = false;
             state.isLoading.physicalCollections = false;
-            const bannerChanged = JSON.stringify([state.selectedCollection, state.selectedReadiness, state.activeJobProgress]) !== previousBanner;
+            const bannerChanged = JSON.stringify([state.selectedCollection, state.selectedReadiness, state.activeJobProgress, state.activeJobTarget]) !== previousBanner;
             if (!quiet || bannerChanged) renderCollectionIndexStateBanner();
         }
         // A rerun asked for this collection runs now, if it is still the open one; others are dropped.
@@ -870,12 +898,19 @@ export function renderReadinessData(readiness) {
     clearNode(elements.readinessStatusGrid);
     const availability = readiness.modelAvailability || {};
     const capabilities = readiness.capabilities || {};
+    // The store of the active index (vectorStore), and the one the next re-index builds in when it differs.
+    const store = readiness.vectorStore;
+    const storeName = store ? (store.installed === false ? `${store.label || store.id} (not installed)` : store.label || store.id) : "-";
+    const movingTo = store && readiness.desiredVectorStoreId && readiness.desiredVectorStoreId !== store.id
+        ? ` (moves to ${vectorStoreLabel(readiness.desiredVectorStoreId)} at the next re-index)`
+        : "";
     const rows = [
         createReadinessRow("Collection status", readiness.status),
         createReadinessRow("Active index", readiness.hasActivePhysicalCollection, Boolean(readiness.hasActivePhysicalCollection)),
         createReadinessRow("Active version", readiness.activeVersion || "-"),
-        createReadinessRow("Vector store readable", readiness.chromaReadable, Boolean(readiness.chromaReadable)),
-        createReadinessRow("Chunks in the vector store", formatCount(readiness.chromaCount)),
+        createReadinessRow("Vector DB of the active index", `${storeName}${movingTo}`),
+        createReadinessRow("Vector store readable", store ? store.readable : readiness.chromaReadable, Boolean(store ? store.readable : readiness.chromaReadable)),
+        createReadinessRow("Chunks in the vector store", formatCount(store ? store.count : readiness.chromaCount)),
         createReadinessRow(
             `Embedding: ${providerName(availability.embeddingProvider)}, ${availability.embeddingModel || "-"}`
                 + (availability.embeddingServiceId ? ` via ${embeddingServiceName(availability.embeddingServiceId)}` : ""),
@@ -978,15 +1013,16 @@ export function updatePlaygroundCapabilityState(fallbackReason) {
  * Starts a re-index of a collection with its current settings and follows the new job. Shared by the inspector
  * button and the jobs list; the server decides (409 while a job is active). Errors become toasts, never throws.
  * `mode`: "auto" (the server copies unchanged files from the active index when it can) or "full".
+ * `startedMessage`: other words for the toast when the job started (a move to another vector database).
  */
-export async function startCollectionReindex(collection, { mode = "auto" } = {}) {
+export async function startCollectionReindex(collection, { mode = "auto", startedMessage = null } = {}) {
     try {
         const data = await adminMutationRequest(`${API.admin}/collections/${collection.id}/reindex`, {
             method: "POST",
             body: JSON.stringify({ mode }),
         });
         watchJob(data?.job, collection.displayName);
-        showToast("Re-indexing started. You can keep working; a message appears when it finishes.", "success", data?.job?.id
+        showToast(startedMessage || "Re-indexing started. You can keep working; a message appears when it finishes.", "success", data?.job?.id
             ? { action: { label: "View progress", onClick: () => { location.hash = jobRoute(data.job.id); } } }
             : {});
         await Promise.all([loadCollections(), loadJobs(), updateReadinessTab()]);
@@ -1116,5 +1152,6 @@ export function describeIndexedValue(field, value) {
     if (value === undefined || value === null || value === "") return field === "embeddingServiceId" ? "server default" : "-";
     if (field === "embeddingProvider") return providerName(value);
     if (field === "embeddingServiceId") return embeddingServiceName(value);
+    if (field === "vectorStoreId") return vectorStoreLabel(value);
     return String(value);
 }

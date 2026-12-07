@@ -12,7 +12,7 @@ export type KeywordOutcome = {
   matches: number;
 };
 
-/** The id a chunk has in Chroma and in the keyword index: `document.id`, else `<documentId>:<chunkIndex>`. */
+/** The id a chunk has in the vector store and in the keyword index: `document.id`, else `<documentId>:<chunkIndex>`. */
 export function chunkKey(doc: Document): string {
   if (doc.id) return doc.id;
   return `${String(doc.metadata?.documentId)}:${String(doc.metadata?.chunkIndex)}`;

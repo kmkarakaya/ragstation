@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { spawnWorker } from "./spawnWorker.js";
+import { errorText } from "../observability/errorText.js";
 
 /**
  * The main-thread side of a worker thread that owns one local model (built-in embedding or rerank model).
@@ -225,7 +226,8 @@ export function serveModelWorker<Payload, Result>(
     try {
       handle = await load(reportProgress);
     } catch (error) {
-      port.postMessage({ type: "load-error", message: error instanceof Error ? error.message : String(error) });
+      // With the cause: only the message crosses the thread, and a failed download is "fetch failed" without it.
+      port.postMessage({ type: "load-error", message: errorText(error) });
       return;
     }
     port.on("message", async (message: { type: string; id: number; payload: Payload }) => {

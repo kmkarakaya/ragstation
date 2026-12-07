@@ -21,3 +21,15 @@ export const SERVICE_PRESETS: readonly ServicePreset[] = [
   { id: "openai", label: "OpenAI", name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiKeyRequired: true, kinds: ["embedding", "chat"] },
   { id: "openrouter", label: "OpenRouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKeyRequired: true, kinds: ["chat"] },
 ];
+
+/**
+ * The presets of this server. When this server has an Ollama (RAG_OLLAMA_URL, for example the `ollama` container at
+ * http://ollama:11434/v1, installed by the setup page), the Ollama preset points at that one: "this computer" (host.docker.internal) would be
+ * refused, because no Ollama listens there.
+ */
+export function servicePresetsFor(ollamaBaseUrl: string | null): readonly ServicePreset[] {
+  if (!ollamaBaseUrl) return SERVICE_PRESETS;
+  return SERVICE_PRESETS.map((preset) => preset.id === "ollama"
+    ? { ...preset, label: "Ollama (of this server)", baseUrl: ollamaBaseUrl }
+    : preset);
+}

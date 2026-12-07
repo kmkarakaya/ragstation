@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { detectAvailableCpus, resolveBuiltinThreads } from "./embeddings/models.js";
+import { parseVectorStoreSettings, redactSecrets, VECTOR_STORE_ENV } from "./vectorstores/settings.js";
 
 /**
  * Where settings live (one organisation per server):
@@ -51,6 +52,12 @@ export const MACHINE_ENV = {
   sampleCollection: "RAG_SAMPLE_COLLECTION",
   sourceFoldersDir: "RAG_SOURCE_FOLDERS_DIR",
   trustProxy: "RAG_TRUST_PROXY",
+  // Vector databases (src/vectorstores/settings.ts): which are installed, and how to reach each.
+  ...VECTOR_STORE_ENV,
+  /** An Ollama server's address (the setup page has it written to .env): its models are offered for both uses. */
+  ollamaUrl: "RAG_OLLAMA_URL",
+  /** The unix socket of the installer helper (src/installer/); docker-compose.yml sets it. */
+  installerSocket: "RAG_INSTALLER_SOCKET",
 } as const;
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
@@ -158,6 +165,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
   if (!z.string().url().safeParse(chromaUrl).success) {
     throw new Error(`Invalid ${MACHINE_ENV.chromaUrl}: expected a URL such as http://localhost:8000, got "${chromaUrl}".`);
   }
+  const ollamaUrl = envValue(env, MACHINE_ENV.ollamaUrl) ?? null;
+  if (ollamaUrl !== null && !z.string().url().safeParse(ollamaUrl).success) {
+    throw new Error(`Invalid ${MACHINE_ENV.ollamaUrl}: expected a URL such as http://localhost:11434, got "${redactSecrets(ollamaUrl)}".`);
+  }
+  // The installed vector stores, in the configured order (the first one is the default of new collections).
+  const vectorStores = parseVectorStoreSettings(env, cwd, chromaUrl);
   const defaults = SETTING_DEFAULTS;
   const collectionDefaults = {
     distanceMetric: defaults.distanceMetric,
@@ -176,6 +189,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     port: envInteger(env, MACHINE_ENV.port, 3010, (value) => value > 0 && value < 65536, "a port number"),
     registryPath: path.resolve(cwd, envValue(env, MACHINE_ENV.registryPath) ?? "data/registry.sqlite"),
     chromaUrl,
+    /**
+     * The installed vector stores (RAG_VECTOR_STORES; empty on a new install, and the resolver adds the ones installed
+     * while the server runs) with their connections; reported only with secrets redacted.
+     */
+    vectorStores,
+    /** RAG_OLLAMA_URL, or null; an Ollama installed while the server runs is put here too. */
+    ollamaUrl,
+    /** RAG_INSTALLER_SOCKET; null: no helper, databases and Ollama are installed by hand (the API says how). */
+    installerSocket: envValue(env, MACHINE_ENV.installerSocket) ?? null,
     embedding: {
       /** Where built-in models are downloaded and cached. */
       cacheDir: path.resolve(cwd, envValue(env, MACHINE_ENV.embeddingCacheDir) ?? "models"),
@@ -278,7 +300,7 @@ export function assertNoRemovedSettings(env: NodeJS.ProcessEnv = process.env, cw
   }
   if (found.length > 0) {
     throw new Error(
-      "These settings moved (.env keeps only the machine settings: port, Chroma address, data and model folders, "
+      "These settings moved (.env keeps only the machine settings: port, vector databases and their addresses, data and model folders, "
         + `CPU threads, the sample collection):\n${found.join("\n")}`,
     );
   }

@@ -19,7 +19,9 @@ import { setPlaygroundMode } from "./views/playground.js";
 import { SERVICE_VIEWS, closeServiceForm, emptyEmbeddingServicesState, emptyServiceViewState, loadServices, openServiceForm, serviceEl } from "./views/services.js";
 import { closeLocalModelForm, emptyLocalModelsState, hasDownloadingLocalModel, loadLocalModels, openLocalModelForm } from "./views/localModels.js";
 import { emptyUsersState, loadUsers } from "./views/users.js";
+import { resetInstallations } from "./views/installations.js";
 import { emptySettingsState, loadSettings } from "./views/settings.js";
+import { emptySetupWizardState, openSetupWizardIfRequired } from "./views/setupWizard.js";
 
 export let dashboardPollingHandles = [];
 
@@ -87,6 +89,7 @@ export function resetDashboardState() {
     elements.jobDetail?.classList.add("hidden");
     state.watchedJobs.clear();
     state.activeJobProgress = null;
+    state.activeJobTarget = null;
     state.dashboardReady = false;
     state.currentView = "collections";
     state.activeTab = "ready";
@@ -105,6 +108,9 @@ export function resetDashboardState() {
     resetChatbotTab();
     state.users = emptyUsersState();
     state.settings = emptySettingsState();
+    state.collectionDefaults = { data: null, error: null, saving: false };
+    state.setupWizard = emptySetupWizardState();
+    resetInstallations();
     Object.values(SERVICE_VIEWS).forEach((view) => {
         closeServiceForm(view);
         clearNode(serviceEl(view, "TableBody"));
@@ -179,6 +185,15 @@ export async function initializeDashboard() {
     leaveLoginAddress();
     await serverInfoLoaded;
     await applyRoute();
+    // The one-time setup after the first admin (default vector database and embedding model), when it is pending.
+    return openSetupWizardIfRequired(() => {
+        // New collections use the chosen defaults; the sample collection may have been created.
+        loadConfigDefaults();
+        loadModelDiscovery();
+        loadSettings();
+        loadCollections();
+        loadJobs();
+    });
 }
 
 export function switchView(viewId) {

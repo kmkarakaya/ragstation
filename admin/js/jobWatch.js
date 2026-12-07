@@ -1,6 +1,7 @@
 import { apiRequest, normalizeError } from "./api.js";
 import { showToast } from "./dom.js";
 import { API, state } from "./state.js";
+import { activeStoreId, movedToast } from "./storeMove.js";
 
 /**
  * Follows index jobs started or seen in this session (GET /v1/admin/jobs/:id) and tells the user when
@@ -17,13 +18,28 @@ export function onWatchedJobFinished(listener) {
 
 export function watchJob(job, collectionName) {
     if (!job?.id || TERMINAL.has(job.status) || state.watchedJobs.has(job.id)) return;
-    state.watchedJobs.set(job.id, { collectionId: job.collectionId, collectionName: collectionName || job.collectionId });
+    state.watchedJobs.set(job.id, {
+        collectionId: job.collectionId,
+        collectionName: collectionName || job.collectionId,
+        sourceStoreId: sourceStoreOf(job.collectionId),
+    });
+}
+
+/**
+ * The store the collection's index is in while its job runs, from the collections at hand (no request): a job that
+ * builds in another store moves the collection. undefined while the collection is not loaded, null without an index.
+ */
+function sourceStoreOf(collectionId) {
+    const collection = state.collections.find((item) => item.id === collectionId);
+    return collection ? activeStoreId(collection) : undefined;
 }
 
 export async function pollWatchedJobs() {
     for (const [jobId, watched] of [...state.watchedJobs]) {
         try {
             const job = (await apiRequest(`${API.admin}/jobs/${encodeURIComponent(jobId)}`))?.job;
+            // Still running, so the index has not been swapped: the collection, when loaded meanwhile, still names the old store.
+            if (job && !TERMINAL.has(job.status) && watched.sourceStoreId === undefined) watched.sourceStoreId = sourceStoreOf(watched.collectionId);
             if (!job || !TERMINAL.has(job.status)) continue;
             state.watchedJobs.delete(jobId);
             notifyFinished(job, watched);
@@ -39,7 +55,11 @@ function notifyFinished(job, watched) {
         { label: "Open collection", onClick: () => { location.hash = `#/collections/${encodeURIComponent(watched.collectionId)}/readiness`; } },
         { label: "View job", onClick: () => { location.hash = jobRoute(job.id); } },
     ];
-    if (job.status === "succeeded") {
+    // A job that built in another vector database than the index was in moved the collection there.
+    const moved = movedToast({ job, sourceStoreId: watched.sourceStoreId, collectionName: watched.collectionName, stores: state.serverInfo?.vectorStores });
+    if (moved) {
+        showToast(moved, "success", { actions, durationMs: 8000 });
+    } else if (job.status === "succeeded") {
         const counts = formatJobCounts(job);
         showToast(`Indexing finished: ${watched.collectionName}${counts ? ` (${counts})` : ""}. It is searchable now.`, "success", { actions, durationMs: 8000 });
     } else if (job.status === "failed") {

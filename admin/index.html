@@ -78,6 +78,95 @@
         </div>
     </section>
 
+    <!-- One-time setup after the first admin (GET/POST /v1/admin/setup-wizard, /v1/admin/installations): a checkout-like
+         flow, vector databases, embedding model, answers, review, install. It takes the dashboard's place until it is finished. -->
+    <section id="setupWizardShell" class="hidden auth-shell setup-wizard-shell" aria-labelledby="setupWizardTitle">
+        <div class="auth-shell__backdrop"></div>
+        <div class="auth-shell__content setup-wizard__content">
+            <div class="auth-shell__intro">
+                <img src="/admin/brand/icon-app-128.png" alt="" width="64" height="64" class="mb-4 rounded-2xl shadow-lg">
+                <p class="auth-shell__eyebrow">First start</p>
+                <h1 id="setupWizardTitle" class="auth-shell__title">Set up RAGStation</h1>
+                <p class="auth-shell__copy">
+                    Choose the vector databases and models you want. Only what you choose is downloaded and installed,
+                    and you can add more later under Settings.
+                </p>
+                <nav aria-label="Setup steps" class="mt-6">
+                    <ol id="setupWizardSteps" class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600 lg:block lg:space-y-1">
+                        <li><button type="button" data-step="store" class="setup-step"><span class="setup-step__mark" aria-hidden="true">1</span><span>Vector database</span></button></li>
+                        <li><button type="button" data-step="model" class="setup-step"><span class="setup-step__mark" aria-hidden="true">2</span><span>Embedding model</span></button></li>
+                        <li><button type="button" data-step="answers" class="setup-step"><span class="setup-step__mark" aria-hidden="true">3</span><span>Answers</span></button></li>
+                        <li><button type="button" data-step="rerank" class="setup-step"><span class="setup-step__mark" aria-hidden="true">4</span><span>Reranking</span></button></li>
+                        <li><button type="button" data-step="review" class="setup-step"><span class="setup-step__mark" aria-hidden="true">5</span><span>Review</span></button></li>
+                        <li><button type="button" data-step="install" class="setup-step"><span class="setup-step__mark" aria-hidden="true">6</span><span>Install</span></button></li>
+                    </ol>
+                </nav>
+            </div>
+            <div class="auth-panel">
+                <div id="setupWizardError" class="hidden mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert"></div>
+                <form id="setupWizardForm" class="space-y-4">
+                    <fieldset id="setupWizardStepStore" class="space-y-3">
+                        <legend class="sr-only">Vector database</legend>
+                        <h2 id="setupWizardHeadingStore" tabindex="-1" class="text-xl font-semibold text-slate-900">1. Vector database</h2>
+                        <p class="text-sm text-slate-500">Where collections keep their vectors. Choose one or more; the default one is used by new collections. Each collection can still choose another one.</p>
+                        <div id="setupWizardStores" class="space-y-2"></div>
+                    </fieldset>
+                    <fieldset id="setupWizardStepModel" class="hidden space-y-3">
+                        <legend class="sr-only">Embedding model</legend>
+                        <h2 id="setupWizardHeadingModel" tabindex="-1" class="text-xl font-semibold text-slate-900">2. Embedding models</h2>
+                        <p class="text-sm text-slate-500">A model that turns documents and questions into vectors. Choose one or more; the default one is used by new collections. A collection keeps the model it was indexed with.</p>
+                        <div id="setupWizardModels" class="max-h-96 space-y-2 overflow-y-auto pr-1"></div>
+                        <div id="setupWizardDefaultModel"></div>
+                        <div id="setupWizardOllamaModel"></div>
+                    </fieldset>
+                    <fieldset id="setupWizardStepAnswers" class="hidden space-y-3">
+                        <legend class="sr-only">Answers</legend>
+                        <h2 id="setupWizardHeadingAnswers" tabindex="-1" class="text-xl font-semibold text-slate-900">3. Answers (optional)</h2>
+                        <p class="text-sm text-slate-500">A chat model writes an answer from the passages a search finds. Choose one or more. Without one RAGStation is search only; a chat model can be added at any time.</p>
+                        <div id="setupWizardChatModels" class="max-h-96 space-y-2 overflow-y-auto pr-1"></div>
+                        <div id="setupWizardDefaultChat"></div>
+                        <div id="setupWizardOllamaAnswers"></div>
+                    </fieldset>
+                    <fieldset id="setupWizardStepRerank" class="hidden space-y-3">
+                        <legend class="sr-only">Reranking</legend>
+                        <h2 id="setupWizardHeadingRerank" tabindex="-1" class="text-xl font-semibold text-slate-900">4. Reranking (optional)</h2>
+                        <p class="text-sm text-slate-500">A reranker reads the passages a search finds together with the question and puts the best first. It runs inside RAGStation on the CPU, which makes a search a little slower. Choose one or more; the default one is used by new collections.</p>
+                        <div id="setupWizardRerankers" class="max-h-96 space-y-2 overflow-y-auto pr-1"></div>
+                        <div id="setupWizardDefaultReranker"></div>
+                    </fieldset>
+                    <fieldset id="setupWizardStepReview" class="hidden space-y-3">
+                        <legend class="sr-only">Review</legend>
+                        <h2 id="setupWizardHeadingReview" tabindex="-1" class="text-xl font-semibold text-slate-900">5. Review</h2>
+                        <div id="setupWizardReview" class="space-y-3"></div>
+                        <div class="flex items-start gap-3">
+                            <input id="setupWizardSample" type="checkbox" class="mt-1 h-4 w-4">
+                            <label for="setupWizardSample" class="text-sm text-slate-700">Create the sample collection with these defaults and index it</label>
+                        </div>
+                        <p id="setupWizardSampleNote" class="text-xs text-slate-500"></p>
+                        <div id="setupWizardManual" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"></div>
+                    </fieldset>
+                    <section id="setupWizardStepInstall" class="hidden space-y-3" aria-labelledby="setupWizardHeadingInstall">
+                        <h2 id="setupWizardHeadingInstall" tabindex="-1" class="text-xl font-semibold text-slate-900">6. Install</h2>
+                        <p id="setupWizardInstallStatus" class="text-sm font-medium text-slate-700" role="status" aria-live="polite"></p>
+                        <ul id="setupWizardInstallItems" class="space-y-2"></ul>
+                        <p id="setupWizardInstallLost" class="hidden text-xs text-amber-700">The connection to the server was lost. Trying again; the installation keeps running.</p>
+                        <div id="setupWizardInstallManual" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"></div>
+                        <div id="setupWizardInstallResult" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"></div>
+                        <div id="setupWizardInstallActions" class="flex flex-wrap justify-end gap-2 pt-2"></div>
+                    </section>
+                    <div id="setupWizardNav" class="flex items-center justify-between gap-3 pt-2">
+                        <button id="setupWizardBack" type="button" class="invisible rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">Back</button>
+                        <div class="flex items-center gap-2">
+                            <button id="setupWizardLater" type="button" class="rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:text-slate-800" title="Open the dashboard now; this page shows again the next time you open the panel">Later</button>
+                            <button id="setupWizardNext" type="button" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">Next</button>
+                            <button id="setupWizardFinish" type="submit" class="hidden rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">Install and finish</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </section>
+
     <div id="dashboardShell" class="hidden flex h-screen overflow-hidden">
     <!-- Sidebar Navigation -->
     <aside class="w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0">
@@ -997,6 +1086,20 @@
                         <div id="modelDiscoveryPanel" class="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                             <p id="modelDiscoverySummary" class="text-xs text-slate-600">Loading the available models...</p>
                             <span id="modelDiscoveryStatus" class="shrink-0 rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-600">Loading</span>
+                        </div>
+                    </section>
+
+                    <section id="vectorStoreField" class="hidden space-y-3 border-t border-slate-100 pt-4">
+                        <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Vector Database</h4>
+                        <div id="vectorStoreChoice">
+                            <label class="block text-xs font-medium text-slate-500 mb-1" for="editVectorStore">Vector DB</label>
+                            <select id="editVectorStore" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
+                            <p id="vectorStoreChoiceHint" class="mt-1 text-xs text-slate-500"></p>
+                        </div>
+                        <div id="vectorStoreSingle" class="hidden">
+                            <p class="mb-1 text-xs font-medium text-slate-500">Vector DB</p>
+                            <p id="vectorStoreSingleName" class="text-sm font-semibold text-slate-700"></p>
+                            <p id="vectorStoreSingleHint" class="mt-1 text-xs text-slate-500"></p>
                         </div>
                     </section>
 

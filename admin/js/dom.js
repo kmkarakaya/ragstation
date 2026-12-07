@@ -415,6 +415,7 @@ export const VALIDATION_FIELD_LABELS = {
     embeddingProvider: "Embedding provider",
     embeddingModel: "Embedding model",
     embeddingServiceId: "Embedding service",
+    vectorStoreId: "Vector DB",
 };
 
 export function formatValidationFieldLabel(field) {

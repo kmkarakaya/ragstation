@@ -3,6 +3,8 @@ dist/
 .chroma/
 .rag_index/
 chroma_data/
+# A CA bundle of your own (EXTRA_CA_CERTS)
+ca-bundle.pem
 npm-debug.log*
 *.log
 data/*.sqlite

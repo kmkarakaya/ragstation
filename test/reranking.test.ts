@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
+import { mockChromaSearch } from "./helpers/chromaSearch.js";
 import { ChromaClient } from "chromadb";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
@@ -142,7 +142,7 @@ describe("retrieveSources with a reranker", () => {
   /** Ten passages a..j in vector order (a is the nearest). */
   function mockStore(t: any, asked?: { k?: number }) {
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 20 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
+    mockChromaSearch(t.mock, async (_vector: number[], k: number) => {
       if (asked) asked.k = k;
       return "abcdefghij".split("").map((id, index) => [doc(id), 0.05 * (index + 1)]) as any;
     });

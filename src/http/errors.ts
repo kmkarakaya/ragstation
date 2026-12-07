@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { RequestContext } from "./requestContext.js";
 import { RagQueryError } from "../rag.js";
+import { isVectorStoreError } from "../vectorstores/errors.js";
 
 export type ApiErrorCode =
   | "INVALID_REQUEST_BODY"
@@ -49,6 +50,7 @@ export type ApiErrorCode =
   | "CHAT_SERVICE_IN_USE"
   | "CHAT_SERVICE_READ_ONLY"
   | "CHAT_MODEL_MISSING"
+  | "CHAT_MODEL_EMBEDDING_ONLY"
   | "ACCESS_KEY_INVALID"
   | "ACCESS_KEY_REQUIRED"
   | "ACCESS_KEY_ORIGIN_NOT_ALLOWED"
@@ -60,6 +62,11 @@ export type ApiErrorCode =
   | "USER_NOT_FOUND"
   | "LAST_ADMIN"
   | "PASSWORD_INVALID"
+  | "VECTOR_STORE_NOT_INSTALLED"
+  | "NO_VECTOR_STORE"
+  | "INSTALLATION_RUNNING"
+  | "INSTALLER_UNAVAILABLE"
+  | "OLLAMA_REQUIRED"
   | "INTERNAL_ERROR";
 
 export type ApiErrorResponse = {
@@ -202,6 +209,18 @@ export function buildErrorReply(error: unknown, context?: RequestContext): ApiEr
       details: error.details,
       context,
       retryAfterSeconds: error.retryAfterSeconds,
+    });
+  }
+
+  // A store that is not installed (any more): a server configuration state, never a 500.
+  if (isVectorStoreError(error, "not_configured")) {
+    return errorReply({
+      statusCode: 503,
+      error: "Vector store not installed",
+      code: "VECTOR_STORE_NOT_INSTALLED",
+      message: error.message,
+      details: { vectorStoreId: error.details.storeId },
+      context,
     });
   }
 

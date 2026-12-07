@@ -1,9 +1,13 @@
 import fs from "node:fs";
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { installedVectorStores, resolveCollectionDefaults, type EmbeddingDefault } from "../collections/defaults.js";
 import type { CollectionRegistry, RequestContext } from "../collections/types.js";
+import type { VectorStoreResolver } from "../vectorstores/types.js";
 import type { ResolvedConfig } from "../config.js";
 import { checkUploadName, collectionFolder } from "../documents/collectionFiles.js";
+import { getBuiltinEmbeddingModelSpec, isBuiltinModelCached } from "../embeddings/index.js";
+import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { buildCreateCollectionInput } from "../http/collectionValidation.js";
 import { assertEmbeddingAvailable } from "../http/modelAvailability.js";
 import type { IndexJobRunner } from "../indexing/jobRunner.js";
@@ -13,6 +17,8 @@ import { emitOperationalLog, type OperationalLogSink } from "../observability/lo
 /**
  * First-run experience: when the registry has never had a collection, create one, copy the bundled sample
  * documents into its folder (as if they were uploaded) and start indexing it, so a new user can search right away.
+ * On a new install the setup wizard runs it with the defaults the first admin chose (so nothing is downloaded before
+ * the model is chosen); older installs without a wizard still get it at startup (src/server.ts).
  *
  * Runs once per registry: a deleted sample is only archived, so it is never recreated, and existing
  * installs (which already have collections) never get one.
@@ -26,7 +32,7 @@ export const SAMPLE_SOURCE_CANDIDATES = ["data/sample", "samples"] as const;
 const SAMPLE_CONTEXT: RequestContext = { tenantId: "default", userId: "system", requestId: "startup-sample" };
 
 export type SampleCollectionResult =
-  | { status: "disabled" | "not-first-start" | "no-sample-documents" }
+  | { status: "disabled" | "not-first-start" | "no-sample-documents" | "no-vector-store" }
   | { status: "created-not-indexed"; collectionId: string; reason: string }
   | { status: "created-and-indexing"; collectionId: string; jobId: string };
 
@@ -50,9 +56,19 @@ export async function ensureSampleCollection(input: {
   logEvent?: OperationalLogSink;
   /** Injectable for tests. */
   checkEmbedding?: Parameters<typeof assertEmbeddingAvailable>[0]["check"];
+  /**
+   * The defaults to create it with (the setup wizard's choice). Without them, the tenant's stored defaults, else the
+   * built-in model and the first installed store.
+   */
+  defaults?: { embedding: EmbeddingDefault; vectorStoreId?: string | null; rerankModel?: string | null };
+  /** The installed vector stores; without them, Chroma only. */
+  vectorStores?: Pick<VectorStoreResolver, "list">;
+  /** Who creates it: the admin finishing the setup wizard; the server itself at startup. */
+  context?: RequestContext;
 }): Promise<SampleCollectionResult> {
   const { registry, jobRunner, runtimeConfig } = input;
   const log = input.log ?? console;
+  const context = input.context ?? SAMPLE_CONTEXT;
 
   if (!runtimeConfig.sampleCollectionEnabled) return { status: "disabled" };
   if (await registry.countAllCollections() > 0) return { status: "not-first-start" };
@@ -63,12 +79,20 @@ export async function ensureSampleCollection(input: {
     return { status: "no-sample-documents" };
   }
 
-  const collection = await registry.createCollection(SAMPLE_CONTEXT, buildCreateCollectionInput({
+  // No database yet (a new install before its setup page is done): the setup page creates the sample later.
+  if (input.vectorStores?.list().length === 0) return { status: "no-vector-store" };
+
+  // The defaults for new collections: the wizard's choice, the tenant's stored one, else the built-in model (it needs
+  // no setup, so the sample works on the very first start).
+  const stored = input.defaults ? null : await resolveCollectionDefaults(registry, context, installedVectorStores(input.vectorStores));
+  const embedding = input.defaults?.embedding ?? stored!.embedding;
+  const vectorStoreId = input.defaults?.vectorStoreId ?? stored?.vectorStoreId;
+  const collection = await registry.createCollection(context, buildCreateCollectionInput({
     displayName: SAMPLE_COLLECTION_NAME,
     description: "English documents about this backend and how RAG works. Created on the first start; delete it any time.",
-    // The built-in model: it needs no setup, so the sample works on the very first start.
-    embeddingProvider: "builtin",
-  }, runtimeConfig));
+    ...(vectorStoreId ? { vectorStoreId } : {}),
+    rerankModel: input.defaults ? input.defaults.rerankModel ?? null : stored!.rerankModel,
+  }, runtimeConfig, embedding));
 
   // The collection exists now, and an existing collection stops every later start from trying again. So a failed
   // copy (full disk, read-only ./data) leaves it empty rather than half-filled, and says so, instead of a silent
@@ -81,7 +105,7 @@ export async function ensureSampleCollection(input: {
     const reason = `The sample documents could not be copied into ${folder}: ${error instanceof Error ? error.message : String(error)}`;
     log.log(`Sample collection created without documents. ${reason} Upload documents to "${SAMPLE_COLLECTION_NAME}" in the admin panel, or delete it.`);
     emitOperationalLog(input.logEvent, {
-      ...SAMPLE_CONTEXT,
+      ...context,
       collectionId: collection.id,
       operation: "sample_collection",
       status: "failed",
@@ -93,7 +117,13 @@ export async function ensureSampleCollection(input: {
   try {
     await assertEmbeddingAvailable({
       runtimeConfig,
-      target: { provider: collection.embeddingProvider, model: collection.embeddingModel, serviceId: collection.embeddingServiceId },
+      // An embedding service is looked up (with its connection), as for any other collection.
+      target: await resolveEmbeddingTarget({
+        registry,
+        runtimeConfig,
+        context,
+        target: { provider: collection.embeddingProvider, model: collection.embeddingModel, serviceId: collection.embeddingServiceId },
+      }),
       action: "The sample collection cannot be indexed.",
       check: input.checkEmbedding,
     });
@@ -101,7 +131,7 @@ export async function ensureSampleCollection(input: {
     const reason = error instanceof Error ? error.message : String(error);
     log.log(`Sample collection created but not indexed: ${reason} Fix the embedding setup, then re-index "${SAMPLE_COLLECTION_NAME}" in the admin panel.`);
     emitOperationalLog(input.logEvent, {
-      ...SAMPLE_CONTEXT,
+      ...context,
       collectionId: collection.id,
       operation: "sample_collection",
       status: "skipped",
@@ -110,11 +140,15 @@ export async function ensureSampleCollection(input: {
     return { status: "created-not-indexed", collectionId: collection.id, reason };
   }
 
-  const job = await startReindexJob({ registry, collectionId: collection.id, context: SAMPLE_CONTEXT, runtimeConfig });
+  const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
   jobRunner.start(job.id);
-  log.log(`Sample collection "${SAMPLE_COLLECTION_NAME}" created; indexing started (job ${job.id}). The first indexing with the built-in model downloads it once (~350 MB).`);
+  const builtinSpec = collection.embeddingProvider === "builtin" ? getBuiltinEmbeddingModelSpec(collection.embeddingModel) : undefined;
+  const download = builtinSpec && !isBuiltinModelCached(builtinSpec.id, runtimeConfig.embedding.cacheDir)
+    ? ` The first indexing with the built-in model downloads it once (~${builtinSpec.approxDownloadMb} MB).`
+    : "";
+  log.log(`Sample collection "${SAMPLE_COLLECTION_NAME}" created; indexing started (job ${job.id}).${download}`);
   emitOperationalLog(input.logEvent, {
-    ...SAMPLE_CONTEXT,
+    ...context,
     collectionId: collection.id,
     jobId: job.id,
     operation: "sample_collection",

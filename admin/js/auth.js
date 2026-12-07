@@ -84,6 +84,8 @@ export function setDashboardVisible(visible) {
     if (elements.authShell) {
         elements.authShell.classList.toggle("hidden", visible);
     }
+    // The setup wizard opens over a loaded dashboard (initializeDashboard); signing in or out closes it.
+    elements.setupWizardShell?.classList.add("hidden");
 }
 
 export function resetAuthForm() {
@@ -145,7 +147,8 @@ async function openDashboardWith(data) {
     resetAuthForm();
     resetDashboardState();
     setDashboardVisible(true);
-    await initializeDashboard();
+    // True when the one-time setup wizard took the dashboard's place.
+    return initializeDashboard();
 }
 
 export async function loginAdmin(event) {
@@ -190,13 +193,16 @@ export async function completeSetup(event) {
     }
     try {
         setButtonLoading(elements.setupButton, true, "Creating...");
-        await openDashboardWith(await apiRequest(adminSetupUrl(), {
+        const wizardShown = await openDashboardWith(await apiRequest(adminSetupUrl(), {
             method: "POST",
             body: JSON.stringify({ setupCode, username, password }),
         }));
+        // Normally the one-time setup wizard (default vector database and embedding model) is shown now.
         showToast(
-            "Admin created. Next: add an embedding or chat service (Ollama, OpenAI, ...) under Embedding services and Chat services. "
-            + "The built-in model needs no setup, so you can also start with a collection right away.",
+            wizardShown
+                ? "Admin created. Choose the databases and models next."
+                : "Admin created. Next: add an embedding or chat service (Ollama, OpenAI, ...) under Embedding services and Chat services. "
+                    + "The built-in model needs no setup, so you can also start with a collection right away.",
             "success",
         );
     } catch (error) {

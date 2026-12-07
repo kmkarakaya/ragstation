@@ -68,6 +68,16 @@ export type CollectionIndexSnapshot = {
   /** Normalized: null for builtin, the service id for openai-compatible. */
   embeddingServiceId: string | null;
   /**
+   * The vector store (an installed store's id) the index is in. Parsed snapshots always carry it ("chroma" for indexes
+   * built before stores were selectable); a missing value means "chroma".
+   */
+  vectorStoreId?: string;
+  /**
+   * Vector length of the index (recorded when it was built; absent for older indexes). Not a setting, so it is never
+   * a "changed field"; searches compare the query vector with it before calling the store.
+   */
+  embeddingDimensions?: number;
+  /**
    * INDEX_FORMAT_VERSION of the loaders and chunker the index was built with (src/ingestion/chunking.ts).
    * Only on snapshots of indexes built since incremental re-index; not a saved setting, so it is never compared
    * as a "changed field" (see indexState.ts), only by the incremental re-index check.
@@ -119,6 +129,14 @@ export type RagCollection = {
    * API (admin panel: Embedding services). Required for openai-compatible collections.
    */
   embeddingServiceId?: string;
+  /**
+   * The vector store (id of an installed store) the next re-index builds in (desired). Reads use activeVectorStoreId;
+   * a change takes effect with the next re-index, which copies the stored vectors over (no re-embedding).
+   * The registry always sets it; a missing value (a hand-made object) means "chroma".
+   */
+  vectorStoreId?: string;
+  /** The vector store the active index is in; unset while there is no active index. */
+  activeVectorStoreId?: string;
   distanceMetric: DistanceMetric;
   chromaCollectionConfiguration: Record<string, unknown>;
   chunkSize: number;
@@ -219,6 +237,8 @@ export type IndexJob = {
   targetEmbeddingProvider: EmbeddingProvider;
   targetEmbeddingModel: string;
   targetEmbeddingServiceId?: string;
+  /** The vector store the job builds in (the collection's desired store when the job was created). */
+  targetVectorStoreId: string;
   targetChromaConfiguration: Record<string, unknown>;
   startedAt?: string;
   finishedAt?: string;
@@ -342,6 +362,8 @@ export type CreateCollectionInput = {
   embeddingProvider?: EmbeddingProvider;
   embeddingModel: string;
   embeddingServiceId?: string;
+  /** An installed store's id; default "chroma" (the HTTP API fills in the server's default). */
+  vectorStoreId?: string;
   distanceMetric: DistanceMetric;
   chromaCollectionConfiguration?: Record<string, unknown>;
   chunkSize: number;
@@ -366,6 +388,7 @@ export type UpdateCollectionPatch = {
   embeddingProvider?: RagCollection["embeddingProvider"];
   embeddingModel?: RagCollection["embeddingModel"];
   embeddingServiceId?: RagCollection["embeddingServiceId"] | null;
+  vectorStoreId?: string;
   distanceMetric?: RagCollection["distanceMetric"];
   chromaCollectionConfiguration?: RagCollection["chromaCollectionConfiguration"];
   chunkSize?: RagCollection["chunkSize"];
@@ -419,6 +442,8 @@ export type CompleteIndexJobResult = {
    * collection's settings at completion, which may have been edited while the job ran.
    */
   indexSettings?: IndexBuildSettings;
+  /** Vector length of the built index; recorded on the physical record and in the new snapshot. */
+  dimensions?: number;
 };
 
 /** What a build used to turn files into chunks and vectors; recorded in the new index snapshot. */
@@ -438,6 +463,10 @@ export type PhysicalCollectionRecord = {
   version: string;
   status: PhysicalCollectionStatus;
   chromaConfiguration: Record<string, unknown>;
+  /** The vector store the index is in (an installed store's id; "chroma" for older records). */
+  vectorStoreId: string;
+  /** Vector length, once the build that made it succeeded. */
+  dimensions?: number;
   /** Files with indexable content in the index (documentCount counts loaded parts: a PDF gives one per page). */
   indexedFileCount?: number;
   documentCount?: number;
@@ -550,6 +579,68 @@ export type ChatSystemPrompt = {
   updatedBy: string;
   updatedAt: string;
 };
+
+/**
+ * What a new collection of the tenant uses when the request names none: the vector database and the embedding
+ * (chosen in the setup wizard, changed under Settings). Without a stored row: the built-in model and the first
+ * installed vector database (src/collections/defaults.ts).
+ */
+export type CollectionDefaults = {
+  tenantId: string;
+  /** An installed vector store id (one store per kind, so the id is the kind: "chroma", "pgvector", ...). */
+  vectorStoreId: string;
+  embeddingProvider: EmbeddingProvider;
+  embeddingModel: string;
+  /** openai-compatible: the embedding service; null for the built-in model. */
+  embeddingServiceId: string | null;
+  /** The reranker of new collections; null: none. */
+  rerankModel: string | null;
+  updatedBy: string;
+  updatedAt: string;
+};
+
+export type CollectionDefaultsInput = Pick<
+  CollectionDefaults,
+  "vectorStoreId" | "embeddingProvider" | "embeddingModel" | "embeddingServiceId" | "rerankModel"
+>;
+
+export interface CollectionDefaultsStore {
+  /** The tenant's stored defaults, or null (then the built-in fallbacks apply). */
+  getCollectionDefaults(context: RequestContext): Promise<CollectionDefaults | null>;
+  setCollectionDefaults(context: RequestContext, input: CollectionDefaultsInput): Promise<CollectionDefaults>;
+}
+
+export function isCollectionDefaultsStore(value: unknown): value is CollectionDefaultsStore {
+  return Boolean(value) && typeof (value as CollectionDefaultsStore).getCollectionDefaults === "function"
+    && typeof (value as CollectionDefaultsStore).setCollectionDefaults === "function";
+}
+
+/** A server-wide state value, for example the setup wizard ("pending" from the first admin until it is finished). */
+export type ServerStateEntry = { key: string; value: string; updatedBy: string; updatedAt: string };
+
+/**
+ * The one-time setup wizard: "pending" is stored together with the first admin (POST /v1/admin/setup), "done" when
+ * an admin finishes it. No row (older registries, admins added another way) means there is no wizard.
+ */
+export const SETUP_WIZARD_STATE_KEY = "setup_wizard";
+export const SETUP_WIZARD_PENDING = "pending";
+export const SETUP_WIZARD_DONE = "done";
+/** What was installed while the server ran and its environment does not say yet (src/installations/additions.ts). */
+export const INSTALLED_ADDITIONS_KEY = "installed_additions";
+
+export interface ServerStateStore {
+  getServerState(key: string): Promise<ServerStateEntry | null>;
+  /**
+   * Stores a value. With `expected`, only while the stored value is that one, in one statement (two requests can
+   * never both move "pending" on). Returns whether the value was stored.
+   */
+  setServerState(key: string, value: string, updatedBy: string, expected?: string): Promise<boolean>;
+}
+
+export function isServerStateStore(value: unknown): value is ServerStateStore {
+  return Boolean(value) && typeof (value as ServerStateStore).getServerState === "function"
+    && typeof (value as ServerStateStore).setServerState === "function";
+}
 
 /**
  * A collection access key: lets an app read one collection through /v1/rag (list, detail, ready, retrieve, query)
@@ -679,10 +770,24 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
     collectionId: string;
     version: string;
     chromaConfiguration: Record<string, unknown>;
+    /** The store the index is built in; default "chroma". */
+    vectorStoreId?: string;
   }): Promise<PhysicalCollectionRecord>;
+  /**
+   * Records a finished cleanup: a `delete_pending` or `cleanup_failed` record becomes `deleted`. A due `failed_build`
+   * record keeps its status and the job's error (`cleanupError`); only its `deleteAfter` is cleared, so it is never
+   * due again. Any other record is an error.
+   */
   markPhysicalCollectionDeleted(name: string): Promise<void>;
-  /** Records a failed cleanup; `retryAfter` (ISO) postpones the next attempt (backoff), else it stays due. */
+  /**
+   * Records a failed cleanup; `retryAfter` (ISO) postpones the next attempt (backoff), else it stays due. The record
+   * becomes `cleanup_failed` with the error, except a due `failed_build` one: it keeps its status and the job's error.
+   */
   markPhysicalCollectionCleanupFailed(name: string, error: string, retryAfter?: string): Promise<void>;
+  /**
+   * What the cleanup has to delete now, oldest due first: `delete_pending` and `cleanup_failed` records, and
+   * `failed_build` records that have not had their one pass yet (a build that failed may have left its index).
+   */
   listDuePhysicalCollectionsForCleanup(nowIso: string, limit: number): Promise<PhysicalCollectionRecord[]>;
   /**
    * Names of the physical collections that still have (or are about to have) data: every status except `deleted` and
@@ -693,6 +798,8 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   collectionExists(collectionId: string): Promise<boolean>;
   /** Distinct rerank models of all tenants' live collections (to start them at server start). */
   listRerankModelsInUse?(): string[];
+  /** Vector store ids that a live collection uses or that still hold an index (all tenants); for an update of an old install. */
+  listVectorStoresInUse?(): string[];
   /** Records the fingerprint (and, when given, the file list) of the source an index job saw. */
   setIndexJobSourceFingerprint(jobId: string, fingerprint: string, files?: SourceFileStamp[]): void;
   /** Records what the job changed in the file set compared with the last succeeded job (null = unknown). */

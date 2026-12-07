@@ -10,8 +10,8 @@ import {
   queryChunksByIds,
 } from "../../src/collections/chromaCollections.js";
 
-// Hybrid search loads keyword-only hits from Chroma with `query` restricted to their ids, so that each passage keeps
-// its real vector distance and the threshold means the same for every passage. This checks it on the real server.
+// Hybrid search loads keyword-only hits by id and computes their distance from the stored vector, so that each passage
+// has its real vector distance and the threshold means the same for every passage. This checks it on the real server.
 const url = new URL(config.chromaUrl);
 const client = new ChromaClient({ host: url.hostname, port: Number(url.port || 80), ssl: url.protocol === "https:" });
 
@@ -48,6 +48,7 @@ for (const metric of ["l2", "cosine", "ip"] as const) {
       const docs = await queryChunksByIds({
         collectionName: name,
         queryVector,
+        distanceMetric: metric,
         ids: ["doc-b:0", "doc-c:0"],
         runtimeConfig: config,
       });
@@ -72,6 +73,7 @@ describe("queryChunksByIds with an id that is not in the collection", () => {
     const docs = await queryChunksByIds({
       collectionName: name,
       queryVector,
+      distanceMetric: "l2",
       ids: ["doc-a:0", "gone:7"],
       runtimeConfig: config,
     });

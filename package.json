@@ -23,13 +23,17 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
+    "@lancedb/lancedb": "^0.42.1",
     "@langchain/classic": "^1.0.34",
     "@langchain/community": "^1.0.0",
     "@langchain/core": "^1.0.0",
     "@langchain/openai": "^1.8.2",
     "@langchain/textsplitters": "^1.0.0",
     "@mixmark-io/domino": "^2.2.0",
+    "@qdrant/js-client-rest": "^1.20.0",
     "@xmldom/xmldom": "^0.9.12",
+    "@zilliz/milvus2-sdk-node": "^3.0.11",
+    "apache-arrow": "^21.2.0",
     "better-sqlite3": "^12.10.0",
     "chromadb": "^3.5.0",
     "d3-dsv": "^3.0.2",
@@ -39,9 +43,12 @@
     "mammoth": "^1.12.0",
     "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
+    "pg": "^8.23.1",
+    "pgvector": "^0.3.1",
     "read-excel-file": "^9.3.20",
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
+    "weaviate-client": "^3.15.3",
     "word-extractor": "^1.0.4",
     "zod": "^3.25.76"
   },
@@ -51,6 +58,7 @@
     "@types/express": "^5.0.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/turndown": "^5.0.6",
     "tailwindcss": "^3.4.19",
     "tsx": "^4.0.0",
@@ -59,7 +67,8 @@
   },
   "overrides": {
     "@langchain/community": {
-      "@huggingface/transformers": "$@huggingface/transformers"
+      "@huggingface/transformers": "$@huggingface/transformers",
+      "@lancedb/lancedb": "$@lancedb/lancedb"
     }
   }
 }

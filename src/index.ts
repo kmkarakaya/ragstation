@@ -4,8 +4,10 @@ import { loadStoredSettings } from "./settings.js";
 import { startReindexJob, runIndexJob } from "./indexing/jobs.js";
 import type { IndexJobRequestedMode } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
+import { applyInstalledAdditions } from "./installations/additions.js";
 import { loadLocalModels } from "./localModels/catalog.js";
 import { keywordIndexPath, SqliteKeywordIndex, type KeywordIndex } from "./keywordIndex/index.js";
+import { createVectorStoreResolver, type InstalledVectorStores } from "./vectorstores/resolver.js";
 import {
   createConsoleLogSink,
   createPersistentOperationalLogSink,
@@ -29,6 +31,10 @@ export async function runIndexing(
     logEvent?: OperationalLogSink;
     /** The keyword index (hybrid search); default: `keyword-index.sqlite` next to the registry file. */
     keywordIndex?: KeywordIndex;
+    /** The installed vector stores; default: a resolver of the runtime config's (closed at the end). */
+    vectorStores?: InstalledVectorStores;
+    /** The environment the process started with (tests). */
+    env?: NodeJS.ProcessEnv;
     deps?: {
       buildPhysicalCollection?: any;
     };
@@ -49,6 +55,13 @@ export async function runIndexing(
   // This process writes the keyword index itself (the server has its own handle on the same file).
   const ownKeywordIndex = options.keywordIndex ? undefined : new SqliteKeywordIndex(keywordIndexPath(runtimeConfig.registryPath));
   const keywordIndex = options.keywordIndex ?? ownKeywordIndex;
+  // The installed vector stores, as the server has them: the ones of RAG_VECTOR_STORES and the ones installed since the
+  // container was made (this process may have another environment than the server, so it changes nothing about them).
+  if (!options.vectorStores) {
+    await applyInstalledAdditions({ registry, runtimeConfig, env: options.env, keepOutdated: true, log });
+  }
+  // Closed when the job is done.
+  const vectorStores = options.vectorStores ?? createVectorStoreResolver(runtimeConfig);
   // The settings saved in the admin panel (read once: changes made while this runs are not seen).
   await loadStoredSettings(registry, runtimeConfig, log);
   // Models an admin added (Retrieval models) must be known before a collection that uses one is indexed.
@@ -64,13 +77,14 @@ export async function runIndexing(
     const job = await startReindexJob({ registry, collectionId, context, runtimeConfig, mode });
     log(`Started job ${job.id}`);
     
-    const finishedJob = await runIndexJob({ 
-      registry, 
-      jobId: job.id, 
-      runtimeConfig, 
-      log, 
+    const finishedJob = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log,
       logEvent,
       keywordIndex,
+      vectorStores,
       deps: options.deps
     });
 
@@ -80,6 +94,7 @@ export async function runIndexing(
   } finally {
     ownKeywordIndex?.close();
     registry.close?.();
+    if (!options.vectorStores) await vectorStores.close().catch(() => {});
   }
 }
 

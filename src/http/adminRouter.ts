@@ -9,12 +9,25 @@ import type { AppDependencies } from "../app.js";
 import { HttpError } from "./errors.js";
 import { DISTANCE_METRICS, config, type ResolvedConfig } from "../config.js";
 import { isServerSettingsStore } from "../settings.js";
+import { createInstallationService } from "../installations/service.js";
+import { createInstallationListing } from "./installationListing.js";
+import { registerInstallationRoutes } from "./installationRoutes.js";
 import { registerSettingsRoutes } from "./settingsRoutes.js";
+import { registerCollectionDefaultsRoutes } from "./collectionDefaultsRoutes.js";
+import { registerSetupWizardRoutes } from "./setupWizardRoutes.js";
+import {
+  installedVectorStores,
+  resolveCollectionDefaults,
+  type EmbeddingDefault,
+  type ResolvedCollectionDefaults,
+} from "../collections/defaults.js";
+import { isCollectionDefaultsStore } from "../collections/types.js";
 import { startReindexJob } from "../indexing/jobs.js";
 import type { RequestContext } from "./requestContext.js";
 import type {
   CollectionRegistry,
   CreateCollectionInput,
+  EmbeddingService,
   IndexJob,
   IndexJobContext,
   IndexJobStatus,
@@ -26,11 +39,17 @@ import type {
 import { collectionCreateSchema, collectionUpdateSchema } from "./collectionSchemas.js";
 import {
   assertChunkSettings,
+  assertVectorStoreInstalled,
   buildCreateCollectionInput,
   buildCreateValidationDraft,
   buildUpdateValidationDraft,
   validateCollectionDraft,
 } from "./collectionValidation.js";
+import { resolveActiveVectorStore } from "../collections/resolveReadableCollection.js";
+import { activeVectorStoreId, desiredVectorStoreId } from "../collections/indexState.js";
+import { checkChromaHealth } from "../rag.js";
+import { defaultVectorStoreId, describeVectorStores, vectorStoresFor } from "../vectorstores/resolver.js";
+import { redactSecretsInText } from "../vectorstores/settings.js";
 import { createAdminAuthService, NO_ADMIN_USERS, requireCapability, type AdminAuthService, type AdminSessionRecord } from "./adminAuth.js";
 import { DEFAULT_TENANT_ID, isAdminUserStore } from "../admin/users.js";
 import { auditChange } from "../observability/auditChanges.js";
@@ -40,7 +59,6 @@ import {
   BUILTIN_EMBEDDING_SERVICE_ID,
   BUILTIN_EMBEDDING_SERVICE_NAME,
   builtinEmbeddingModelIds,
-  defaultEmbeddingTarget,
   desiredEmbeddingTarget,
   listConnectionModels,
   listEmbeddingModels,
@@ -48,6 +66,8 @@ import {
   type EmbeddingProvider,
 } from "../embeddings/index.js";
 import { resolveEmbeddingTarget, serviceConnection } from "../embeddings/services.js";
+import { findServiceByBaseUrl, OLLAMA_SERVICE_NAME, ollamaEndpoints } from "../embeddings/ollama.js";
+import { installedEmbeddingDefault } from "../embeddings/installed.js";
 import { registerServiceConnectionRoutes, type ServiceKind } from "./serviceRoutes.js";
 import {
   builtinRerankModelIds,
@@ -90,8 +110,9 @@ import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } 
 import { externalEmbeddingQueueStates } from "../embeddings/index.js";
 import { waitingForSlotMessage } from "../indexing/jobRunner.js";
 import { LLM_CONCURRENCY_NOTE } from "../chat.js";
+import { createModelKindResolver, withoutModelsOfKind } from "../modelKinds.js";
 import { EMBEDDING_PROVIDERS } from "../embeddings/models.js";
-import { SERVICE_PRESETS } from "../providers/presets.js";
+import { servicePresetsFor } from "../providers/presets.js";
 import { describeRelease } from "../release.js";
 import { appVersion } from "../version.js";
 import { prepareRerankModel, rerankModelState } from "../reranking/builtinReranker.js";
@@ -117,7 +138,7 @@ type JobQueueInfo = { queuePosition: number | null; jobsAhead: number | null; ma
 /** Names of the collection fields an update changed, for the audit log (values are not logged). */
 export function changedCollectionFields(before: RagCollection, after: RagCollection): string[] {
   const fields: Array<keyof RagCollection> = [
-    "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
+    "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId", "vectorStoreId",
     "distanceMetric", "chromaCollectionConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
     "neighbourPassages", "neighbourWindow",
@@ -210,6 +231,8 @@ function serializeJob(
 
 export function createAdminRouter(deps: AppDependencies, runtimeConfig: ResolvedConfig = deps.runtimeConfig ?? config) {
   const router = express.Router({ caseSensitive: true });
+  // The installed vector stores: collections may only use these; each index is changed in its own store.
+  const vectorStores = vectorStoresFor(runtimeConfig, deps.vectorStores);
 
   /** Server-side progress of a queued or running job (from its events); finished jobs have none. */
   async function loadActiveJobProgress(context: RequestContext, job: IndexJob): Promise<IndexJobProgressSummary | undefined> {
@@ -569,7 +592,25 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     next();
   });
 
-  function getConfigDefaults() {
+  /**
+   * The embedding while no default is chosen: a model that is on the machine already (the built-in one when it is
+   * downloaded, else a pulled Ollama model), so nothing nobody selected is downloaded; the built-in model when
+   * nothing is installed.
+   */
+  function fallbackEmbeddingFor(context: RequestContext): Promise<EmbeddingDefault> {
+    return installedEmbeddingDefault({
+      runtimeConfig,
+      listServices: async () => (deps.registry ? deps.registry.listEmbeddingServices(context) : []),
+    });
+  }
+
+  /** The tenant's defaults for new collections (setup wizard, Settings), else the first store and installed model. */
+  function collectionDefaultsFor(context: RequestContext): Promise<ResolvedCollectionDefaults> {
+    return resolveCollectionDefaults(deps.registry, context, installedVectorStores(vectorStores), () => fallbackEmbeddingFor(context));
+  }
+
+  async function getConfigDefaults(context: RequestContext) {
+    const defaults = await collectionDefaultsFor(context);
     return {
       collectionDefaults: {
         distanceMetric: runtimeConfig.chromaDistanceMetric,
@@ -579,11 +620,17 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         retrievalDistanceThreshold: runtimeConfig.collectionDefaults.retrievalDistanceThreshold,
         hybridSearch: runtimeConfig.collectionDefaults.hybridSearch,
         neighbourPassages: runtimeConfig.collectionDefaults.neighbourPassages,
+        // The vector database of a NEW collection (GET/PUT /v1/admin/collection-defaults lists the installed ones).
+        vectorStoreId: defaults.vectorStoreId,
+        // The reranker of a NEW collection; null: none.
+        rerankModel: defaults.rerankModel,
       },
-      // The embedding of a NEW collection that names none: the built-in model. Others come from /embedding-services.
+      // The embedding of a NEW collection that names none: the tenant's default (setup wizard, Settings), else the
+      // built-in model. Others come from /embedding-services.
       modelDefaults: {
-        embeddingProvider: defaultEmbeddingTarget().provider,
-        embeddingModel: defaultEmbeddingTarget().model,
+        embeddingProvider: defaults.embedding.provider,
+        embeddingModel: defaults.embedding.model,
+        ...(defaults.embedding.serviceId ? { embeddingServiceId: defaults.embedding.serviceId } : {}),
       },
     };
   }
@@ -599,6 +646,66 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     runtimeConfig,
     jobRunner: deps.jobRunner,
   });
+
+  // ---- Defaults for new collections and the one-time setup wizard (/v1/admin/collection-defaults, /setup-wizard) ----
+
+  // What a model of a service can do (chat, embedding): asked once per service and model, then cached.
+  const modelKinds = deps.healthChecks?.modelKinds ?? createModelKindResolver({ runtimeConfig });
+
+  const defaultsRouteDeps = {
+    registry: deps.registry,
+    runtimeConfig,
+    // The resolver the app was given (the server always passes one); without it the routes list Chroma alone.
+    vectorStores: deps.vectorStores,
+    chooseEmbeddingService: (context: RequestContext, provider: EmbeddingProvider, requested: string | null | undefined) =>
+      chooseEmbeddingService(context, provider, requested, "create"),
+    fallbackEmbedding: fallbackEmbeddingFor,
+    ollamaEmbeddingService: { find: findOllamaEmbeddingService, ensure: ensureOllamaEmbeddingService },
+  };
+  registerCollectionDefaultsRoutes(router, {
+    ...defaultsRouteDeps,
+    healthChecks: { checkEmbeddingTarget: deps.healthChecks?.checkEmbeddingTarget },
+  }, { middleware: [requireRegistry] });
+
+  // ---- Installing databases and models (/v1/admin/installations, and what the setup wizard lists) ----
+
+  const installations = deps.installations
+    ?? createInstallationService({ runtimeConfig, vectorStores, registry: deps.registry, localModels: deps.localModels, logEvent: deps.logEvent });
+  const listInstallations = createInstallationListing({
+    registry: deps.registry,
+    runtimeConfig,
+    vectorStores: deps.vectorStores,
+    installations,
+    modelKinds,
+    // The chat routes are registered below; this runs per request.
+    findOllamaChatService: (context) => chatRoutes.findOllamaService(context),
+    healthChecks: {
+      checkChromaHealth: deps.healthChecks?.checkChromaHealth,
+      listEmbeddingModels: deps.healthChecks?.listEmbeddingModels,
+    },
+  });
+  registerInstallationRoutes(router, {
+    registry: deps.registry,
+    vectorStores: deps.vectorStores,
+    installations,
+    list: listInstallations,
+    // The chat routes are registered below; this runs during an installation.
+    ensureOllamaService: (kind, context) => (kind === "chat" ? chatRoutes.ensureOllamaService(context) : ensureOllamaEmbeddingService(context)),
+  }, { middleware: [requireRegistry] });
+  registerSetupWizardRoutes(router, {
+    ...defaultsRouteDeps,
+    prepareRerankModel: (model) => (deps.prepareRerankModel ?? prepareRerankModel)(model, runtimeConfig.embedding.cacheDir, {
+      threads: runtimeConfig.embedding.builtinThreads,
+    }),
+    jobRunner: deps.jobRunner,
+    logEvent: deps.logEvent,
+    list: listInstallations,
+    chat: {
+      checkOllamaModel: (context, model) => chatRoutes.checkOllamaChatModel(context, model),
+      chooseOllamaModel: (context, model) => chatRoutes.chooseOllamaChatModel(context, model),
+    },
+    healthChecks: { checkEmbeddingTarget: deps.healthChecks?.checkEmbeddingTarget },
+  }, { middleware: [requireRegistry] });
 
   // ---- Embedding services (/v1/admin/embedding-services, routes shared with chat services) ----
 
@@ -632,6 +739,23 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           "EMBEDDING_SERVICE_IN_USE",
           `Embedding service ${serviceId} is used by ${users.length} collection(s); switch them to another service (and re-index) or delete them first.`,
           { collections: users },
+        );
+      }
+      const defaults = isCollectionDefaultsStore(deps.registry) ? await deps.registry.getCollectionDefaults(context) : null;
+      if (defaults?.embeddingProvider === "openai-compatible" && defaults.embeddingServiceId === serviceId) {
+        throw new HttpError(
+          409,
+          "EMBEDDING_SERVICE_IN_USE",
+          `Embedding service ${serviceId} is the default for new collections. Choose another default `
+            + "(Settings, or PUT /v1/admin/collection-defaults) first.",
+          {
+            collectionDefaults: {
+              vectorStoreId: defaults.vectorStoreId,
+              embeddingProvider: defaults.embeddingProvider,
+              embeddingModel: defaults.embeddingModel,
+              embeddingServiceId: defaults.embeddingServiceId,
+            },
+          },
         );
       }
     },
@@ -678,15 +802,63 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     ];
   }
 
-  registerServiceConnectionRoutes(router, "/embedding-services", embeddingServiceKind, {
+  const embeddingServiceHelpers = registerServiceConnectionRoutes(router, "/embedding-services", embeddingServiceKind, {
     middleware: [requireRegistry],
   });
+
+  // ---- The Ollama of RAG_OLLAMA_URL as an embedding service (setup wizard, defaults for new collections) ----
+
+  /** The tenant's embedding service at RAG_OLLAMA_URL (base URLs compared normalized), or null. */
+  async function findOllamaEmbeddingService(context: RequestContext): Promise<EmbeddingService | null> {
+    if (!runtimeConfig.ollamaUrl) return null;
+    const services = await deps.registry!.listEmbeddingServices(context);
+    return findServiceByBaseUrl(services, ollamaEndpoints(runtimeConfig.ollamaUrl).baseUrl);
+  }
+
+  /** Created through the embedding services' own code (same checks, limits and audit operation as the panel's). */
+  async function createOllamaEmbeddingServiceIfMissing(context: RequestContext): Promise<EmbeddingService> {
+    const existing = await findOllamaEmbeddingService(context);
+    if (existing) return existing;
+    if (!runtimeConfig.ollamaUrl) throw new HttpError(500, "INTERNAL_ERROR", "RAG_OLLAMA_URL is not set.");
+    const taken = new Set((await deps.registry!.listEmbeddingServices(context)).map((service) => service.displayName.toLowerCase()));
+    let name = OLLAMA_SERVICE_NAME;
+    for (let count = 2; taken.has(name.toLowerCase()); count += 1) name = `${OLLAMA_SERVICE_NAME} ${count}`;
+    const { service } = await embeddingServiceHelpers.create(context, {
+      name,
+      baseUrl: ollamaEndpoints(runtimeConfig.ollamaUrl).baseUrl,
+    });
+    emitOperationalLog(deps.logEvent, {
+      requestId: context.requestId,
+      tenantId: context.tenantId,
+      userId: context.userId,
+      operation: "embedding_service_create",
+      status: "succeeded",
+      details: { serviceId: service.id, name: service.displayName, baseUrl: service.baseUrl, source: "ollama" },
+    });
+    return service;
+  }
+
+  // One at a time per tenant: two requests at once (or a retry) find the service the first one created.
+  const ollamaServiceQueue = new Map<string, Promise<void>>();
+
+  function ensureOllamaEmbeddingService(context: RequestContext): Promise<EmbeddingService> {
+    const run = (ollamaServiceQueue.get(context.tenantId) ?? Promise.resolve())
+      .then(() => createOllamaEmbeddingServiceIfMissing(context));
+    const settled = run.then(() => {}, () => {});
+    ollamaServiceQueue.set(context.tenantId, settled);
+    void settled.then(() => {
+      if (ollamaServiceQueue.get(context.tenantId) === settled) ollamaServiceQueue.delete(context.tenantId);
+    });
+    return run;
+  }
 
   // ---- Chat services and the tenant's chat choice (/v1/admin/chat-services, /v1/admin/chat-settings) ----
 
   const chatRoutes = registerChatRoutes(router, {
     registry: deps.registry!,
     runtimeConfig,
+    modelKinds,
+    logEvent: deps.logEvent,
     healthChecks: deps.healthChecks,
   }, { middleware: [requireRegistry] });
 
@@ -711,11 +883,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   }, { middleware: [requireRegistry] });
 
   /**
-   * The embedding service a new openai-compatible collection gets when the request names none: the tenant's only
-   * service. null when the client must choose (several services) or when there is none. GET /v1/admin/models
-   * reports it, so clients never re-implement this rule.
+   * The embedding service a new openai-compatible collection gets when the request names none: the service of the
+   * tenant's default embedding (setup wizard, Settings) when that is one, else the tenant's only service. null when
+   * the client must choose (several services) or when there is none. GET /v1/admin/models reports it, so clients
+   * never re-implement this rule.
    */
   async function defaultEmbeddingServiceId(context: RequestContext): Promise<string | null> {
+    const defaults = await collectionDefaultsFor(context);
+    if (defaults.embedding.provider === "openai-compatible" && defaults.embedding.serviceId) return defaults.embedding.serviceId;
     const services = await deps.registry!.listEmbeddingServices(context);
     return services.length === 1 ? services[0].id : null;
   }
@@ -909,12 +1084,32 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
 
       const context = res.locals.requestContext as RequestContext;
 
-      const input: CreateCollectionInput = buildCreateCollectionInput(parsed.data, runtimeConfig);
+      // What the request leaves out comes from the tenant's defaults (setup wizard, Settings); a named store must be
+      // installed (422 otherwise).
+      const defaults = await collectionDefaultsFor(context);
+      const input: CreateCollectionInput = buildCreateCollectionInput(
+        {
+          ...parsed.data,
+          vectorStoreId: parsed.data.vectorStoreId ?? defaults.vectorStoreId ?? undefined,
+          // null is a choice (no reranker); only a request that says nothing gets the default one.
+          rerankModel: parsed.data.rerankModel !== undefined ? parsed.data.rerankModel : defaults.rerankModel,
+        },
+        runtimeConfig,
+        defaults.embedding,
+      );
       input.sourceFolder = await chosenSourceFolder(res, parsed.data.sourceFolder);
       input.systemPrompt = (await storedCollectionSystemPrompt(context, parsed.data.systemPrompt)) ?? undefined;
       assertChunkSettings(input);
-      const provider = input.embeddingProvider ?? defaultEmbeddingTarget().provider;
-      input.embeddingServiceId = (await chooseEmbeddingService(context, provider, parsed.data.embeddingServiceId, "create")) ?? undefined;
+      assertVectorStoreInstalled(vectorStores, input.vectorStoreId!);
+      const provider = input.embeddingProvider ?? defaults.embedding.provider;
+      // Nothing chosen and the installed model is the server's Ollama's, without a service yet: using it adds the
+      // service, as the setup page does.
+      const ollamaFallback = defaults.source === "fallback" && defaults.embedding.provider === "openai-compatible"
+        && !defaults.embedding.serviceId && provider === "openai-compatible" && input.embeddingModel === defaults.embedding.model;
+      if (ollamaFallback && !input.embeddingServiceId) {
+        input.embeddingServiceId = (await ensureOllamaEmbeddingService(context)).id;
+      }
+      input.embeddingServiceId = (await chooseEmbeddingService(context, provider, input.embeddingServiceId, "create")) ?? undefined;
 
       await assertEmbeddingAvailable({
         runtimeConfig,
@@ -938,6 +1133,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           status: collection.status,
           ...(collection.embeddingServiceId ? { embeddingServiceId: collection.embeddingServiceId } : {}),
           ...rerankModelStateFields(collection),
+          vectorStoreId: desiredVectorStoreId(collection),
         },
       });
     } catch (error) {
@@ -960,7 +1156,11 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         jobStatuses: [...JOB_STATUS_VALUES],
         embeddingProviders: [...EMBEDDING_PROVIDERS],
         distanceMetrics: [...DISTANCE_METRICS],
-        servicePresets: SERVICE_PRESETS,
+        // With RAG_OLLAMA_URL (the Ollama the setup page installed), the Ollama preset points at it.
+        servicePresets: servicePresetsFor(runtimeConfig.ollamaUrl ? ollamaEndpoints(runtimeConfig.ollamaUrl).baseUrl : null),
+        // The vector databases installed on this server, in order: the first is the default of new collections; none
+        // on a new install. Their state and use: GET /v1/admin/vector-stores.
+        vectorStores: describeVectorStores(vectorStores).map(({ id, kind, label }) => ({ id, kind, label })),
         // The limit of answer generation, stated by the server (the LLM runs outside RAGStation). The settings
         // themselves are at GET /v1/admin/settings.
         generation: { note: LLM_CONCURRENCY_NOTE },
@@ -987,6 +1187,46 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           maxWindow: NEIGHBOUR_WINDOW_MAX,
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The installed vector databases (the first is the default of new collections; none on a new install), each with its
+  // reachability and how many of the tenant's collections use it. Addresses are shown with secrets redacted.
+  router.get("/vector-stores", async (_req, res, next) => {
+    try {
+      const context = res.locals.requestContext as RequestContext;
+      const collections = deps.registry ? await deps.registry.listVisibleCollections(context) : [];
+      const installed = describeVectorStores(vectorStores);
+      const stores = await Promise.all(installed.map(async (info, index) => {
+        const check = info.kind === "chroma"
+          ? deps.healthChecks?.checkChromaHealth ?? checkChromaHealth
+          : deps.healthChecks?.checkVectorStoreHealth ?? checkChromaHealth;
+        const health = await check(runtimeConfig, { store: vectorStores.get(info.id) }).catch((error: unknown) => ({
+          ok: false,
+          latencyMs: 0,
+          error: error instanceof Error ? error.message : String(error),
+        }));
+        const using = collections.filter((collection) => (
+          desiredVectorStoreId(collection) === info.id || activeVectorStoreId(collection) === info.id
+        ));
+        return {
+          id: info.id,
+          kind: info.kind,
+          label: info.label,
+          url: info.location,
+          default: index === 0,
+          reachable: health.ok,
+          latencyMs: health.latencyMs,
+          ...(health.ok || !health.error ? {} : { error: redactSecretsInText(health.error, runtimeConfig.vectorStores) }),
+          // Collections that build in it (desired) or whose active index is in it.
+          collectionCount: using.length,
+          activeCollectionCount: collections.filter((collection) => activeVectorStoreId(collection) === info.id).length,
+        };
+      }));
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ vectorStores: stores, defaultVectorStoreId: defaultVectorStoreId(vectorStores) });
     } catch (error) {
       next(error);
     }
@@ -1059,7 +1299,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
 
   router.get("/config/defaults", async (_req, res, next) => {
     try {
-      res.json(getConfigDefaults());
+      res.json(await getConfigDefaults(res.locals.requestContext as RequestContext));
     } catch (error) {
       next(error);
     }
@@ -1075,12 +1315,23 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           name: service.displayName,
         }))
         : [];
-      const [catalog, chatServices, defaultServiceId] = await Promise.all([
-        (deps.healthChecks?.listEmbeddingModels ?? listEmbeddingModels)(runtimeConfig, { services }),
+      /** A chat-only model cannot make vectors: it is not suggested as embedding model. */
+      const withoutChatModels = async <T extends { embeddingServices: Array<{ id: string; models: string[] }> }>(listed: T): Promise<T> => ({
+        ...listed,
+        embeddingServices: await Promise.all(listed.embeddingServices.map(async (service) => {
+          const connection = services.find((item) => item.connection.serviceId === service.id)?.connection;
+          if (!connection) return service;
+          const kindService = { baseUrl: connection.baseUrl, cacheKey: `${connection.serviceId}|${connection.version}` };
+          return { ...service, models: await withoutModelsOfKind(modelKinds, kindService, service.models, "chat") };
+        })),
+      });
+      const [catalog, chatServices, defaultServiceId, defaults] = await Promise.all([
+        (deps.healthChecks?.listEmbeddingModels ?? listEmbeddingModels)(runtimeConfig, { services }).then(withoutChatModels),
         // Models of every chat service of the tenant, for choosing the chat model (PUT /v1/admin/chat-settings).
         deps.registry ? chatRoutes.listChatServiceModels(context) : Promise.resolve([]),
         // The service a new openai-compatible collection gets without embeddingServiceId (null: the client must choose).
         deps.registry ? defaultEmbeddingServiceId(context) : Promise.resolve(null),
+        collectionDefaultsFor(context),
       ]);
       // The rerankers a collection can choose (rerankModel): the catalog, then the ready models added under Retrieval
       // models. Here and not in server-info, because an added model becomes ready while the panel is open.
@@ -1089,7 +1340,18 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         approxDownloadMb: getBuiltinRerankModelSpec(id)?.approxDownloadMb ?? null,
         source: isCatalogRerankModel(id) ? "catalog" : "added",
       }));
-      res.json({ ...catalog, defaultEmbeddingServiceId: defaultServiceId, chatServices, rerankModels });
+      res.json({
+        ...catalog,
+        // The embedding a new collection gets when it names none: the tenant's default, else the built-in model.
+        default: {
+          provider: defaults.embedding.provider,
+          model: defaults.embedding.model,
+          ...(defaults.embedding.serviceId ? { serviceId: defaults.embedding.serviceId } : {}),
+        },
+        defaultEmbeddingServiceId: defaultServiceId,
+        chatServices,
+        rerankModels,
+      });
     } catch (error) {
       next(error);
     }
@@ -1194,11 +1456,22 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
 
       const context = res.locals.requestContext as RequestContext;
-      const input = buildCreateCollectionInput(parsed.data, runtimeConfig);
+      const defaults = await collectionDefaultsFor(context);
+      const input = buildCreateCollectionInput(
+        {
+          ...parsed.data,
+          vectorStoreId: parsed.data.vectorStoreId ?? defaults.vectorStoreId ?? undefined,
+          // null is a choice (no reranker); only a request that says nothing gets the default one.
+          rerankModel: parsed.data.rerankModel !== undefined ? parsed.data.rerankModel : defaults.rerankModel,
+        },
+        runtimeConfig,
+        defaults.embedding,
+      );
+      assertVectorStoreInstalled(vectorStores, input.vectorStoreId!);
       input.embeddingServiceId = (await chooseEmbeddingService(
         context,
-        input.embeddingProvider ?? defaultEmbeddingTarget().provider,
-        parsed.data.embeddingServiceId,
+        input.embeddingProvider ?? defaults.embedding.provider,
+        input.embeddingServiceId,
         "create",
       )) ?? undefined;
       const validation = await validateCollectionDraft(
@@ -1207,6 +1480,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStores,
       );
       res.json(validation);
     } catch (error) {
@@ -1225,6 +1499,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           issues: parsed.error.issues,
         });
       }
+      if (parsed.data.vectorStoreId !== undefined) assertVectorStoreInstalled(vectorStores, parsed.data.vectorStoreId);
 
       const validation = await validateCollectionDraft(
         buildUpdateValidationDraft(collection, await withUpdateEmbeddingService(context, collection, parsed.data)),
@@ -1232,6 +1507,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStores,
       );
       res.json(validation);
     } catch (error) {
@@ -1255,6 +1531,8 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         chunkSize: parsed.data.chunkSize ?? existing.chunkSize,
         chunkOverlap: parsed.data.chunkOverlap ?? existing.chunkOverlap,
       });
+      // Another store takes effect with the next re-index (it copies the stored vectors over); only installed ones.
+      if (parsed.data.vectorStoreId !== undefined) assertVectorStoreInstalled(vectorStores, parsed.data.vectorStoreId);
       const patch = await withUpdateEmbeddingService(context, existing, {
         ...parsed.data,
         sourceFolder: await changedSourceFolder(res, context, existing, parsed.data.sourceFolder),
@@ -1462,19 +1740,22 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       // first; if that fails, nothing is deleted and the request can be retried.
       let removed = { chunkCount: 0, documentCount: 0 };
       if (collection.activePhysicalCollection) {
+        // In the active index's own store (a store that is not installed: 503 VECTOR_STORE_NOT_INSTALLED, nothing deleted).
+        const store = resolveActiveVectorStore(vectorStores, collection);
         try {
           removed = await (deps.documentIndex?.deleteSourceChunks ?? deleteSourceChunks)({
             name: collection.activePhysicalCollection,
             sourcePath: filePath,
             runtimeConfig,
+            store,
           });
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           throw new HttpError(
             503,
             "COLLECTION_STORAGE_INCONSISTENT",
-            `The document could not be removed from the search index, so it was not deleted. Check that Chroma is running and try again. (${reason})`,
-            { physicalCollection: collection.activePhysicalCollection },
+            `The document could not be removed from the search index, so it was not deleted. Check that the vector store (${store.id}) is running and try again. (${redactSecretsInText(reason, runtimeConfig.vectorStores)})`,
+            { physicalCollection: collection.activePhysicalCollection, vectorStoreId: store.id },
           );
         }
       }

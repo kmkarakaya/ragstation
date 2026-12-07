@@ -14,6 +14,8 @@ docker compose logs backend      # with Docker
 
 Open `/admin`. The sign-in page shows **Create the first admin**: enter the setup code, a username and a password (twice). The admin is created in one step and signed in. The code works only while there is no user, only from the console (never over HTTP); after a wrong code, the next attempt waits a second. Two setups never both succeed. A new code is made at each start while there is still no user.
 
+Right after that, the panel shows a one-time **setup** page to the new admin: which vector databases, embedding models and (optional) chat models and rerankers to install (nothing is installed before this), which of them new collections use by default, and whether to create the sample collection. An "Installing" step shows the progress. It shows once per server (the server stores that it is due, with the first admin) and needs `manageSettings`; Settings changes the defaults later. See [defaults for new collections and the setup wizard](./admin_api_endpoints.md#defaults-for-new-collections-and-the-setup-wizard).
+
 API clients use `GET` and `POST /v1/admin/setup`; see [First admin and users](./admin_api_endpoints.md#first-admin-and-users) for the request and the errors.
 
 ## Users

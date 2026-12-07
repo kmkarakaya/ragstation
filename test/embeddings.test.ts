@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
+import { mockChromaSearch } from "./helpers/chromaSearch.js";
 import { ChromaClient } from "chromadb";
 import { config, type ResolvedConfig } from "../src/config.js";
 import {
@@ -261,7 +261,7 @@ describe("retrieval error mapping", () => {
   it("turns a Chroma dimension mismatch into 409 EMBEDDING_DIMENSION_MISMATCH instead of a 500", async (t) => {
     mockStoredCollection(t);
     t.mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2]);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => {
+    mockChromaSearch(t.mock, async () => {
       throw new Error("Bad request to http://localhost:8000/api/v2/.../query with status: Collection expecting embedding with dimension of 768, got 1024");
     });
 

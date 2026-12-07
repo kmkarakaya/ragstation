@@ -1,0 +1,12 @@
+{
+  "description": "Rerankers offered by the setup page and Settings, in this order. They run inside RAGStation on the CPU. The first one comes with RAGStation; the others are downloaded from Hugging Face and tested like a model added under Retrieval models. model = Hugging Face id; downloadMb = download size; turkish = focused (made for Turkish), supported or no.",
+  "models": [
+    { "model": "Horizon-Labs/multilingual-reranker-small", "label": "Multilingual reranker small", "downloadMb": 303, "languages": "multilingual", "turkish": "supported", "license": "Apache-2.0", "note": "comes with RAGStation, the best start for mixed languages", "recommended": true },
+    { "model": "ytu-ce-cosmos/modernbert-tr-reranker", "label": "ModernBERT Turkish reranker", "downloadMb": 145, "languages": "Turkish", "turkish": "focused", "license": "Apache-2.0", "note": "made for Turkish", "recommended": false },
+    { "model": "Alibaba-NLP/gte-reranker-modernbert-base", "label": "GTE reranker ModernBERT", "downloadMb": 148, "languages": "English", "turkish": "no", "license": "Apache-2.0", "note": "good quality for its size", "recommended": false },
+    { "model": "mixedbread-ai/mxbai-rerank-base-v1", "label": "mxbai rerank base", "downloadMb": 242, "languages": "English", "turkish": "no", "license": "Apache-2.0", "note": "larger and slower than xsmall", "recommended": false },
+    { "model": "mixedbread-ai/mxbai-rerank-xsmall-v1", "label": "mxbai rerank xsmall", "downloadMb": 92, "languages": "English", "turkish": "no", "license": "Apache-2.0", "note": "small", "recommended": false },
+    { "model": "Xenova/ms-marco-MiniLM-L-6-v2", "label": "MS MARCO MiniLM L6", "downloadMb": 23, "languages": "English", "turkish": "no", "license": "Apache-2.0", "note": "the smallest and fastest", "recommended": false },
+    { "model": "Xenova/bge-reranker-base", "label": "BGE reranker base", "downloadMb": 283, "languages": "English and Chinese", "turkish": "no", "license": "MIT", "note": "medium size", "recommended": false }
+  ]
+}

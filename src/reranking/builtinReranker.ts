@@ -12,6 +12,7 @@ import {
   type BuiltinRerankModelSpec,
   type RerankModelState,
   type RerankSkipReason,
+  builtinRerankModelIds, isCatalogRerankModel,
 } from "./models.js";
 
 /**
@@ -112,7 +113,7 @@ function entryKey(model: string, cacheDir: string): string {
 export function prepareRerankModel(
   model: string,
   cacheDir: string,
-  options: { threads?: number; loader?: RerankModelLoader } = {},
+  options: { threads?: number; loader?: RerankModelLoader; onProgress?: (progress: ModelLoadProgress) => void } = {},
 ): void {
   const spec = getBuiltinRerankModelSpec(model);
   if (!spec) return;
@@ -130,7 +131,7 @@ export function prepareRerankModel(
   };
   entries.set(key, entry);
   const loader = options.loader ?? loadRerankModelInWorker;
-  loader(spec, cacheDir, { threads: options.threads }).then((loaded) => {
+  loader(spec, cacheDir, { threads: options.threads, onProgress: options.onProgress }).then((loaded) => {
     if (entries.get(key) !== entry) {
       void loaded.close?.();
       return;
@@ -149,6 +150,13 @@ export function prepareRerankModel(
     entry.error = `Built-in rerank model ${spec.id} could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
     console.error(`[rerank] ${entry.error}`);
   });
+}
+
+/** Whether a reranker is on this machine: its files are there (the one that comes with RAGStation), or it was added and is ready. */
+export function isRerankModelInstalled(model: string, cacheDir: string): boolean {
+  const spec = getBuiltinRerankModelSpec(model);
+  if (!spec) return false;
+  return isCatalogRerankModel(model) ? isModelCached(spec, cacheDir) : builtinRerankModelIds().includes(model);
 }
 
 /** What a rerank model is doing, for a collection that uses it (the model is not started by asking). */

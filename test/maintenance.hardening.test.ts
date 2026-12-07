@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isChromaNotFoundError } from "../src/collections/chromaCollections.js";
+import { isChromaNotFoundError } from "../src/vectorstores/chroma.js";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { config, MIN_CLEANUP_RETENTION_MS } from "../src/config.js";
 import { applySettings, effectiveSettings, validateSettingsChange } from "../src/settings.js";

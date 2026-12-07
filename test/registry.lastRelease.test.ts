@@ -29,6 +29,12 @@ const ADDED_COLUMNS: Array<[table: string, column: string]> = [
   ["collections", "neighbour_window"],
   ["operational_logs", "access_key_id"],
   ["operational_logs", "client_ip"],
+  // Selectable vector stores.
+  ["collections", "vector_store_id"],
+  ["collections", "active_vector_store_id"],
+  ["index_jobs", "target_vector_store_id"],
+  ["physical_collections", "vector_store_id"],
+  ["physical_collections", "dimensions"],
 ];
 
 /**

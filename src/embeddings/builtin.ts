@@ -287,6 +287,21 @@ function loadOnce(spec: BuiltinEmbeddingModelSpec, cacheDir: string, loader: Bui
   return pending;
 }
 
+/**
+ * Downloads a built-in model (what is in the cache already is not downloaded again) and loads it once, which shows that it
+ * works. It stays loaded for its first use; a load that another request started already is waited for.
+ */
+export async function prepareBuiltinModel(
+  model: string,
+  cacheDir: string,
+  options: BuiltinModelLoadOptions & { loader?: BuiltinModelLoader } = {},
+): Promise<void> {
+  const spec = getBuiltinEmbeddingModelSpec(model);
+  if (!spec) throw new BuiltinModelLoadError(`${model} is not a supported built-in embedding model.`, model);
+  const { loader = loadBuiltinModelInWorker, ...loadOptions } = options;
+  await loadOnce(spec, cacheDir, loader, loadOptions);
+}
+
 /** What the download checks need to know about a retrieval model (embedding or rerank). */
 export type DownloadableModelSpec = { id: string; requiredFiles: string[]; approxDownloadMb: number };
 

@@ -42,4 +42,4 @@ Some things are left out on purpose:
 - **A system prompt chosen per request.** The character of a collection's chatbot is set by its admin (collection prompt, tenant default), never by a caller, so an access-key client cannot change what the model is told.
 - **Several organisations on one server.** One server is one organisation, and its admin is the server's owner. Run one server per organisation.
 - **Single sign-on, two-factor sign-in and password reset by e-mail.** Not for now. A lost password is reset on the server with `npm run admin:reset-password`.
-- **Changing the port or the Chroma address in the admin panel.** These are machine settings and stay in `.env` (see [configuration.md](configuration.md)).
+- **Changing the port or the vector database addresses in the admin panel.** These are machine settings and stay in `.env`; the setup page installs the databases (see [configuration.md](configuration.md#vector-databases-ollama-and-a-company-ca-docker)).

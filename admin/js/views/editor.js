@@ -1,11 +1,15 @@
-import { adminCollectionUrl, adminCollectionValidateUrl, adminMutationRequest, apiRequest, normalizeError } from "../api.js";
+import { adminCollectionUrl, adminCollectionValidateUrl, adminMutationRequest, adminSettingsUrl, apiRequest, normalizeError } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { comboboxFor } from "../combobox.js";
-import { clearNode, createEl, formatValidationFieldLabel, getStatusBadge, setButtonLoading, showErrorToast, showToast } from "../dom.js";
+import { switchView } from "../dashboard.js";
+import { confirmDialog } from "../dialog.js";
+import { appendText, clearNode, createEl, formatValidationFieldLabel, getStatusBadge, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, EDIT_FIELD_IDS, elements, loadTokens, state } from "../state.js";
+import { REINDEX_FIELDS, planStoreMove, savedWithoutReindexToast, singleStoreHint, storeChoiceHint, storeFieldMode, storeLabel } from "../storeMove.js";
 import { describeChatSettings, syncChatSettingsModels } from "./chatSettings.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
-import { closeInspector, openInspector, renderCollectionValidation, renderReadinessData, setCollectionTabsEnabled, setInspectorActionsEnabled, syncSaveButtonAccess } from "./inspector.js";
+import { clearCollectionValidation, closeInspector, openInspector, renderCollectionValidation, renderReadinessData, requestCloseInspector, setCollectionTabsEnabled, setInspectorActionsEnabled, startCollectionReindex, syncSaveButtonAccess } from "./inspector.js";
+import { settingValues } from "./settings.js";
 import { sourceFolderChoiceMissing, syncSourceFields } from "./sourceFolder.js";
 
 export function normalizeModelList(models) {
@@ -159,11 +163,80 @@ export function syncModelDiscoveryPanel() {
     syncEmbeddingReindexNote();
 }
 
-/** Settings that apply only at the next re-index (shown in the note when an existing collection changes them). */
-const REINDEX_FIELDS = ["sourceFolder", "chunkSize", "chunkOverlap", "distanceMetric", "embeddingProvider", "embeddingServiceId", "embeddingModel"];
+/** The vector databases installed on the server (GET /v1/admin/server-info vectorStores; the first is the default). */
+export function installedVectorStores() {
+    const stores = state.serverInfo?.vectorStores;
+    return Array.isArray(stores) ? stores.filter((store) => typeof store?.id === "string") : [];
+}
+
+/** A store's name for the panel: its label from server-info, else its id. */
+export function vectorStoreLabel(id) {
+    return storeLabel(installedVectorStores(), id);
+}
+
+/**
+ * The "Vector DB" select: the installed stores, the default (first) preselected for a new collection. A new
+ * collection sees it only when there is a choice (two or more stores). An existing collection always sees where it
+ * is: the select, or with one installed store its name and how to get another one. A saved collection's store stays
+ * selectable even when it is not installed any more, so the editor never changes it silently and the collection can
+ * be moved off it.
+ */
+export function syncVectorStoreField(preferredId) {
+    const select = elements.editVectorStore;
+    if (!select) return;
+    const stores = installedVectorStores();
+    // The wanted value is also kept in data-value: it sticks even while the options are not loaded yet.
+    if (preferredId !== undefined) select.dataset.value = preferredId;
+    const wanted = preferredId !== undefined ? preferredId : select.value || select.dataset.value || "";
+    clearNode(select);
+    stores.forEach((store) => {
+        const option = createEl("option", "", store.label || store.id);
+        option.value = store.id;
+        select.appendChild(option);
+    });
+    if (wanted && !stores.some((store) => store.id === wanted)) {
+        const missing = createEl("option", "", `${wanted} (not installed)`);
+        missing.value = wanted;
+        select.appendChild(missing);
+    }
+    select.value = wanted || stores[0]?.id || "";
+
+    const shown = { editing: Boolean(elements.editId?.value), stores, wantedId: select.value };
+    const mode = storeFieldMode({ ...shown, storesKnown: Boolean(state.serverInfo) });
+    elements.vectorStoreField?.classList.toggle("hidden", mode === "hidden");
+    elements.vectorStoreChoice?.classList.toggle("hidden", mode !== "choice");
+    elements.vectorStoreSingle?.classList.toggle("hidden", mode !== "single");
+    if (elements.vectorStoreChoiceHint) elements.vectorStoreChoiceHint.textContent = storeChoiceHint(shown);
+    if (mode === "single") renderSingleVectorStore(select.value);
+}
+
+/** One installed store and the collection in it: its name instead of a choice, and how to get another store. */
+function renderSingleVectorStore(storeId) {
+    if (elements.vectorStoreSingleName) elements.vectorStoreSingleName.textContent = vectorStoreLabel(storeId);
+    const hint = elements.vectorStoreSingleHint;
+    if (!hint) return;
+    clearNode(hint);
+    const parts = singleStoreHint(canAdminAction("manageSettings"));
+    appendText(hint, parts.before);
+    if (parts.link) {
+        const link = createEl("a", "text-indigo-600 underline", parts.link);
+        link.href = "#/settings";
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            requestCloseInspector().then((closed) => {
+                if (closed) switchView("settings");
+            });
+        });
+        hint.appendChild(link);
+    }
+    appendText(hint, parts.after);
+}
 
 /** Editing an existing collection: once a setting that applies at the next re-index changes, say which. */
-/** After any change of a field: the re-index note for settings that apply at the next re-index, and "Unsaved changes". */
+/**
+ * After any change of a field: the re-index note for settings that apply at the next re-index (REINDEX_FIELDS in
+ * storeMove.js), and "Unsaved changes".
+ */
 export function syncEmbeddingReindexNote() {
     syncUnsavedNote();
     const note = elements.embeddingReindexNote;
@@ -388,6 +461,7 @@ export async function loadConfigDefaults() {
                 retrievalDistanceThreshold: Number.isFinite(data?.collectionDefaults?.retrievalDistanceThreshold) ? data.collectionDefaults.retrievalDistanceThreshold : "",
                 hybridSearch: data?.collectionDefaults?.hybridSearch === true,
                 neighbourPassages: data?.collectionDefaults?.neighbourPassages === true,
+                rerankModel: typeof data?.collectionDefaults?.rerankModel === "string" ? data.collectionDefaults.rerankModel : "",
             },
             modelDefaults: {
                 embeddingProvider: typeof data?.modelDefaults?.embeddingProvider === "string" ? data.modelDefaults.embeddingProvider : "",
@@ -406,6 +480,8 @@ export async function loadConfigDefaults() {
     if (token === loadTokens.configDefaults) {
         syncHybridCreateDefault();
         syncNeighbourCreateDefault();
+        // A form for a new collection that was opened before the defaults were here.
+        if (!elements.editId?.value && !elements.editRerankModel?.dataset.value) syncRerankFields(null);
         syncConfigDefaultsPanel();
         renderChatLlmStatus();
     }
@@ -468,6 +544,8 @@ export function clearEditorForm() {
     syncHybridFields(null);
     syncNeighbourFields(null);
     syncSourceFields(null);
+    // A new collection starts on the server's default store (the first installed one).
+    syncVectorStoreField("");
 
     syncModelDiscoveryPanel();
     syncConfigDefaultsPanel();
@@ -525,11 +603,11 @@ export function syncRerankOptions() {
     }
 }
 
-/** Fills the reranking fields from a collection (null: an empty form) and shows the state of its model. */
+/** Fills the reranking fields from a collection (null: a new one, with the default reranker) and shows the state of its model. */
 export function syncRerankFields(collection) {
     const select = elements.editRerankModel;
     if (!select) return;
-    const model = collection?.rerankModel || "";
+    const model = (collection ? collection.rerankModel : state.configDefaults?.collectionDefaults?.rerankModel) || "";
     select.dataset.value = model;
     select.value = model;
     syncRerankOptions();
@@ -715,6 +793,7 @@ export function setupEditorTab(collection) {
     if (elements.editEmbeddingService) elements.editEmbeddingService.dataset.savedProvider = collection.embeddingProvider || "";
     syncEmbeddingServiceField(collection.embeddingProvider === "openai-compatible" ? collection.embeddingServiceId || "" : "");
     elements.editEmbeddingModel.value = fieldValueFromCollection(collection, "embeddingModel");
+    syncVectorStoreField(collection.vectorStoreId || "");
     state.editorInitialSnapshot = readEditorValues();
     syncUnsavedNote();
     syncModelDiscoveryPanel();
@@ -761,6 +840,8 @@ export function readEditorValues() {
         embeddingProvider: readTrimmed(EDIT_FIELD_IDS.embeddingProvider),
         embeddingServiceId: readTrimmed(EDIT_FIELD_IDS.embeddingServiceId),
         embeddingModel: readTrimmed(EDIT_FIELD_IDS.embeddingModel),
+        // Before the options are loaded, the store set for the form (data-value) counts.
+        vectorStoreId: readTrimmed(EDIT_FIELD_IDS.vectorStoreId) || elements.editVectorStore?.dataset.value || "",
     };
 }
 
@@ -802,7 +883,8 @@ export function buildCollectionPayload(mode) {
         addIfNumber(payload, "chunkOverlap", values.chunkOverlap);
         addIfNumber(payload, "retrievalK", values.retrievalK);
         addIfNumber(payload, "retrievalDistanceThreshold", values.retrievalDistanceThreshold);
-        addIfText(payload, "rerankModel", values.rerankModel);
+        // "Off" is sent too: what is left out gets the server's default reranker.
+        payload.rerankModel = values.rerankModel || null;
         addIfNumber(payload, "rerankCandidates", values.rerankCandidates);
         addIfNumber(payload, "rerankMinScore", values.rerankMinScore);
         // Left untouched, a new collection takes the server default (the setting Hybrid search).
@@ -814,6 +896,8 @@ export function buildCollectionPayload(mode) {
         addIfText(payload, "embeddingProvider", values.embeddingProvider);
         addIfText(payload, "embeddingModel", values.embeddingModel);
         if (selectedEmbeddingProvider() === "openai-compatible") addIfText(payload, "embeddingServiceId", values.embeddingServiceId);
+        // Only when there is a choice; with one store the server uses it anyway.
+        if (installedVectorStores().length > 1) addIfText(payload, "vectorStoreId", values.vectorStoreId);
         return payload;
     }
 
@@ -835,6 +919,8 @@ export function buildCollectionPayload(mode) {
     }
 
     if (values.distanceMetric && values.distanceMetric !== initial.distanceMetric) payload.distanceMetric = values.distanceMetric;
+    // Another store: saved now, applied by the next re-index (which copies the vectors over).
+    if (values.vectorStoreId && values.vectorStoreId !== initial.vectorStoreId) payload.vectorStoreId = values.vectorStoreId;
 
     ["chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold"].forEach((key) => {
         if (values[key] !== undefined && Number.isFinite(values[key]) && values[key] !== initial[key]) payload[key] = values[key];
@@ -877,6 +963,63 @@ export function validateCollectionOnServer(mode, collectionId, payload = buildCo
     });
 }
 
+/**
+ * What this save means for where the open collection's index is (storeMove.js): null unless it moves an indexed
+ * collection to another vector database. Which fields need a re-index is the server's answer (validation impact)
+ * together with the panel's own list for the fields in the payload (the union is made in storeMove.js), and the
+ * validation's warnings say whether the active index can be read now.
+ */
+async function collectionStoreMove(payload, validation) {
+    const collection = state.selectedCollection;
+    if (!collection || payload.vectorStoreId === undefined) return null;
+    const activeJob = state.selectedReadiness?.activeJob;
+    const input = {
+        collection,
+        payload,
+        stores: installedVectorStores(),
+        reindexFields: Array.isArray(validation?.impact?.reindexFields) ? validation.impact.reindexFields : [],
+        warnings: Array.isArray(validation?.warnings) ? validation.warnings : [],
+        canReindex: canAdminAction("reindexCollection"),
+        jobActive: collection.status === "indexing" || activeJob?.status === "queued" || activeJob?.status === "running",
+    };
+    // Not a move: nothing to ask, and no reason to look up the retention time.
+    if (!planStoreMove(input)) return null;
+    return planStoreMove({ ...input, retentionMinutes: await retiredIndexRetentionMinutes() });
+}
+
+/**
+ * The setting retiredIndexRetentionMinutes (how long a replaced index is kept): from the settings the panel loaded,
+ * else asked now (every signed-in role may read them); null when the server does not answer.
+ */
+async function retiredIndexRetentionMinutes() {
+    const loaded = settingValues().retiredIndexRetentionMinutes;
+    if (Number.isFinite(loaded)) return loaded;
+    try {
+        const data = await apiRequest(adminSettingsUrl());
+        const setting = (data?.groups || []).flatMap((group) => group.settings || []).find((item) => item.key === "retiredIndexRetentionMinutes");
+        return Number.isFinite(setting?.value) ? setting.value : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The save went through but the collection could not be loaded again: not a failed save. The fields that were sent
+ * count as saved in the form (`sentValues`: the form as the payload was built from it), so "Unsaved changes" goes
+ * away, and a message says that what is shown may be older.
+ */
+function noteSavedWithoutReload(error, payload, sentValues) {
+    if (state.editorInitialSnapshot) {
+        const savedFields = Object.keys(payload).filter((key) => key in sentValues).map((key) => [key, sentValues[key]]);
+        state.editorInitialSnapshot = { ...state.editorInitialSnapshot, ...Object.fromEntries(savedFields) };
+        syncEmbeddingReindexNote();
+    }
+    const normalized = normalizeError(error);
+    // A request that failed because the session ended already sent the user to the sign-in screen.
+    if (normalized.sessionExpired) return;
+    showToast(`Saved, but the collection could not be loaded again (${normalized.message}). Reopen it to see its current state.`, "info", { durationMs: 7000 });
+}
+
 export async function saveCollection() {
     const id = elements.editId.value;
     const mode = id ? "update" : "create";
@@ -899,6 +1042,8 @@ export async function saveCollection() {
         showToast("No changes to save.", "info");
         return;
     }
+    // The form as the payload was built from it.
+    const sentValues = readEditorValues();
 
     try {
         setButtonLoading(elements.btnSave, true, "Saving...");
@@ -914,7 +1059,21 @@ export async function saveCollection() {
         const hasImpact = Boolean(validation?.impact?.reindexRequired) ||
             (Array.isArray(validation?.impact?.immediateFields) && validation.impact.immediateFields.length > 0) ||
             (Array.isArray(validation?.impact?.reindexFields) && validation.impact.reindexFields.length > 0);
-        const shouldKeepOpen = hasWarnings || hasImpact;
+        // Another vector database for an indexed collection is a move: say what happens and ask before saving.
+        const move = mode === "update" ? await collectionStoreMove(payload, validation) : null;
+        let startMove = false;
+        if (move) {
+            // Save was disabled while the validation ran and lost the focus. Usable and focused again, it is where
+            // the dialog puts the focus back after Cancel or Escape.
+            setButtonLoading(elements.btnSave, false);
+            elements.btnSave.focus();
+            const answer = await confirmDialog({ title: move.title, message: move.message, confirmLabel: move.confirmLabel, option: move.option });
+            // Cancel: nothing is saved and the form stays as it is.
+            if (!answer) return;
+            startMove = answer.optionChecked === true;
+            setButtonLoading(elements.btnSave, true, "Saving...");
+        }
+        const shouldKeepOpen = hasWarnings || hasImpact || Boolean(move);
         if (mode === "create") {
             const data = await adminMutationRequest(`${API.admin}/collections`, { method: "POST", body: JSON.stringify(payload) });
             const createdId = data?.collection?.id;
@@ -932,9 +1091,22 @@ export async function saveCollection() {
         } else {
             await adminMutationRequest(adminCollectionUrl(id), { method: "PATCH", body: JSON.stringify(payload) });
             showToast("Collection updated.", "success");
+            if (startMove) {
+                // "Start now" follows the save at once, before the collection is loaded again and drawn: it does not
+                // depend on that reload, and the card never shows the move as not started in between.
+                // When it cannot start, the save stays and the usual error says why.
+                const savedCollection = { id, displayName: payload.displayName || state.selectedCollection?.displayName };
+                await startCollectionReindex(savedCollection, { mode: "auto", startedMessage: move.startedToast });
+            }
             await loadCollections();
             if (shouldKeepOpen) {
-                const refreshed = await loadAdminCollectionDetail(id);
+                let refreshed;
+                try {
+                    refreshed = await loadAdminCollectionDetail(id);
+                } catch (error) {
+                    noteSavedWithoutReload(error, payload, sentValues);
+                    return;
+                }
                 state.selectedCollection = mergeCollectionIntoState(refreshed);
                 elements.inspectorTitle.textContent = refreshed.displayName || refreshed.id;
                 clearNode(elements.inspectorStatusBadge);
@@ -943,7 +1115,25 @@ export async function saveCollection() {
                 setInspectorActionsEnabled(true);
                 setCollectionTabsEnabled(true);
                 setupEditorTab(refreshed);
+                if (startMove) {
+                    // The re-index applies the saved settings now: only warnings are left to show.
+                    if (hasWarnings) renderCollectionValidation(validation, getValidationTitle(mode));
+                    else clearCollectionValidation();
+                    return;
+                }
+                // The validation compares with the settings saved before, not with those of the index: after a save
+                // that put them back (a pending move taken back), nothing waits and only its warnings are true.
+                const inSync = move ? null : savedWithoutReindexToast({ impact: validation.impact, collection: refreshed, payload, stores: installedVectorStores() });
+                if (inSync) {
+                    renderCollectionValidation({ ...validation, impact: null }, getValidationTitle(mode));
+                    showToast(inSync, "info");
+                    return;
+                }
                 renderCollectionValidation(validation, getValidationTitle(mode));
+                if (move) {
+                    showToast(move.savedToast, "info");
+                    return;
+                }
                 showToast(validation.impact?.reindexRequired
                     ? "Collection saved. Re-index is required to apply indexed settings."
                     : "Collection saved. Immediate settings are now active. Review warnings if present.", "info");

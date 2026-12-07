@@ -8,8 +8,11 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import Database from "better-sqlite3";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { createPhysicalCollectionName } from "../src/collections/ids.js";
-import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "../src/indexing/cleanup.js";
+import { VectorStoreError } from "../src/vectorstores/errors.js";
+import { CLEANUP_RETRY_MIN_MS, cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "../src/indexing/cleanup.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { createMemoryVectorStore } from "../src/vectorstores/memory.js";
+import { createStaticVectorStoreResolver } from "../src/vectorstores/resolver.js";
 import { config, type ResolvedConfig } from "../src/config.js";
 import type {
   CollectionRegistry,
@@ -88,6 +91,10 @@ async function seedPhysicalRecord(options: {
   status: PhysicalCollectionStatus;
   deleteAfter?: string | null;
   cleanupError?: string | null;
+  /** The store the index is in (default: the registry's). */
+  vectorStoreId?: string;
+  /** When the record was created (default: now). */
+  createdAt?: string;
 }) {
   const collection = await registry.createCollection(context, {
     ...collectionInput,
@@ -105,17 +112,19 @@ async function seedPhysicalRecord(options: {
     collectionId: collection.id,
     version: options.version,
     chromaConfiguration: { hnsw: { space: "l2" } },
+    ...(options.vectorStoreId ? { vectorStoreId: options.vectorStoreId } : {}),
   });
 
   rawDb.prepare(`
     UPDATE physical_collections
-    SET status = @status, delete_after = @deleteAfter, cleanup_error = @cleanupError
+    SET status = @status, delete_after = @deleteAfter, cleanup_error = @cleanupError, created_at = COALESCE(@createdAt, created_at)
     WHERE name = @name
   `).run({
     name,
     status: options.status,
     deleteAfter: options.deleteAfter ?? null,
     cleanupError: options.cleanupError ?? null,
+    createdAt: options.createdAt ?? null,
   });
 
   return name;
@@ -265,7 +274,7 @@ describe("retention cleanup", () => {
       runtimeConfig: createRuntimeConfig(),
       now: new Date("2026-06-04T12:00:00.000Z"),
       deletePhysicalCollection: async () => {
-        throw new Error("collection not found");
+        throw new VectorStoreError("not_found", "collection not found");
       },
     });
 
@@ -275,28 +284,177 @@ describe("retention cleanup", () => {
     assert.ok(record?.deletedAt);
   });
 
-  it("does not attempt to clean up failed_build records", async () => {
+  it("deletes what a due failed build left, in its own store, and never lists it again", async () => {
     const name = await seedPhysicalRecord({
       version: "20260604t114000_000z",
       status: "failed_build",
       deleteAfter: "2026-06-04T11:00:00.000Z",
       cleanupError: "build failed",
+      vectorStoreId: "b",
     });
-    const deletedNames: string[] = [];
-
-    const count = await cleanupRetiredPhysicalCollections({
+    // The half-built index is in b; an index of the same name in a is not this record's.
+    const a = createMemoryVectorStore({ id: "a" });
+    const b = createMemoryVectorStore({ id: "b" });
+    for (const store of [a, b]) await store.createIndex({ name, metric: "l2", dimensions: 2 });
+    const vectorStores = createStaticVectorStoreResolver([a, b]);
+    const messages: string[] = [];
+    const logEvents: OperationalLogEvent[] = [];
+    const run = (now: string) => cleanupRetiredPhysicalCollections({
       registry,
       runtimeConfig: createRuntimeConfig(),
-      now: new Date("2026-06-04T12:00:00.000Z"),
-      deletePhysicalCollection: async ({ name: recordName }) => {
-        deletedNames.push(recordName);
+      vectorStores,
+      now: new Date(now),
+      log: (message) => messages.push(message),
+      logEvent: (event) => {
+        logEvents.push(event);
       },
     });
 
+    assert.equal(await run("2026-06-04T12:00:00.000Z"), 1);
+
+    assert.equal(b.indexes.has(name), false);
+    assert.equal(a.indexes.has(name), true);
+    // The record still tells what happened to the job; it only has no cleanup ahead any more.
     const record = await registry.getPhysicalCollection(name);
-    assert.equal(count, 0);
-    assert.deepEqual(deletedNames, []);
     assert.equal(record?.status, "failed_build");
+    assert.equal(record?.cleanupError, "build failed");
+    assert.equal(record?.deleteAfter, undefined);
+    assert.equal(record?.deletedAt, undefined);
+    const event = logEvents.find((item) => item.operation === "cleanup" && item.status === "succeeded");
+    assert.equal(event?.physicalCollection, name);
+    assert.deepEqual(event?.details, { previousStatus: "failed_build", vectorStoreId: "b", idempotentStorageMissing: false });
+    assert.ok(messages.some((message) => message.includes("what a failed build left") && message.includes(name)));
+    assert.equal(messages.some((message) => message.includes("retired")), false, "a failed build was never retired");
+
+    // Not due again, however late: no second pass.
+    messages.length = 0;
+    assert.equal(await run("2099-01-01T00:00:00.000Z"), 0);
+    assert.deepEqual(messages, []);
+    assert.equal(a.indexes.has(name), true);
+  });
+
+  it("makes the pass over a failed build that removed its index itself without an error", async () => {
+    const dropped = await seedPhysicalRecord({
+      version: "20260604t114100_000z",
+      status: "failed_build",
+      deleteAfter: "2026-06-04T11:00:00.000Z",
+      cleanupError: "build failed",
+      vectorStoreId: "b",
+    });
+    const reportedMissing = await seedPhysicalRecord({
+      version: "20260604t114200_000z",
+      status: "failed_build",
+      deleteAfter: "2026-06-04T11:00:01.000Z",
+      cleanupError: "Cancelled by user",
+    });
+    // The store has no such index (the build removed it): its delete counts a missing index as deleted.
+    const b = createMemoryVectorStore({ id: "b" });
+    const messages: string[] = [];
+
+    assert.equal(await cleanupRetiredPhysicalCollections({
+      registry,
+      runtimeConfig: createRuntimeConfig(),
+      vectorStores: createStaticVectorStoreResolver([b]),
+      now: new Date("2026-06-04T12:00:00.000Z"),
+      log: (message) => messages.push(message),
+      limit: 1,
+    }), 1);
+    // An injected delete may still report the index as missing: the same result.
+    assert.equal(await cleanupRetiredPhysicalCollections({
+      registry,
+      runtimeConfig: createRuntimeConfig(),
+      now: new Date("2026-06-04T12:00:00.000Z"),
+      log: (message) => messages.push(message),
+      deletePhysicalCollection: async () => {
+        throw new VectorStoreError("not_found", "collection not found");
+      },
+    }), 1);
+
+    for (const [name, error] of [[dropped, "build failed"], [reportedMissing, "Cancelled by user"]] as const) {
+      const record = await registry.getPhysicalCollection(name);
+      assert.equal(record?.status, "failed_build");
+      assert.equal(record?.cleanupError, error);
+      assert.equal(record?.deleteAfter, undefined);
+    }
+    assert.ok(messages.some((message) => message.includes(reportedMissing) && message.includes("already missing in storage")));
+    assert.equal(messages.some((message) => message.includes("Marking as deleted")), false);
+  });
+
+  it("tries a failed pass over a failed build again later; the record stays failed_build with the job's error", async () => {
+    // Built two hours ago: the wait until the next attempt grows with the record's age (it was never retired).
+    const createdAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+    const name = await seedPhysicalRecord({
+      version: "20260604t114300_000z",
+      status: "failed_build",
+      deleteAfter: createdAt,
+      cleanupError: "Vector store \"b\" cannot be reached",
+      vectorStoreId: "b",
+      createdAt,
+    });
+    const young = await seedPhysicalRecord({
+      version: "20260604t114400_000z",
+      status: "failed_build",
+      deleteAfter: createdAt,
+      cleanupError: "Vector store \"b\" cannot be reached",
+      vectorStoreId: "b",
+    });
+    const memory = createMemoryVectorStore({ id: "b" });
+    for (const index of [name, young]) await memory.createIndex({ name: index, metric: "l2", dimensions: 2 });
+    let reachable = false;
+    const attempts: string[] = [];
+    const b = {
+      ...memory,
+      dropIndex: async (index: string) => {
+        attempts.push(index);
+        if (!reachable) throw new VectorStoreError("unreachable", "connect ECONNREFUSED");
+        await memory.dropIndex(index);
+      },
+    };
+    const logEvents: OperationalLogEvent[] = [];
+    const run = (now: Date) => cleanupRetiredPhysicalCollections({
+      registry,
+      runtimeConfig: createRuntimeConfig(),
+      vectorStores: createStaticVectorStoreResolver([b]),
+      now,
+      log: () => {},
+      logEvent: (event) => {
+        logEvents.push(event);
+      },
+    });
+
+    const before = Date.now();
+    assert.equal(await run(new Date()), 0);
+    const after = Date.now();
+
+    assert.deepEqual(attempts.sort(), [name, young].sort());
+    assert.equal(memory.indexes.has(name), true);
+    const failed = await registry.getPhysicalCollection(name);
+    assert.equal(failed?.status, "failed_build");
+    assert.equal(failed?.cleanupError, "Vector store \"b\" cannot be reached");
+    const event = logEvents.find((item) => item.status === "failed" && item.physicalCollection === name);
+    assert.equal(event?.errorCode, "PHYSICAL_CLEANUP_FAILED");
+    assert.equal(event?.message, "connect ECONNREFUSED");
+    assert.equal(event?.details?.previousStatus, "failed_build");
+    // The wait is the record's age (about two hours) for the old record and ten minutes for the new one: never the
+    // next tick, and not ten minutes for ever.
+    const created = Date.parse(createdAt);
+    const nextAttempt = Date.parse(failed?.deleteAfter ?? "");
+    assert.ok(nextAttempt >= 2 * before - created && nextAttempt <= 2 * after - created, failed?.deleteAfter);
+    const youngAttempt = Date.parse((await registry.getPhysicalCollection(young))?.deleteAfter ?? "");
+    assert.ok(youngAttempt >= before + CLEANUP_RETRY_MIN_MS && youngAttempt <= after + CLEANUP_RETRY_MIN_MS);
+
+    // The store answers again, but nothing is due before the next attempt.
+    reachable = true;
+    attempts.length = 0;
+    assert.equal(await run(new Date(Date.now() + 60_000)), 0);
+    assert.deepEqual(attempts, []);
+
+    assert.equal(await run(new Date(nextAttempt)), 2);
+    assert.equal(memory.indexes.size, 0);
+    const cleaned = await registry.getPhysicalCollection(name);
+    assert.equal(cleaned?.status, "failed_build");
+    assert.equal(cleaned?.cleanupError, "Vector store \"b\" cannot be reached");
+    assert.equal(cleaned?.deleteAfter, undefined);
   });
 
   it("does not attempt to clean up active physical records even if delete_after is due", async () => {
@@ -354,8 +512,7 @@ describe("keyword index lifecycle (hybrid search)", () => {
     try {
       keywordIndex.addChunks(missing, [chunk]);
       keywordIndex.addChunks(failing, [chunk]);
-      const notFound = new Error("The requested resource could not be found");
-      notFound.name = "ChromaNotFoundError";
+      const notFound = new VectorStoreError("not_found", "collection not found");
       await cleanupRetiredPhysicalCollections({
         registry,
         runtimeConfig: createRuntimeConfig(),

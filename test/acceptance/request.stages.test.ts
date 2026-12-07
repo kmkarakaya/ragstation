@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
+import { mockChromaSearch } from "../helpers/chromaSearch.js";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { ChromaClient } from "chromadb";
 import { createApp, type AppDependencies } from "../../src/app.js";
@@ -47,7 +47,7 @@ let registry: CollectionRegistry;
 
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (text: string, hooks: QueryEmbeddingHooks = {}) => embedQuery(text, hooks));
 mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 2 }) as any);
-mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => {
+mockChromaSearch(mock, async () => {
   if (searchError) throw searchError;
   return [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2]] as any;
 });

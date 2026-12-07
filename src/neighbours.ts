@@ -18,19 +18,36 @@ function keyOf(sourcePath: string, chunkIndex: number): string {
   return JSON.stringify([sourcePath, chunkIndex]);
 }
 
-/** The chunkIndex values within `window` of each found passage (>= 0, not found themselves); unique, ascending. */
-export function neighbourChunkIndexes(found: RagSource[], window: number): number[] {
+/**
+ * The ids the chunks within `window` of each found passage can have (not those of the found ones); unique. A chunk's
+ * id is `<documentId>:<chunkIndex>` and a documentId is `file:<hash of the path>:<n>`, n = the document's place in its
+ * file (a sheet or a slide is a document of its own). chunkIndex runs through the documents of a file and each of them
+ * has at least one chunk, so a chunk `distance` steps away is in the same document or at most `distance` documents
+ * further: those ids are listed, and the ones that do not exist are simply not found. Only ids are used because not
+ * every vector store can filter by a metadata field.
+ */
+export function neighbourChunkIds(found: RagSource[], window: number): string[] {
   const own = new Set(found.filter(isIndexed).map((source) => source.chunkIndex));
-  const wanted = new Set<number>();
+  const ids = new Set<string>();
   for (const source of found) {
-    if (!isIndexed(source)) continue;
+    if (!isIndexed(source) || typeof source.documentId !== "string") continue;
+    const place = /^(.*:)(\d+)$/.exec(source.documentId);
     for (let distance = 1; distance <= window; distance += 1) {
-      for (const index of [source.chunkIndex - distance, source.chunkIndex + distance]) {
-        if (index >= 0 && !own.has(index)) wanted.add(index);
+      for (const direction of [-1, 1]) {
+        const index = source.chunkIndex + direction * distance;
+        if (index < 0 || own.has(index)) continue;
+        if (!place) {
+          ids.add(`${source.documentId}:${index}`);
+          continue;
+        }
+        for (let documents = 0; documents <= distance; documents += 1) {
+          const document = Number(place[2]) + direction * documents;
+          if (document >= 0) ids.add(`${place[1]}${document}:${index}`);
+        }
       }
     }
   }
-  return [...wanted].sort((left, right) => left - right);
+  return [...ids];
 }
 
 /**

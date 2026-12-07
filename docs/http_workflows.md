@@ -165,7 +165,7 @@ Sign-in is always on ([how it works](./admin_auth.md)): `/v1/admin/**` routes re
 
 ### Create the first admin (new server)
 
-While the server has no user it prints a one-time setup code to its log (`docker compose logs backend`).
+While the server has no user it prints a one-time setup code to its log (`docker compose logs backend`). After the first admin, installing databases and models is `POST /v1/admin/installations`; see [admin_api_endpoints.md](./admin_api_endpoints.md).
 
 ```powershell
 Invoke-RestMethod "$BASE_URL/v1/admin/setup"        # required : True
@@ -418,6 +418,26 @@ Send-Json POST "$BASE_URL$REINDEX_PATH" @{ mode = "full" } -SignedIn -Token $ACT
 Success is `202 Accepted` with a `job.id` and `job.requestedMode`. Without a body the mode is `auto` (incremental when possible); the job detail then shows `mode`, `fullReason` and `reusedFileCount` / `reusedChunkCount`. Modes, preflight errors and `409 COLLECTION_INDEX_ALREADY_RUNNING`: [reindex endpoint](./admin_api_endpoints.md#post-v1admincollectionscollectionidreindex). Rate-limit headers are present on success and on `429`.
 
 With the `builtin` provider, the first job downloads the model once (about 346 MB) before embedding, so it takes longer than later jobs. With less than about 600 MB free in the model folder the job fails with "Not enough free disk space…" before downloading anything.
+
+### Move a collection to another vector database
+
+Two calls: save the wanted database, then re-index. `vectorStoreId` is the id of an installed database (`vectorStores` in `GET /v1/admin/server-info`).
+
+```powershell
+$PATCH_PATH = "/v1/admin/collections/$COLLECTION_ID"
+$ACTION_TOKEN = New-ActionToken PATCH $PATCH_PATH
+Send-Json PATCH "$BASE_URL$PATCH_PATH" @{ vectorStoreId = "qdrant" } -SignedIn -Token $ACTION_TOKEN
+
+$REINDEX_PATH = "/v1/admin/collections/$COLLECTION_ID/reindex"
+$ACTION_TOKEN = New-ActionToken POST $REINDEX_PATH
+Send-Json POST "$BASE_URL$REINDEX_PATH" -SignedIn -Token $ACTION_TOKEN
+```
+
+- After the `PATCH` the collection has `vectorStoreId` (the wanted database) and `activeVectorStoreId` (where its index is), and `indexState.status` is `reindex_required` with `changedFields: ["vectorStoreId"]`. Searches keep using the index in the old database. A `PATCH` back to the old database takes the move back.
+- The re-index builds the new index in the wanted database (the job's `targetVectorStoreId`). It copies the stored chunks and vectors of unchanged files from the old database (job `mode: "incremental"`, `reusedChunkCount`) and embeds only the files that changed. An index that cannot be copied (the embedding, chunking or metric changed too, or it was made by an older version) is rebuilt in full once; the job's `fullReason` says why.
+- When the job succeeds, searches use the new index. The old index is deleted in its own database by the maintenance cycle once `retiredIndexRetentionMinutes` has passed (Settings > Housekeeping; 60 minutes by default, at least 5).
+
+In the admin panel this is one step: choose the database in the collection's **Settings** tab and save. Field rules: [Immediate vs Reindex-Bound Fields](./admin_api_endpoints.md#immediate-vs-reindex-bound-fields).
 
 ### Poll job detail
 

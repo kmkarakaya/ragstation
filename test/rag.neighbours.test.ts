@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { Document } from "@langchain/core/documents";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { answerQuestion, retrieveSources, type NeighbourChunkFetcher } from "../src/rag.js";
+import { mockChromaSearch, type SearchPair } from "./helpers/chromaSearch.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
@@ -25,7 +25,7 @@ const CHAT = {
 const hit = (documentId: string, chunkIndex: number, distance: number, text: string) =>
   [{ metadata: { documentId, chunkIndex, sourcePath: `data/a.md` }, pageContent: text }, distance];
 
-/** A neighbouring chunk as getChunksByIndexes returns it. */
+/** A neighbouring chunk as getChunksByIds returns it. */
 const neighbour = (chunkIndex: number, text: string) => new Document({
   pageContent: text,
   metadata: { documentId: "n42", chunkIndex, sourcePath: "data/a.md" },
@@ -33,7 +33,7 @@ const neighbour = (chunkIndex: number, text: string) => new Document({
 
 function mockVector(t: any, hits: unknown[]) {
   t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-  t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
+  mockChromaSearch(t.mock, () => hits as SearchPair[]);
 }
 
 const base = { collectionName: PHYSICAL, ...EMBEDDING, collectionVerified: true };
@@ -82,15 +82,15 @@ describe("neighbouring passages in answerQuestion", () => {
   it("asks for the chunks around the passages found (index ± window)", async (t) => {
     mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
-    const asked: number[][] = [];
+    const asked: string[][] = [];
     const fetchNeighbourChunks: NeighbourChunkFetcher = async (input) => {
-      asked.push([...input.chunkIndexes]);
+      asked.push([...input.ids]);
       return [neighbour(42, NEIGHBOUR_TEXT)];
     };
     await answerQuestion("how many days", {
       ...base, ...CHAT, runtimeConfig: config, neighbours: { window: 1 }, fetchNeighbourChunks,
     });
-    assert.deepEqual(asked, [[40, 42]]);
+    assert.deepEqual(asked, [["a:40", "a:42"]]);
   });
 
   it("reports the neighbours stage to stage listeners before the load", async (t) => {
@@ -171,12 +171,12 @@ describe("neighbouring passages in retrieveSources", () => {
 
   it("asks for the chunks around the passages found (index ± window)", async (t) => {
     mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
-    const asked: number[][] = [];
+    const asked: string[][] = [];
     await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: 2 },
-      fetchNeighbourChunks: async (input) => { asked.push([...input.chunkIndexes]); return []; },
+      fetchNeighbourChunks: async (input) => { asked.push([...input.ids]); return []; },
     });
-    assert.deepEqual(asked, [[39, 40, 42, 43]]);
+    assert.deepEqual(asked, [["a:40", "a:42", "a:39", "a:43"]]);
   });
 
   it("reports the neighbours stage to stage listeners before the load", async (t) => {

@@ -72,7 +72,7 @@ describe("hybrid search end to end (Chroma + built-in model + keyword index)", (
         embeddingProvider: embedding.provider,
         embeddingModel: embedding.model,
         retrievalDistanceThreshold: 1.2,
-        hybrid: { weight: collection.keywordWeight },
+        hybrid: { weight: collection.keywordWeight, distanceMetric: collection.distanceMetric },
         keywordIndex,
       });
       assert.equal(result.keyword?.applied, true);
@@ -85,7 +85,7 @@ describe("hybrid search end to end (Chroma + built-in model + keyword index)", (
       // A question without searchable words still searches by meaning.
       const noTerms = await retrieveSources("?", {
         collectionName: physical, k: 3, runtimeConfig, embeddingProvider: embedding.provider, embeddingModel: embedding.model,
-        retrievalDistanceThreshold: 1.2, hybrid: { weight: null }, keywordIndex,
+        retrievalDistanceThreshold: 1.2, hybrid: { weight: null, distanceMetric: collection.distanceMetric }, keywordIndex,
       });
       assert.deepEqual(noTerms.keyword, { applied: false, reason: "no_terms", matches: 0, weight: 1 });
     } finally {

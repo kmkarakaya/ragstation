@@ -1,0 +1,12 @@
+{
+  "description": "Vector databases offered by the setup page and Settings, in this order. id = the store's id and, for a container, its service in docker-compose.yml; downloadMb = download size of its image (0: nothing to download); imageDownloadMb = download size of the Ollama image, which the Ollama models need when no Ollama runs yet.",
+  "imageDownloadMb": 3435,
+  "vectorStores": [
+    { "id": "chroma", "label": "Chroma", "description": "A simple database that fits most installs, from a few documents to some hundred thousand passages.", "container": true, "downloadMb": 176, "recommended": true, "note": "the default" },
+    { "id": "qdrant", "label": "Qdrant", "description": "A fast database that stays quick with many documents and many searches at once.", "container": true, "downloadMb": 74, "recommended": false, "note": "the smallest download of the containers" },
+    { "id": "pgvector", "label": "pgvector (PostgreSQL)", "description": "PostgreSQL with vectors, good when you know PostgreSQL and its tools for backups and access.", "container": true, "downloadMb": 164, "recommended": false, "note": "a password is made for it and kept in .env" },
+    { "id": "weaviate", "label": "Weaviate", "description": "A database made for search, good for large collections and for teams that use Weaviate already.", "container": true, "downloadMb": 89, "recommended": false, "note": "" },
+    { "id": "milvus", "label": "Milvus", "description": "A database for very large collections with many millions of passages.", "container": true, "downloadMb": 379, "recommended": false, "note": "needs 2 GB of memory or more and takes a minute to start" },
+    { "id": "lancedb", "label": "LanceDB", "description": "A database in plain files, good for small computers that should run as little as possible.", "container": false, "downloadMb": 0, "recommended": false, "note": "runs inside RAGStation, no container and no download" }
+  ]
+}

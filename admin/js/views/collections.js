@@ -152,7 +152,9 @@ export function renderGettingStarted() {
     box.appendChild(createEl("p", "mt-1 text-sm text-slate-600", "A collection is a set of documents you can search (Retrieve) and ask questions about (Query)."));
 
     const dependencies = state.readiness?.dependencies;
-    const searchReady = dependencies ? Boolean(dependencies.chroma?.ok && dependencies.embedding?.ok) : null;
+    // Search needs the vector databases (GET /ready checks every installed one); the embedding is checked per
+    // collection (a new collection uses the built-in model, which needs no setup). /ready has no embedding dependency.
+    const searchReady = state.readiness ? Boolean(state.readiness.retrieveReady) : null;
     const answersReady = dependencies ? Boolean(dependencies.chat?.ok) : null;
     const list = createEl("ol", "mt-4 space-y-3");
     const item = (done, title, text, link) => {
@@ -174,7 +176,11 @@ export function renderGettingStarted() {
     item(
         searchReady,
         "Search is ready",
-        searchReady === null ? "Checking the vector store and the embedding..." : searchReady ? "The vector store and the embedding model are available." : "The vector store or the embedding is not available.",
+        searchReady === null
+            ? "Checking the vector database..."
+            : searchReady
+                ? "The vector database is reachable; new collections use the built-in embedding model, which needs no setup."
+                : "A vector database is not reachable.",
         searchReady === false ? { label: "See System health", href: "#/health" } : null,
     );
     item(

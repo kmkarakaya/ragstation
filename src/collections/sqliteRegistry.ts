@@ -13,6 +13,7 @@ import {
   parseCollectionIndexSnapshot,
 } from "./indexState.js";
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
+import { LEGACY_VECTOR_STORE_ID } from "../vectorstores/settings.js";
 import type { OperationalLogEvent } from "../observability/logger.js";
 import { AdminUserError, type AdminRole, type AdminUser, type AdminUserStore } from "../admin/users.js";
 import type { ServerSettingsStore, StoredSetting } from "../settings.js";
@@ -38,6 +39,11 @@ import type {
   CreateCollectionInput,
   ChatSettings,
   ChatSystemPrompt,
+  CollectionDefaults,
+  CollectionDefaultsInput,
+  CollectionDefaultsStore,
+  ServerStateEntry,
+  ServerStateStore,
   CreateServiceConnectionInput,
   ServiceConnection,
   UpdateServiceConnectionPatch,
@@ -66,7 +72,7 @@ import type {
   SystemOperationsAggregateSummary,
   UpdateCollectionPatch,
 } from "./types.js";
-import { DEFAULT_MAX_PARALLEL_REQUESTS } from "./types.js";
+import { DEFAULT_MAX_PARALLEL_REQUESTS, SETUP_WIZARD_PENDING, SETUP_WIZARD_STATE_KEY } from "./types.js";
 
 type SqliteRegistryOptions = {
   dbPath: string;
@@ -101,6 +107,8 @@ type CollectionRow = {
   active_embedding_model: string | null;
   embedding_service_id: string | null;
   active_embedding_service_id: string | null;
+  vector_store_id: string;
+  active_vector_store_id: string | null;
   indexed_file_count: number | null;
   document_count: number | null;
   chunk_count: number | null;
@@ -122,6 +130,7 @@ type IndexJobRow = {
   target_embedding_provider: EmbeddingProvider;
   target_embedding_model: string;
   target_embedding_service_id: string | null;
+  target_vector_store_id: string;
   target_chroma_configuration_json: string;
   started_at: string | null;
   finished_at: string | null;
@@ -200,6 +209,19 @@ type ChatSettingsRow = {
   updated_at: string;
 };
 
+type CollectionDefaultsRow = {
+  tenant_id: string;
+  vector_store_id: string;
+  embedding_provider: EmbeddingProvider;
+  embedding_model: string;
+  embedding_service_id: string | null;
+  rerank_model: string | null;
+  updated_by: string;
+  updated_at: string;
+};
+
+type ServerStateRow = { key: string; value: string; updated_by: string; updated_at: string };
+
 type IndexJobSummaryRow = IndexJobRow & {
   collection_snapshot_id: string | null;
   collection_snapshot_display_name: string | null;
@@ -229,6 +251,8 @@ type PhysicalCollectionRow = {
   version: string;
   status: PhysicalCollectionStatus;
   chroma_configuration_json: string;
+  vector_store_id: string;
+  dimensions: number | null;
   indexed_file_count: number | null;
   document_count: number | null;
   chunk_count: number | null;
@@ -261,8 +285,8 @@ type OperationalLogRow = {
 
 type SqliteDatabase = Database.Database;
 
-/** The SQLite registry: collections, jobs, services, the admin users and the server settings. */
-export type SqliteRegistry = CollectionRegistry & AdminUserStore & ServerSettingsStore & LocalModelStore;
+/** The SQLite registry: collections, jobs, services, the admin users, the server settings and state, the defaults. */
+export type SqliteRegistry = CollectionRegistry & AdminUserStore & ServerSettingsStore & LocalModelStore & CollectionDefaultsStore & ServerStateStore;
 
 export function createSqliteCollectionRegistry(options: SqliteRegistryOptions): SqliteRegistry {
   const db = openDatabase(options.dbPath);
@@ -313,6 +337,8 @@ function initializeSchema(db: SqliteDatabase): void {
       active_embedding_provider TEXT,
       active_embedding_model TEXT,
       active_embedding_service_id TEXT,
+      vector_store_id TEXT NOT NULL DEFAULT 'chroma',
+      active_vector_store_id TEXT,
       indexed_file_count INTEGER,
       document_count INTEGER,
       chunk_count INTEGER,
@@ -333,6 +359,7 @@ function initializeSchema(db: SqliteDatabase): void {
       target_embedding_provider TEXT NOT NULL DEFAULT 'builtin',
       target_embedding_model TEXT NOT NULL,
       target_embedding_service_id TEXT,
+      target_vector_store_id TEXT NOT NULL DEFAULT 'chroma',
       target_chroma_configuration_json TEXT NOT NULL,
       started_at TEXT,
       finished_at TEXT,
@@ -363,6 +390,8 @@ function initializeSchema(db: SqliteDatabase): void {
       version TEXT NOT NULL,
       status TEXT NOT NULL,
       chroma_configuration_json TEXT NOT NULL,
+      vector_store_id TEXT NOT NULL DEFAULT 'chroma',
+      dimensions INTEGER,
       indexed_file_count INTEGER,
       document_count INTEGER,
       chunk_count INTEGER,
@@ -463,6 +492,24 @@ function initializeSchema(db: SqliteDatabase): void {
       note TEXT,
       created_by TEXT,
       created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS collection_defaults (
+      tenant_id TEXT PRIMARY KEY,
+      vector_store_id TEXT NOT NULL,
+      embedding_provider TEXT NOT NULL,
+      embedding_model TEXT NOT NULL,
+      embedding_service_id TEXT,
+      rerank_model TEXT,
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS server_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
 
@@ -576,6 +623,15 @@ function migrateSchema(db: SqliteDatabase): void {
   ensureColumn(db, "operational_logs", "client_ip", "TEXT");
   db.exec(`CREATE INDEX IF NOT EXISTS idx_operational_logs_access_key_desc
     ON operational_logs(tenant_id, access_key_id, id DESC) WHERE access_key_id IS NOT NULL`);
+  // Selectable vector stores: every existing collection, job and index is in Chroma (the only store until then).
+  ensureColumn(db, "collections", "vector_store_id", "TEXT NOT NULL DEFAULT 'chroma'");
+  if (ensureColumn(db, "collections", "active_vector_store_id", "TEXT")) {
+    db.exec("UPDATE collections SET active_vector_store_id = 'chroma' WHERE active_physical_collection IS NOT NULL");
+  }
+  ensureColumn(db, "index_jobs", "target_vector_store_id", "TEXT NOT NULL DEFAULT 'chroma'");
+  ensureColumn(db, "physical_collections", "vector_store_id", "TEXT NOT NULL DEFAULT 'chroma'");
+  ensureColumn(db, "physical_collections", "dimensions", "INTEGER");
+  ensureColumn(db, "collection_defaults", "rerank_model", "TEXT");
   // Collections no longer read a folder on the server: each one's documents live in <uploadsDir>/<id>, worked out
   // from the id. The last release stored the folder (NOT NULL, no default), so its column must go, or inserts fail.
   // A collection that read a server folder keeps its index, but its own folder is empty: flag its documents as
@@ -587,13 +643,15 @@ function migrateSchema(db: SqliteDatabase): void {
   dropColumnIfExists(db, "collections", "source_kind");
 }
 
-function ensureColumn(db: SqliteDatabase, tableName: string, columnName: string, definition: string): void {
+/** Adds the column when it is missing; true when it was added (so a migration can fill it for existing rows). */
+function ensureColumn(db: SqliteDatabase, tableName: string, columnName: string, definition: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
   if (columns.some((column) => column.name === columnName)) {
-    return;
+    return false;
   }
 
   db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+  return true;
 }
 
 function columnExists(db: SqliteDatabase, tableName: string, columnName: string): boolean {
@@ -606,7 +664,7 @@ function dropColumnIfExists(db: SqliteDatabase, tableName: string, columnName: s
   db.exec(`ALTER TABLE ${tableName} DROP COLUMN ${columnName}`);
 }
 
-class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, ServerSettingsStore, LocalModelStore {
+class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, ServerSettingsStore, LocalModelStore, CollectionDefaultsStore, ServerStateStore {
   constructor(private readonly db: SqliteDatabase) {}
 
   // ---- Server settings (admin panel: Settings; see src/settings.ts). A missing row means the default. ----
@@ -659,13 +717,23 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
 
   async createFirstAdminUser(input: { username: string; passwordHash: string; tenantId: string }): Promise<AdminUser | null> {
     const now = new Date().toISOString();
-    // One statement: only while there is no user at all, so two setup requests can never both succeed.
-    const result = this.db.prepare(`
-      INSERT INTO admin_users (username, password_hash, role, tenant_id, credential_epoch, created_at, created_by, updated_at)
-      SELECT @username, @passwordHash, 'admin', @tenantId, 0, @now, 'setup', @now
-      WHERE NOT EXISTS (SELECT 1 FROM admin_users)
-    `).run({ ...input, now });
-    return result.changes === 1 ? this.getAdminUser(input.username) : null;
+    const created = this.db.transaction(() => {
+      // One statement: only while there is no user at all, so two setup requests can never both succeed.
+      const result = this.db.prepare(`
+        INSERT INTO admin_users (username, password_hash, role, tenant_id, credential_epoch, created_at, created_by, updated_at)
+        SELECT @username, @passwordHash, 'admin', @tenantId, 0, @now, 'setup', @now
+        WHERE NOT EXISTS (SELECT 1 FROM admin_users)
+      `).run({ ...input, now });
+      if (result.changes !== 1) return false;
+      // The one-time setup wizard (defaults for new collections) is due from now on. Once per registry: a wizard
+      // that was finished before stays finished. Admins added any other way (tests, older releases) start none.
+      this.db.prepare(`
+        INSERT INTO server_state (key, value, updated_by, updated_at) VALUES (@key, @value, 'setup', @now)
+        ON CONFLICT(key) DO NOTHING
+      `).run({ key: SETUP_WIZARD_STATE_KEY, value: SETUP_WIZARD_PENDING, now });
+      return true;
+    })();
+    return created ? this.getAdminUser(input.username) : null;
   }
 
   async createAdminUser(input: { username: string; passwordHash: string; role: AdminRole; tenantId: string; createdBy: string }): Promise<AdminUser> {
@@ -833,6 +901,18 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     return rows.map((row) => row.rerank_model);
   }
 
+  listVectorStoresInUse(): string[] {
+    const rows = this.db
+      .prepare(`
+        SELECT vector_store_id AS id FROM collections WHERE status != 'archived'
+        UNION SELECT active_vector_store_id FROM collections WHERE status != 'archived' AND active_vector_store_id IS NOT NULL
+        UNION SELECT vector_store_id FROM physical_collections WHERE status != 'deleted'
+        ORDER BY id
+      `)
+      .all() as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
   setIndexJobSourceFingerprint(jobId: string, fingerprint: string, files?: SourceFileStamp[]): void {
     if (files) {
       this.db
@@ -998,6 +1078,62 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
 
   async clearChatSystemPrompt(context: RequestContext): Promise<void> {
     this.db.prepare("DELETE FROM chat_system_prompts WHERE tenant_id = ?").run(context.tenantId);
+  }
+
+  // ---- Defaults for new collections (setup wizard, Settings; see src/collections/defaults.ts) ----
+
+  async getCollectionDefaults(context: RequestContext): Promise<CollectionDefaults | null> {
+    const row = this.db
+      .prepare("SELECT * FROM collection_defaults WHERE tenant_id = ?")
+      .get(context.tenantId) as CollectionDefaultsRow | undefined;
+    return row ? mapCollectionDefaultsRow(row) : null;
+  }
+
+  async setCollectionDefaults(context: RequestContext, input: CollectionDefaultsInput): Promise<CollectionDefaults> {
+    this.db.prepare(`
+      INSERT INTO collection_defaults
+        (tenant_id, vector_store_id, embedding_provider, embedding_model, embedding_service_id, rerank_model, updated_by, updated_at)
+      VALUES (@tenantId, @vectorStoreId, @embeddingProvider, @embeddingModel, @embeddingServiceId, @rerankModel, @updatedBy, @updatedAt)
+      ON CONFLICT(tenant_id) DO UPDATE SET
+        vector_store_id = excluded.vector_store_id,
+        embedding_provider = excluded.embedding_provider,
+        embedding_model = excluded.embedding_model,
+        embedding_service_id = excluded.embedding_service_id,
+        rerank_model = excluded.rerank_model,
+        updated_by = excluded.updated_by,
+        updated_at = excluded.updated_at
+    `).run({
+      tenantId: context.tenantId,
+      vectorStoreId: input.vectorStoreId,
+      embeddingProvider: input.embeddingProvider,
+      embeddingModel: input.embeddingModel,
+      embeddingServiceId: normalizeEmbeddingServiceId(input.embeddingProvider, input.embeddingServiceId) ?? null,
+      rerankModel: input.rerankModel,
+      updatedBy: context.userId,
+      updatedAt: new Date().toISOString(),
+    });
+    return (await this.getCollectionDefaults(context))!;
+  }
+
+  // ---- Server state (key/value, for example the setup wizard) ----
+
+  async getServerState(key: string): Promise<ServerStateEntry | null> {
+    const row = this.db.prepare("SELECT * FROM server_state WHERE key = ?").get(key) as ServerStateRow | undefined;
+    return row ? { key: row.key, value: row.value, updatedBy: row.updated_by, updatedAt: row.updated_at } : null;
+  }
+
+  async setServerState(key: string, value: string, updatedBy: string, expected?: string): Promise<boolean> {
+    const params = { key, value, updatedBy, now: new Date().toISOString(), expected: expected ?? null };
+    const result = expected === undefined
+      ? this.db.prepare(`
+        INSERT INTO server_state (key, value, updated_by, updated_at) VALUES (@key, @value, @updatedBy, @now)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      `).run(params)
+      : this.db.prepare(`
+        UPDATE server_state SET value = @value, updated_by = @updatedBy, updated_at = @now
+        WHERE key = @key AND value = @expected
+      `).run(params);
+    return result.changes === 1;
   }
 
   async listAccessKeys(context: RequestContext, collectionId: string): Promise<AccessKey[]> {
@@ -1303,6 +1439,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         SUM(CASE WHEN status = 'delete_pending' THEN 1 ELSE 0 END) AS delete_pending,
         SUM(CASE WHEN status = 'cleanup_failed' THEN 1 ELSE 0 END) AS cleanup_failed,
         SUM(CASE WHEN status = 'deleted' THEN 1 ELSE 0 END) AS deleted,
+        -- The backlog is retired indexes only: the one pass over a failed build is not counted.
         SUM(
           CASE
             WHEN status IN ('delete_pending', 'cleanup_failed')
@@ -1652,6 +1789,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         embedding_provider,
         embedding_model,
         embedding_service_id,
+        vector_store_id,
         distance_metric,
         chroma_collection_configuration_json,
         chunk_size,
@@ -1679,6 +1817,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @embeddingProvider,
         @embeddingModel,
         @embeddingServiceId,
+        @vectorStoreId,
         @distanceMetric,
         @chromaCollectionConfigurationJson,
         @chunkSize,
@@ -1706,6 +1845,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       embeddingProvider: input.embeddingProvider ?? "builtin",
       embeddingModel: input.embeddingModel,
       embeddingServiceId: input.embeddingProvider === "openai-compatible" ? input.embeddingServiceId ?? null : null,
+      vectorStoreId: input.vectorStoreId || LEGACY_VECTOR_STORE_ID,
       distanceMetric: input.distanceMetric,
       chromaCollectionConfigurationJson: JSON.stringify(chromaConfiguration),
       chunkSize: input.chunkSize,
@@ -1763,6 +1903,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     addPatch("embeddingProvider", "embedding_provider", patch.embeddingProvider, updates, values);
     addPatch("embeddingModel", "embedding_model", patch.embeddingModel, updates, values);
     addNullablePatch("embeddingServiceId", "embedding_service_id", patch.embeddingServiceId, updates, values);
+    addPatch("vectorStoreId", "vector_store_id", patch.vectorStoreId, updates, values);
     addPatch("distanceMetric", "distance_metric", patch.distanceMetric, updates, values);
     if (patch.chromaCollectionConfiguration !== undefined || patch.distanceMetric !== undefined) {
       const nextDistanceMetric = patch.distanceMetric ?? existing.distanceMetric;
@@ -1881,6 +2022,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: collection.embedding_provider,
         targetEmbeddingModel: collection.embedding_model,
         targetEmbeddingServiceId: normalizeEmbeddingServiceId(collection.embedding_provider, collection.embedding_service_id) ?? undefined,
+        // The job builds in the store the collection wants now (a later change applies to the next job).
+        targetVectorStoreId: collection.vector_store_id || LEGACY_VECTOR_STORE_ID,
         targetChromaConfiguration,
         requestedMode: input.mode ?? "auto",
         mode: null,
@@ -1905,6 +2048,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           target_embedding_provider,
           target_embedding_model,
           target_embedding_service_id,
+          target_vector_store_id,
           target_chroma_configuration_json,
           requested_mode,
           requested_by,
@@ -1921,6 +2065,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           @targetEmbeddingProvider,
           @targetEmbeddingModel,
           @targetEmbeddingServiceId,
+          @targetVectorStoreId,
           @targetChromaConfigurationJson,
           @requestedMode,
           @requestedBy,
@@ -1938,6 +2083,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: job.targetEmbeddingProvider,
         targetEmbeddingModel: job.targetEmbeddingModel,
         targetEmbeddingServiceId: job.targetEmbeddingServiceId ?? null,
+        targetVectorStoreId: job.targetVectorStoreId,
         targetChromaConfigurationJson: JSON.stringify(job.targetChromaConfiguration),
         requestedMode: job.requestedMode,
         requestedBy: job.requestedBy,
@@ -2068,20 +2214,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         createdAt: now,
       });
 
-      this.db.prepare(`
-        UPDATE physical_collections
-        SET status = 'failed_build', cleanup_error = 'Cancelled by user'
-        WHERE name = @name
-          AND tenant_id = @tenantId
-          AND collection_id = @collectionId
-          AND version = @version
-          AND status = 'building'
-      `).run({
-        name: existing.target_physical_collection,
-        tenantId: existing.tenant_id,
-        collectionId: existing.collection_id,
-        version: existing.target_version,
-      });
+      this.markTargetBuildFailed(existing, "Cancelled by user", now);
 
       const collection = this.getCollectionRow(existing.tenant_id, existing.collection_id);
       if (collection && collection.status !== "archived") {
@@ -2200,6 +2333,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       }
 
       const now = new Date().toISOString();
+      const targetVectorStoreId = existing.target_vector_store_id || LEGACY_VECTOR_STORE_ID;
       const activatedResult = this.db.prepare(`
         UPDATE physical_collections
         SET
@@ -2208,6 +2342,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           indexed_file_count = @indexedFileCount,
           document_count = @documentCount,
           chunk_count = @chunkCount,
+          dimensions = COALESCE(@dimensions, dimensions),
+          vector_store_id = @vectorStoreId,
           cleanup_error = NULL
         WHERE name = @newName
           AND tenant_id = @tenantId
@@ -2220,6 +2356,9 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         collectionId: existing.collection_id,
         version: existing.target_version,
         now,
+        dimensions: result.dimensions ?? null,
+        // The job's store is where the build wrote; the record and the collection name it from now on.
+        vectorStoreId: targetVectorStoreId,
         indexedFileCount: result.indexedFileCount ?? existing.indexed_file_count,
         documentCount: result.documentCount ?? existing.document_count,
         chunkCount: result.chunkCount ?? existing.chunk_count,
@@ -2265,6 +2404,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           active_embedding_provider = @activeEmbeddingProvider,
           active_embedding_model = @activeEmbeddingModel,
           active_embedding_service_id = @activeEmbeddingServiceId,
+          active_vector_store_id = @activeVectorStoreId,
           indexed_file_count = @indexedFileCount,
           document_count = @documentCount,
           chunk_count = @chunkCount,
@@ -2282,6 +2422,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         activeEmbeddingProvider: existing.target_embedding_provider,
         activeEmbeddingModel: existing.target_embedding_model,
         activeEmbeddingServiceId: existing.target_embedding_service_id ?? null,
+        // The store the job built in, not the one the collection wants now.
+        activeVectorStoreId: targetVectorStoreId,
         indexedFileCount: result.indexedFileCount ?? existing.indexed_file_count,
         documentCount: result.documentCount ?? existing.document_count,
         chunkCount: result.chunkCount ?? existing.chunk_count,
@@ -2297,7 +2439,11 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
             embeddingModel: existing.target_embedding_model,
             embeddingServiceId: existing.target_embedding_service_id,
             sourceFolder: collection.source_folder,
+            vectorStoreId: targetVectorStoreId,
           }),
+          ...(result.dimensions ?? physicalRecord.dimensions
+            ? { embeddingDimensions: result.dimensions ?? physicalRecord.dimensions }
+            : {}),
           ...(result.indexSettings ? { formatVersion: result.indexSettings.formatVersion } : {}),
           ...(result.indexSettings?.formatFingerprint ? { formatFingerprint: result.indexSettings.formatFingerprint } : {}),
           ...(result.indexSettings && result.indexSettings.embeddingEndpoint !== undefined
@@ -2414,21 +2560,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         createdAt: now,
       });
 
-      this.db.prepare(`
-        UPDATE physical_collections
-        SET status = 'failed_build', cleanup_error = @error
-        WHERE name = @name
-          AND tenant_id = @tenantId
-          AND collection_id = @collectionId
-          AND version = @version
-          AND status = 'building'
-      `).run({
-        name: existing.target_physical_collection,
-        tenantId: existing.tenant_id,
-        collectionId: existing.collection_id,
-        version: existing.target_version,
-        error,
-      });
+      this.markTargetBuildFailed(existing, error, now);
 
       const collection = this.getCollectionRow(existing.tenant_id, existing.collection_id);
       if (collection && collection.status !== "archived") {
@@ -2529,21 +2661,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           createdAt: now,
         });
 
-        this.db.prepare(`
-          UPDATE physical_collections
-          SET status = 'failed_build', cleanup_error = @error
-          WHERE name = @name
-            AND tenant_id = @tenantId
-            AND collection_id = @collectionId
-            AND version = @version
-            AND status = 'building'
-        `).run({
-          name: job.target_physical_collection,
-          tenantId: job.tenant_id,
-          collectionId: job.collection_id,
-          version: job.target_version,
-          error: STALE_JOB_ERROR,
-        });
+        this.markTargetBuildFailed(job, STALE_JOB_ERROR, now);
 
         const collection = this.getCollectionRow(job.tenant_id, job.collection_id);
         if (collection && collection.status !== "archived") {
@@ -2566,6 +2684,31 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     return transaction();
   }
 
+  /**
+   * The index a job was building never became active (the job failed, was cancelled or went silent): its record
+   * becomes `failed_build` with the reason, and is due for one cleanup pass from now on. The build removes its
+   * half-built index itself, but only best effort: not when its vector store cannot be reached at that moment or the
+   * process died. Deleting a missing index is not an error, so the pass is harmless when nothing was left.
+   */
+  private markTargetBuildFailed(job: IndexJobRow, error: string, now: string): void {
+    this.db.prepare(`
+      UPDATE physical_collections
+      SET status = 'failed_build', cleanup_error = @error, delete_after = @now
+      WHERE name = @name
+        AND tenant_id = @tenantId
+        AND collection_id = @collectionId
+        AND version = @version
+        AND status = 'building'
+    `).run({
+      name: job.target_physical_collection,
+      tenantId: job.tenant_id,
+      collectionId: job.collection_id,
+      version: job.target_version,
+      error,
+      now,
+    });
+  }
+
   async getPhysicalCollection(name: string): Promise<PhysicalCollectionRecord | null> {
     const row = this.getPhysicalCollectionRow(name);
     return row ? mapPhysicalCollectionRow(row) : null;
@@ -2577,13 +2720,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     collectionId: string;
     version: string;
     chromaConfiguration: Record<string, unknown>;
+    vectorStoreId?: string;
   }): Promise<PhysicalCollectionRecord> {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO physical_collections (
-        name, tenant_id, collection_id, version, status, chroma_configuration_json, created_at
+        name, tenant_id, collection_id, version, status, chroma_configuration_json, vector_store_id, created_at
       ) VALUES (
-        @name, @tenantId, @collectionId, @version, 'building', @chromaConfigurationJson, @now
+        @name, @tenantId, @collectionId, @version, 'building', @chromaConfigurationJson, @vectorStoreId, @now
       )
     `).run({
       name: input.name,
@@ -2591,6 +2735,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       collectionId: input.collectionId,
       version: input.version,
       chromaConfigurationJson: JSON.stringify(input.chromaConfiguration),
+      vectorStoreId: input.vectorStoreId || LEGACY_VECTOR_STORE_ID,
       now
     });
 
@@ -2599,6 +2744,16 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   }
 
   async markPhysicalCollectionDeleted(name: string): Promise<void> {
+    // A failed build had its one pass: it stays `failed_build` with the job's error and is never due again.
+    const failedBuild = this.db.prepare(`
+      UPDATE physical_collections
+      SET delete_after = NULL
+      WHERE name = @name AND status = 'failed_build' AND delete_after IS NOT NULL
+    `).run({ name });
+    if (failedBuild.changes === 1) {
+      return;
+    }
+
     const result = this.db.prepare(`
       UPDATE physical_collections
       SET status = 'deleted', deleted_at = @now, cleanup_error = NULL
@@ -2611,10 +2766,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   }
 
   async markPhysicalCollectionCleanupFailed(name: string, error: string, retryAfter?: string): Promise<void> {
+    // A failed build keeps its status and the job's error (not the cleanup's); only the next attempt moves.
     const result = this.db.prepare(`
       UPDATE physical_collections
-      SET status = 'cleanup_failed', cleanup_error = @error, delete_after = COALESCE(@retryAfter, delete_after)
-      WHERE name = @name AND status IN ('delete_pending', 'cleanup_failed')
+      SET status = CASE WHEN status = 'failed_build' THEN status ELSE 'cleanup_failed' END,
+          cleanup_error = CASE WHEN status = 'failed_build' THEN cleanup_error ELSE @error END,
+          delete_after = COALESCE(@retryAfter, delete_after)
+      WHERE name = @name
+        AND (status IN ('delete_pending', 'cleanup_failed') OR (status = 'failed_build' AND delete_after IS NOT NULL))
     `).run({ name, error, retryAfter: retryAfter ?? null });
 
     if (result.changes !== 1) {
@@ -2625,7 +2784,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   async listDuePhysicalCollectionsForCleanup(nowIso: string, limit: number) {
     const rows = this.db.prepare(`
       SELECT * FROM physical_collections
-      WHERE status IN ('delete_pending', 'cleanup_failed')
+      WHERE status IN ('delete_pending', 'cleanup_failed', 'failed_build')
         AND delete_after IS NOT NULL
         AND delete_after <= ?
       ORDER BY delete_after ASC, created_at ASC
@@ -2973,6 +3132,11 @@ function mapCollectionRow(row: CollectionRow): RagCollection {
     activeEmbeddingModel: row.active_embedding_model ?? undefined,
     embeddingServiceId: row.embedding_service_id ?? undefined,
     activeEmbeddingServiceId: row.active_embedding_service_id ?? undefined,
+    vectorStoreId: row.vector_store_id || LEGACY_VECTOR_STORE_ID,
+    // An active index without a recorded store predates selectable stores: it is in Chroma.
+    activeVectorStoreId: row.active_physical_collection
+      ? row.active_vector_store_id || LEGACY_VECTOR_STORE_ID
+      : undefined,
     indexedFileCount: row.indexed_file_count ?? undefined,
     documentCount: row.document_count ?? undefined,
     chunkCount: row.chunk_count ?? undefined,
@@ -3057,6 +3221,19 @@ function mapChatSystemPromptRow(row: ChatSystemPromptRow): ChatSystemPrompt {
   };
 }
 
+function mapCollectionDefaultsRow(row: CollectionDefaultsRow): CollectionDefaults {
+  return {
+    tenantId: row.tenant_id,
+    vectorStoreId: row.vector_store_id,
+    embeddingProvider: row.embedding_provider,
+    embeddingModel: row.embedding_model,
+    embeddingServiceId: row.embedding_service_id,
+    rerankModel: row.rerank_model,
+    updatedBy: row.updated_by,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapChatSettingsRow(row: ChatSettingsRow): ChatSettings {
   return {
     tenantId: row.tenant_id,
@@ -3088,6 +3265,7 @@ function mapIndexJobRow(row: IndexJobRow): IndexJob {
     targetEmbeddingProvider: row.target_embedding_provider,
     targetEmbeddingModel: row.target_embedding_model,
     targetEmbeddingServiceId: row.target_embedding_service_id ?? undefined,
+    targetVectorStoreId: row.target_vector_store_id || LEGACY_VECTOR_STORE_ID,
     targetChromaConfiguration: JSON.parse(row.target_chroma_configuration_json) as Record<string, unknown>,
     startedAt: row.started_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
@@ -3147,6 +3325,8 @@ function mapPhysicalCollectionRow(row: PhysicalCollectionRow): PhysicalCollectio
     version: row.version,
     status: row.status,
     chromaConfiguration: JSON.parse(row.chroma_configuration_json) as Record<string, unknown>,
+    vectorStoreId: row.vector_store_id || LEGACY_VECTOR_STORE_ID,
+    ...(row.dimensions ? { dimensions: row.dimensions } : {}),
     indexedFileCount: row.indexed_file_count ?? undefined,
     documentCount: row.document_count ?? undefined,
     chunkCount: row.chunk_count ?? undefined,

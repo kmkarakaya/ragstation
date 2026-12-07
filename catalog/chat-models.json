@@ -1,0 +1,11 @@
+{
+  "description": "Chat models (LLMs that write the answers of Query) offered by the setup page, in this order. Optional: without one RAGStation is retrieve-only. downloadMb = download size from the Ollama registry. All run in Ollama; in Docker Ollama uses the CPU.",
+  "models": [
+    { "id": "gemma3-4b", "provider": "ollama", "model": "gemma3:4b", "label": "Gemma 3 4B", "downloadMb": 3350, "note": "a good default: quality for its size" },
+    { "id": "gemma3-1b", "provider": "ollama", "model": "gemma3:1b", "label": "Gemma 3 1B", "downloadMb": 806, "note": "smallest and fastest, weaker answers" },
+    { "id": "qwen3-4b", "provider": "ollama", "model": "qwen3:4b", "label": "Qwen3 4B", "downloadMb": 2497, "note": "multilingual" },
+    { "id": "llama3.2-3b", "provider": "ollama", "model": "llama3.2:3b", "label": "Llama 3.2 3B", "downloadMb": 2019, "note": "small and fast" },
+    { "id": "qwen3-8b", "provider": "ollama", "model": "qwen3:8b", "label": "Qwen3 8B", "downloadMb": 5225, "note": "multilingual; a GPU is recommended" },
+    { "id": "gemma3-12b", "provider": "ollama", "model": "gemma3:12b", "label": "Gemma 3 12B", "downloadMb": 8164, "note": "best answers of this list; a GPU is recommended" }
+  ]
+}

@@ -5,6 +5,35 @@ import { assertChromaCollectionReadable } from "./chromaCollections.js";
 import { HttpError } from "../http/errors.js";
 import { config, type ResolvedConfig } from "../config.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
+import { isRagQueryError } from "../rag.js";
+import { isVectorStoreError } from "../vectorstores/errors.js";
+import { vectorStoresFor } from "../vectorstores/resolver.js";
+import { LEGACY_VECTOR_STORE_ID } from "../vectorstores/settings.js";
+import type { VectorStore, VectorStoreResolver } from "../vectorstores/types.js";
+import { activeVectorStoreId } from "./indexState.js";
+
+/**
+ * The store that holds the collection's active index. One that is not installed (any more) is a server configuration
+ * state: 503 VECTOR_STORE_NOT_INSTALLED with details.vectorStoreId, never a 500.
+ */
+export function resolveActiveVectorStore(
+  vectorStores: VectorStoreResolver,
+  collection: Pick<RagCollection, "id" | "activeVectorStoreId" | "activePhysicalCollection">,
+): VectorStore {
+  const storeId = activeVectorStoreId(collection) ?? LEGACY_VECTOR_STORE_ID;
+  try {
+    return vectorStores.get(storeId);
+  } catch (error) {
+    if (!isVectorStoreError(error, "not_configured")) throw error;
+    throw new HttpError(
+      503,
+      "VECTOR_STORE_NOT_INSTALLED",
+      `The active index of collection ${collection.id} is in vector store "${storeId}", which is not installed on this server. `
+        + `Install it in the admin panel (Settings), or choose an installed store and re-index the collection.`,
+      { collectionId: collection.id, vectorStoreId: storeId },
+    );
+  }
+}
 
 /**
  * The tenant's collection, or the error every /v1/rag route answers with: 403 COLLECTION_FORBIDDEN when the id
@@ -29,7 +58,8 @@ export async function requireVisibleRagCollection(
 
 export async function resolveReadableCollection(
   req: Request,
-  deps: { registry: CollectionRegistry },
+  /** `vectorStores`: the installed stores (default: the runtime config's). */
+  deps: { registry: CollectionRegistry; vectorStores?: VectorStoreResolver },
   runtimeConfig: ResolvedConfig = config,
   options?: {
     timeoutMs?: number;
@@ -75,6 +105,8 @@ export async function resolveReadableCollection(
     collection = latest;
   }
   const activePhysicalCollection = collection.activePhysicalCollection as string;
+  // The active index is read from its own store (a not-installed one is a 503 with its id).
+  const store = resolveActiveVectorStore(vectorStoresFor(runtimeConfig, deps.vectorStores), collection);
 
   try {
     const assertFn = options?.assertChromaCollectionReadable ?? assertChromaCollectionReadable;
@@ -83,10 +115,11 @@ export async function resolveReadableCollection(
       runtimeConfig,
       timeoutMs: options?.timeoutMs,
       abortSignal: options?.abortSignal,
+      store,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/not found|does not exist|404|could not be found/i.test(message)) {
+    // Typed, never a message match: a timeout's message can echo a physical name with "404" in its timestamp.
+    if ((isRagQueryError(error) && error.code === "COLLECTION_NOT_FOUND") || isVectorStoreError(error, "not_found")) {
       emitOperationalLog(options?.logEvent, {
         tenantId: collection.tenantId,
         collectionId,
@@ -94,11 +127,12 @@ export async function resolveReadableCollection(
         operation: "collection_readiness",
         status: "failed",
         errorCode: "COLLECTION_STORAGE_INCONSISTENT",
-        message: "Active physical collection is missing in Chroma.",
+        message: `Active physical collection is missing in its vector store (${store.id}).`,
       });
-      throw new HttpError(503, "COLLECTION_STORAGE_INCONSISTENT", "Active physical collection is missing in Chroma.", {
+      throw new HttpError(503, "COLLECTION_STORAGE_INCONSISTENT", `Active physical collection is missing in its vector store (${store.id}).`, {
         collectionId,
         physicalCollection: collection.activePhysicalCollection,
+        vectorStoreId: store.id,
       });
     }
     throw error;

@@ -21,6 +21,7 @@ import {
   type OperationalLogSink,
 } from "./observability/logger.js";
 import { checkChatProvider, listChatConnectionModels, noChatTarget } from "./chat.js";
+import type { ModelKindResolver } from "./modelKinds.js";
 import { resolveChatTarget } from "./chatServices.js";
 import {
   capabilitySummary,
@@ -42,6 +43,11 @@ import type { IndexJobRunner } from "./indexing/jobRunner.js";
 import type { prepareRerankModel } from "./reranking/builtinReranker.js";
 import type { LocalModelService } from "./localModels/service.js";
 import type { KeywordIndex } from "./keywordIndex/index.js";
+import { activeVectorStoreId } from "./collections/indexState.js";
+import type { InstallationService } from "./installations/service.js";
+import { describeVectorStores, vectorStoresFor } from "./vectorstores/resolver.js";
+import { redactSecrets, redactSecretsInText } from "./vectorstores/settings.js";
+import type { VectorStoreResolver } from "./vectorstores/types.js";
 
 // The admin panel and the browser example ship with the code (src/ or dist/ sits next to them), so they are found
 // wherever the server is started from; data paths (registry, documents) stay relative to the working directory.
@@ -53,6 +59,11 @@ export type AppDependencies = {
   runtimeConfig?: ResolvedConfig;
   registry?: CollectionRegistry;
   jobRunner?: IndexJobRunner;
+  /**
+   * The installed vector stores; every index is read, written and deleted in its own store.
+   * Default: a resolver of the runtime config's stores.
+   */
+  vectorStores?: VectorStoreResolver;
   logEvent?: OperationalLogSink;
   rateLimiter?: RequestRateLimiter;
   adminAuth?: AdminAuthService;
@@ -63,6 +74,11 @@ export type AppDependencies = {
    * responses show `keywordIndex: "missing"`.
    */
   keywordIndex?: KeywordIndex;
+  /**
+   * Installs databases and models an admin chooses (/v1/admin/installations). Default: one over this app's registry and
+   * vector stores; the server passes its own, which also updates old installs.
+   */
+  installations?: InstallationService;
   /** Retrieval models an admin adds (/v1/admin/retrieval-models); without it those routes answer 503. */
   localModels?: LocalModelService;
   ragHandlers?: {
@@ -75,7 +91,10 @@ export type AppDependencies = {
     resolveReadableCollection?: typeof resolveReadableCollection;
   };
   healthChecks?: {
+    /** Reachability (and a collection's readability) of the Chroma store. */
     checkChromaHealth?: typeof checkChromaHealth;
+    /** The same check for every other installed store (default: the same generic check, on that store). */
+    checkVectorStoreHealth?: typeof checkChromaHealth;
     /** Cheap embedding availability check (builtin: catalog + cache; openai-compatible: free GET /models). */
     checkEmbeddingTarget?: typeof checkEmbeddingTarget;
     /** Model suggestions for GET /v1/admin/models. */
@@ -86,6 +105,8 @@ export type AppDependencies = {
     checkChatProvider?: typeof checkChatProvider;
     /** Free GET /models check of one chat service (POST /v1/admin/chat-services/test, GET /v1/admin/models). */
     checkChatConnection?: typeof listChatConnectionModels;
+    /** What a model of a service can do (chat, embedding): Ollama's POST /api/show, else the model catalogs. */
+    modelKinds?: ModelKindResolver;
   };
   /** Removes a deleted document's chunks from the active index (Chroma). */
   documentIndex?: {
@@ -149,6 +170,8 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.locals.dependencies = {
     ...deps,
     runtimeConfig,
+    // One resolver for the app's routes (the server passes the one its job runner uses too).
+    vectorStores: vectorStoresFor(runtimeConfig, deps.vectorStores),
     logEvent,
     rateLimiter,
     adminAuth,
@@ -388,11 +411,45 @@ function configureApp(app: Express): void {
 async function getReadinessPayload(registry: CollectionRegistry | undefined, context: RequestContext) {
   const healthChecks = deps.healthChecks;
   const observedAt = new Date().toISOString();
-  const [chroma, registryHealth] = await Promise.all([
-    (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig),
+  const vectorStores = vectorStoresFor(runtimeConfig, deps.vectorStores);
+  const installedStores = describeVectorStores(vectorStores);
+  const [storeHealth, registryHealth, tenantCollections] = await Promise.all([
+    // Every installed store, at once. Chroma keeps its own check (and its legacy codes and fields).
+    Promise.all(installedStores.map((info) => {
+      const check = info.kind === "chroma"
+        ? healthChecks?.checkChromaHealth ?? checkChromaHealth
+        : healthChecks?.checkVectorStoreHealth ?? checkChromaHealth;
+      return check(runtimeConfig, { store: vectorStores.get(info.id) }).catch((error: unknown) => ({
+        ok: false,
+        latencyMs: 0,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    })),
     checkRegistryHealth(registry),
+    registry ? registry.listVisibleCollections(context).catch(() => []) : Promise.resolve([]),
   ]);
-  const chromaReachable = chroma.ok;
+  // Which stores hold the tenant's active indexes: only those are needed to answer searches.
+  const activeIndexes = new Map<string, number>();
+  for (const collection of tenantCollections) {
+    const storeId = activeVectorStoreId(collection);
+    if (storeId) activeIndexes.set(storeId, (activeIndexes.get(storeId) ?? 0) + 1);
+  }
+  const storeReports = installedStores.map((info, index) => {
+    const health = storeHealth[index]!;
+    return {
+      id: info.id,
+      kind: info.kind,
+      label: info.label,
+      reachable: health.ok,
+      latencyMs: health.latencyMs,
+      url: info.location,
+      activeCollections: activeIndexes.get(info.id) ?? 0,
+      ...(health.ok ? {} : { error: health.error ? redactSecretsInText(health.error, runtimeConfig.vectorStores) : undefined }),
+    };
+  });
+  const chromaIndex = installedStores.findIndex((info) => info.kind === "chroma");
+  const chroma = chromaIndex === -1 ? null : storeHealth[chromaIndex]!;
+  const chromaUrl = chromaIndex === -1 ? null : redactSecrets(runtimeConfig.chromaUrl);
   const operationsAggregate = registry
     ? await registry.getSystemOperationsSummary(observedAt).catch(() => emptySystemOperationsAggregateSummary(observedAt))
     : emptySystemOperationsAggregateSummary(observedAt);
@@ -406,21 +463,64 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
   const chatProvider = await (healthChecks?.checkChatProvider ?? checkChatProvider)(runtimeConfig, { target: chatTarget });
   const checks: ReadinessCheck[] = [];
 
-  checks.push({
-    code: chromaReachable ? "CHROMA_REACHABLE" : "CHROMA_UNREACHABLE",
-    name: "Chroma reachability",
-    status: chromaReachable ? "pass" : "fail",
-    blocking: true,
-    capabilities: ["retrieve", "query", "index"],
-    message: chromaReachable
-      ? `Chroma is reachable at ${runtimeConfig.chromaUrl}.`
-      : `Chroma is not reachable at ${runtimeConfig.chromaUrl}. ${chroma.error ?? ""}`.trim(),
-    details: {
-      url: runtimeConfig.chromaUrl,
-      latencyMs: chroma.latencyMs,
-      error: chroma.error,
-    },
-  });
+  // One check per installed store. A store that is down blocks only when it holds active indexes of the tenant (their
+  // searches fail) or when it is the only store; otherwise it is a warning (new collections and jobs there would fail).
+  for (const report of storeReports) {
+    const isChroma = report.kind === "chroma";
+    const blocking = report.activeCollections > 0 || storeReports.length === 1;
+    const where = report.url ? ` at ${report.url}` : "";
+    checks.push({
+      code: report.reachable
+        ? isChroma ? "CHROMA_REACHABLE" : "VECTOR_STORE_REACHABLE"
+        : isChroma ? "CHROMA_UNREACHABLE" : "VECTOR_STORE_UNREACHABLE",
+      name: isChroma ? "Chroma reachability" : `${report.label} reachability`,
+      status: report.reachable ? "pass" : blocking ? "fail" : "warn",
+      blocking,
+      capabilities: ["retrieve", "query", "index"],
+      message: report.reachable
+        ? `${report.label} is reachable${where}.`
+        : `${report.label} is not reachable${where}. ${report.error ?? ""}`.trim()
+          + (blocking ? "" : " No active index of yours is in it; collections and jobs that use it fail until it is back."),
+      details: {
+        vectorStoreId: report.id,
+        url: report.url,
+        latencyMs: report.latencyMs,
+        error: report.error,
+        activeCollections: report.activeCollections,
+      },
+    });
+  }
+  // A new install has no database until the setup page installed one: say which step is missing.
+  if (storeReports.length === 0) {
+    const firstAdminMissing = await adminAuth.setup.isRequired().catch(() => false);
+    checks.push({
+      code: "NO_VECTOR_STORE",
+      name: "Vector database",
+      status: "fail",
+      blocking: true,
+      capabilities: ["retrieve", "query", "index"],
+      message: firstAdminMissing
+        ? "No vector database is installed yet. First step: open /admin and create the first admin with the setup code the server printed; the setup page then installs the database you choose."
+        : "No vector database is installed yet. Next step: open /admin and finish the setup page, which installs the database you choose.",
+    });
+  }
+  // Active indexes in a store that is not installed (any more: .env does not name it) cannot be searched at
+  // all (503 VECTOR_STORE_NOT_INSTALLED): like a store that is down while it holds active indexes, it blocks.
+  for (const [storeId, activeCollections] of activeIndexes) {
+    if (installedStores.some((info) => info.id === storeId)) continue;
+    checks.push({
+      code: "VECTOR_STORE_NOT_INSTALLED",
+      name: `Vector store "${storeId}"`,
+      status: "fail",
+      blocking: true,
+      capabilities: ["retrieve", "query"],
+      message: `${activeCollections} of your collections have their active index in vector store "${storeId}", which is not installed on this server: their searches fail until it is installed again or they are re-indexed in an installed store.`,
+      details: {
+        vectorStoreId: storeId,
+        activeCollections,
+      },
+    });
+  }
 
   checks.push({
     code: registryHealth.ok ? "REGISTRY_REACHABLE" : "REGISTRY_UNREACHABLE",
@@ -520,8 +620,10 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
       chatModel: chatEnabled ? chatTarget.model : null,
       chatServiceId: chatEnabled ? chatTarget.serviceId : null,
       chatSource: chatTarget.source,
-      chromaUrl: runtimeConfig.chromaUrl,
-      chromaLatencyMs: chroma.latencyMs,
+      // The Chroma store's (compatibility; null when Chroma is not installed). Every store: vectorStores.
+      chromaUrl,
+      chromaLatencyMs: chroma ? chroma.latencyMs : null,
+      vectorStores: storeReports,
       capabilities: {
         retrieve: {
           ready: retrieveReady,
@@ -541,10 +643,9 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
       warnings,
       checks,
       dependencies: {
-        chroma: {
-          url: runtimeConfig.chromaUrl,
-          ...chroma,
-        },
+        // Only when Chroma is installed; every store is in vectorStores.
+        ...(chroma ? { chroma: { url: chromaUrl, ...chroma, ...(chroma.error ? { error: redactSecretsInText(chroma.error, runtimeConfig.vectorStores) } : {}) } } : {}),
+        vectorStores: storeReports.map((report) => ({ id: report.id, ok: report.reachable, latencyMs: report.latencyMs })),
         registry: {
           ok: registryHealth.ok,
           latencyMs: registryHealth.latencyMs,
@@ -593,9 +694,10 @@ function summarizeReadinessPayload(payload: ReadinessPayload) {
     })),
     dependencies: {
       registry: { ok: payload.dependencies.registry.ok },
-      chroma: { ok: payload.dependencies.chroma.ok },
+      ...(payload.dependencies.chroma ? { chroma: { ok: payload.dependencies.chroma.ok } } : {}),
       chat: { ok: payload.dependencies.chat.ok, configured: payload.dependencies.chat.configured },
     },
+    vectorStores: payload.vectorStores,
     config: {
       port: payload.port,
       chatModel: payload.chatModel,
@@ -635,10 +737,12 @@ app.get("/ready", async (req, res) => {
     const session = await adminAuth?.getSessionSummaryFromRequest(req);
     if (!session) {
       const anonymous = await getReadinessPayload(app.locals.dependencies?.registry, { ...context, tenantId: "default" });
+      // A new install: whoever set it up asks here first, and can only be told the next step.
+      const setupStep = anonymous.payload.blockers.find((issue) => issue.code === "NO_VECTOR_STORE")?.message;
       res.status(isStrict && !anonymous.ready ? 503 : 200).json({
         status: anonymous.payload.status,
         ready: anonymous.ready,
-        message: "Sign in to the admin panel for the full report (the public API needs an access key: Settings > Apps & websites).",
+        message: setupStep ?? "Sign in to the admin panel for the full report (the public API needs an access key: Settings > Apps & websites).",
       });
       return;
     }

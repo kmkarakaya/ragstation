@@ -1,9 +1,11 @@
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { Document } from "@langchain/core/documents";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { ChromaClient, type ChromaClientArgs } from "chromadb";
-import { assertChromaCollectionReadable, CHUNK_DISTANCE_KEY, getChunksByIndexes, queryChunksByIds } from "./collections/chromaCollections.js";
-import { buildNeighbourContext, NEIGHBOUR_WINDOW_DEFAULT, neighbourChunkIndexes } from "./neighbours.js";
+import { assertChromaCollectionReadable, CHUNK_DISTANCE_KEY, getChunksByIds, queryChunksByIds } from "./collections/chromaCollections.js";
+import { buildNeighbourContext, NEIGHBOUR_WINDOW_DEFAULT, neighbourChunkIds } from "./neighbours.js";
+import { isVectorStoreError } from "./vectorstores/errors.js";
+import { vectorStoresFor } from "./vectorstores/resolver.js";
+import { LEGACY_VECTOR_STORE_ID } from "./vectorstores/settings.js";
+import type { VectorStore } from "./vectorstores/types.js";
 import {
   chatNotConfiguredMessage,
   classifyChatError,
@@ -112,7 +114,7 @@ export function describeSourceLocation(location: SourceLocation): string | undef
 
 /**
  * Where a retrieve or query is (streamed to clients that ask for text/event-stream):
- * queued (waiting before the query embedding starts), embedding, searching (Chroma), reranking,
+ * queued (waiting before the query embedding starts), embedding, searching (the vector store), reranking,
  * neighbours (loading the neighbouring passages, only when the collection has them on), generation_queued
  * (waiting for a chat LLM slot), generating.
  */
@@ -138,7 +140,7 @@ export type RetrievalTimings = {
   /** Waiting before the query embedding started: a free slot, the model loading, the model's queue. */
   queueMs: number;
   embeddingMs: number;
-  /** The vector search in Chroma (with hybrid search, the keyword part is in keywordSearchMs). */
+  /** The vector search in the vector store (with hybrid search, the keyword part is in keywordSearchMs). */
   searchMs: number;
   /** Only when the collection has hybrid search (also when the keyword search did not apply): the keyword search, loading the passages only it found, merging the two rankings. */
   keywordSearchMs?: number;
@@ -199,13 +201,17 @@ export type KeywordInfo = KeywordOutcome & {
 };
 
 /** A collection's hybrid search settings, as retrieveSources takes them; present only when the collection has it on. */
-export type HybridSettings = { weight: number | null };
+export type HybridSettings = {
+  weight: number | null;
+  /** The metric the searched (active) index was built with: the scale of the distance of keyword-only passages. */
+  distanceMetric: DistanceMetric;
+};
 
-/** Loads chunks by id with their distance (tests inject a fake); defaults to Chroma (queryChunksByIds). */
+/** Loads chunks by id with their distance (tests inject a fake); defaults to the vector store (queryChunksByIds). */
 export type KeywordChunkFetcher = typeof queryChunksByIds;
 
-/** Loads chunks by chunkIndex (tests inject a fake); defaults to Chroma (getChunksByIndexes). */
-export type NeighbourChunkFetcher = typeof getChunksByIndexes;
+/** Loads chunks by id (tests inject a fake); defaults to the vector store (getChunksByIds). */
+export type NeighbourChunkFetcher = typeof getChunksByIds;
 /** The collection's neighbouring passages; window null = NEIGHBOUR_WINDOW_DEFAULT. */
 export type NeighbourSettings = { window: number | null };
 /** What the neighbouring passages did; only when the collection has them on. */
@@ -248,6 +254,8 @@ export async function addNeighbouringPassages(input: {
   collectionName: string;
   runtimeConfig: ResolvedConfig;
   remainingChars: number | null;
+  /** The vector store holding the collection; defaults to the runtime config's Chroma store. */
+  store?: VectorStore;
   fetchChunks?: NeighbourChunkFetcher;
   signal?: AbortSignal;
   /** For the log line only. */
@@ -257,11 +265,12 @@ export async function addNeighbouringPassages(input: {
   const window = input.window ?? NEIGHBOUR_WINDOW_DEFAULT;
   const startedAt = Date.now();
   try {
-    const fetchChunks = input.fetchChunks ?? getChunksByIndexes;
+    const fetchChunks = input.fetchChunks ?? getChunksByIds;
     const fetched = await fetchChunks({
       collectionName: input.collectionName,
-      chunkIndexes: neighbourChunkIndexes(sources, window),
+      ids: neighbourChunkIds(sources, window),
       runtimeConfig,
+      ...(input.store ? { store: input.store } : {}),
       timeoutMs: runtimeConfig.ragTimeoutMs,
       signal: input.signal,
     });
@@ -359,6 +368,7 @@ export type RagQueryErrorCode =
   | "EMBEDDING_PROVIDER_UNREACHABLE"
   | "EMBEDDING_PROVIDER_ERROR"
   | "EMBEDDING_DIMENSION_MISMATCH"
+  | "VECTOR_STORE_NOT_INSTALLED"
   | "CLIENT_CLOSED_REQUEST";
 
 /**
@@ -453,31 +463,13 @@ export function isRagQueryError(error: unknown): error is RagQueryError {
   return error instanceof RagQueryError;
 }
 
-export function chromaClientParams(runtimeConfig: ResolvedConfig): Omit<ChromaClientArgs, "path"> {
-  const url = new URL(runtimeConfig.chromaUrl);
-  return {
-    host: url.hostname,
-    port: Number.parseInt(url.port || (url.protocol === "https:" ? "443" : "80"), 10),
-    ssl: url.protocol === "https:",
-  };
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isNetworkError(error: unknown): boolean {
-  const message = errorMessage(error);
-  return (
-    message.includes("fetch failed") ||
-    message.includes("ECONNREFUSED") ||
-    message.includes("ETIMEDOUT") ||
-    message.includes("ENOTFOUND")
-  );
-}
-
+/** A vector store that cannot be reached is a 503 (docs: MODEL_BACKPRESSURE covers network errors reaching it). */
 function wrapNetworkError(error: unknown, context: string): never {
-  if (isNetworkError(error)) {
+  if (isVectorStoreError(error, "unreachable")) {
     throw new RagQueryError(
       "MODEL_BACKPRESSURE",
       `Network error during ${context}: ${errorMessage(error)}`,
@@ -548,16 +540,22 @@ export function clearConcurrencyLimits(): void {
 
 export async function checkChromaHealth(
   runtimeConfig = config,
-  options?: { collectionName?: string },
+  /** `store`: the store to check (default: the runtime config's Chroma store, as before stores were selectable). */
+  options?: { collectionName?: string; store?: VectorStore },
 ): Promise<DependencyHealth> {
   const startedAt = Date.now();
-  const client = new ChromaClient(chromaClientParams(runtimeConfig));
+  let store: VectorStore;
+  try {
+    store = options?.store ?? vectorStoresFor(runtimeConfig).get(LEGACY_VECTOR_STORE_ID);
+  } catch (error) {
+    return { ok: false, latencyMs: 0, error: errorMessage(error), details: { reachable: false } };
+  }
   const details: ChromaHealthDetails = {
     reachable: false,
   };
 
   try {
-    await withTimeout(client.heartbeat(), runtimeConfig.readyTimeoutMs, "Chroma heartbeat");
+    await store.ping({ timeoutMs: runtimeConfig.readyTimeoutMs });
     details.reachable = true;
 
     if (options?.collectionName) {
@@ -565,6 +563,7 @@ export async function checkChromaHealth(
         const { count } = await assertChromaCollectionReadable({
           name: options.collectionName,
           runtimeConfig,
+          store,
         });
         details.collectionReadable = true;
         details.collectionCount = count;
@@ -595,26 +594,6 @@ export async function checkChromaHealth(
 }
 
 
-export function createVectorStore(input: {
-  collectionName: string;
-  runtimeConfig: ResolvedConfig;
-  embeddingProvider: EmbeddingProvider;
-  embeddingModel: string;
-  /** The resolved embedding (with its service connection); provider/model above are kept for callers and tests. */
-  embeddingTarget?: EmbeddingTarget;
-}): Chroma {
-  const runtimeConfig = input.runtimeConfig;
-  const embeddings = getEmbeddings(
-    runtimeConfig,
-    input.embeddingTarget ?? { provider: input.embeddingProvider, model: input.embeddingModel },
-  );
-
-  return new Chroma(embeddings, {
-    collectionName: input.collectionName,
-    clientParams: chromaClientParams(runtimeConfig),
-  });
-}
-
 /**
  * Settings for one read. The embedding always comes from the collection (its active provider/model):
  * the configured default only applies to new collections, so there is deliberately no fallback here.
@@ -638,7 +617,7 @@ function logStep(message: string): void {
   console.log(`[rag] ${new Date().toISOString()} ${message}`);
 }
 
-/** How many passages a search asks Chroma for: three times k (at most 150), so repeats can be replaced. */
+/** How many passages a search asks the vector store for: three times k (at most 150), so repeats can be replaced. */
 export function overFetchCount(k: number): number {
   return Math.max(k, Math.min(k * 3, 150));
 }
@@ -658,6 +637,10 @@ export function removeOverlappingSources(sources: RagSource[]): RagSource[] {
   });
 }
 
+/**
+ * The label of a source names its file and location only. The reader type (`type=markdown`) is not in it: the file
+ * name says as much, and a small chat model answered "Which file formats can I index?" with that label.
+ */
 function formatContext(sources: RagSource[]): string {
   return sources
     .map((source, index) => {
@@ -666,7 +649,6 @@ function formatContext(sources: RagSource[]): string {
         `Source ${index + 1}`,
         source.sourcePath ? `file=${source.sourcePath}` : undefined,
         location ? `location=${location}` : undefined,
-        source.sourceType ? `type=${source.sourceType}` : undefined,
       ]
         .filter(Boolean)
         .join(" | ");
@@ -819,12 +801,6 @@ export function stripNoAnswerSignal(value: string): string {
   return value.replace(NO_ANSWER_SIGNAL_PATTERN, "").trim();
 }
 
-/** Chroma: "Collection expecting embedding with dimension of 768, got 1024". */
-function parseDimensionMismatch(error: unknown): { expected: number; got: number } | null {
-  const match = /expecting embedding with dimension of (\d+), got (\d+)/i.exec(errorMessage(error));
-  return match ? { expected: Number(match[1]), got: Number(match[2]) } : null;
-}
-
 /** Maps a failed query embedding to a clear API error; API keys are never included. */
 function toEmbeddingError(
   error: unknown,
@@ -933,7 +909,7 @@ export async function retrieveSources(
     onStage?: StageListener;
     /**
      * The caller already checked that the physical collection is readable (resolveReadableCollection does), so
-     * the check is not repeated (one Chroma round-trip less per request).
+     * the check is not repeated (one vector store round-trip less per request).
      */
     collectionVerified?: boolean;
     /** When the HTTP request started: timings.totalMs then also counts the checks done before this call. */
@@ -946,11 +922,21 @@ export async function retrieveSources(
     hybrid?: HybridSettings;
     /** The keyword index hybrid search reads; without it a hybrid search runs on vectors only. */
     keywordIndex?: KeywordIndex;
-    /** Loads the keyword hits the vector search did not return (tests inject a fake); defaults to Chroma. */
+    /** Loads the keyword hits the vector search did not return (tests inject a fake); defaults to the store. */
     fetchKeywordChunks?: KeywordChunkFetcher;
     /** The collection's neighbouring passages and the chunk loader (tests inject a fake); absent = none. */
     neighbours?: NeighbourSettings;
     fetchNeighbourChunks?: NeighbourChunkFetcher;
+    /**
+     * The vector store holding the active index (the collection's active store, from the resolver); defaults to the
+     * runtime config's Chroma store.
+     */
+    store?: VectorStore;
+    /**
+     * Vector length of the active index, when recorded (its snapshot's embeddingDimensions): a query vector of another
+     * length is refused with 409 EMBEDDING_DIMENSION_MISMATCH before the store is called.
+     */
+    expectedDimensions?: number | null;
   },
 ): Promise<RetrievalResult & { timings: RetrievalTimings }> {
   const runtimeConfig = options.runtimeConfig;
@@ -975,11 +961,13 @@ export async function retrieveSources(
   const reportStage = createStageReporter(options.onStage);
 
   try {
+    const store = options.store ?? vectorStoresFor(runtimeConfig).get(LEGACY_VECTOR_STORE_ID);
     if (!options.collectionVerified) {
       await assertChromaCollectionReadable({
         name: options.collectionName,
         runtimeConfig,
         timeoutMs: runtimeConfig.ragTimeoutMs,
+        store,
       });
     }
 
@@ -1028,49 +1016,61 @@ export async function retrieveSources(
     const embeddingFinishedAt = Date.now();
     const embeddingBeganAt = embeddingStartedAt ?? embeddingFinishedAt;
 
-    const vectorStore = createVectorStore({
-      collectionName: options.collectionName,
-      runtimeConfig,
-      embeddingProvider: settings.embeddingProvider,
-      embeddingModel: settings.embeddingModel,
-      embeddingTarget: queryTarget,
-    });
+    // A query vector of another length than the index's can never match: say so before asking the store (whose
+    // error for it differs per database, and some only fail deep inside the search).
+    const expectedDimensions = options.expectedDimensions;
+    if (typeof expectedDimensions === "number" && expectedDimensions > 0 && queryVector.length !== expectedDimensions) {
+      throw new RagQueryError(
+        "EMBEDDING_DIMENSION_MISMATCH",
+        `The collection was indexed with ${expectedDimensions}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${queryVector.length}. Re-index this collection.`,
+        409,
+        { ...embeddingDetails, expectedDimensions, gotDimensions: queryVector.length },
+      );
+    }
 
     reportStage({ stage: "searching" });
     const searchStartedAt = Date.now();
-    let docsWithScores;
+    let matches;
     try {
-      docsWithScores = await withTimeout(
+      matches = await withTimeout(
         // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
-        vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount)),
+        store.query(options.collectionName, queryVector, overFetchCount(rerankCount), { signal: options.abortSignal }),
         runtimeConfig.ragTimeoutMs,
-        "Chroma vector search",
+        "Vector search",
         options.abortSignal,
       );
     } catch (error) {
-      if (isTimeoutOrAbortError(error)) {
+      if (isTimeoutOrAbortError(error) || isVectorStoreError(error, "aborted") || isVectorStoreError(error, "timeout")) {
         throw interruptedError("Vector search", interruptionCause(error, options.abortSignal), runtimeConfig.ragTimeoutMs, embeddingDetails);
       }
-      const mismatch = parseDimensionMismatch(error);
-      if (mismatch) {
+      if (isVectorStoreError(error, "dimension_mismatch")) {
+        const expected = error.details.expectedDimensions;
+        const got = error.details.gotDimensions ?? queryVector.length;
+        const indexed = expected !== undefined ? `with ${expected}-dimensional vectors` : "with vectors of another length";
         throw new RagQueryError(
           "EMBEDDING_DIMENSION_MISMATCH",
-          `The collection was indexed with ${mismatch.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${mismatch.got}. Re-index this collection.`,
+          `The collection was indexed ${indexed}, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${got}. Re-index this collection.`,
           409,
-          { ...embeddingDetails, expectedDimensions: mismatch.expected, gotDimensions: mismatch.got },
+          { ...embeddingDetails, expectedDimensions: expected, gotDimensions: got },
         );
+      }
+      if (isVectorStoreError(error, "not_found")) {
+        throw new RagQueryError("COLLECTION_NOT_FOUND", `Physical collection not found in the vector store: ${options.collectionName}`, 404);
       }
       wrapNetworkError(error, "retrieval");
     }
 
     const toSource = (doc: Document, distanceScore: number | undefined, keywordRank?: number): RagSource => chunkToSource(doc, options.runtimeConfig, distanceScore, keywordRank);
-    const vectorSorted = [...docsWithScores].sort((left, right) => left[1] - right[1]);
+    const vectorSorted = [...matches]
+      .sort((left, right) => left.distance - right.distance)
+      .map((match): [Document, number] => [new Document({ pageContent: match.text, metadata: match.metadata }), match.distance]);
     let ranked: RagSource[];
     let keyword: KeywordInfo | undefined;
     let keywordSearchMs: number | undefined;
     if (options.hybrid) {
       const keywordStartedAt = Date.now();
-      const weight = options.hybrid.weight ?? KEYWORD_WEIGHT_DEFAULT;
+      const hybrid = options.hybrid;
+      const weight = hybrid.weight ?? KEYWORD_WEIGHT_DEFAULT;
       const vectorDocs: Document[] = vectorSorted.map(([doc, distance]) => new Document({
         id: `${String(doc.metadata.documentId)}:${String(doc.metadata.chunkIndex)}`,
         pageContent: doc.pageContent,
@@ -1084,7 +1084,7 @@ export async function retrieveSources(
       } else {
         const fetchChunks = options.fetchKeywordChunks ?? queryChunksByIds;
         // The vector search already has these chunks with their distance (CHUNK_DISTANCE_KEY): only keyword-only
-        // hits need a Chroma query, and when there are none the query is skipped.
+        // hits are loaded from the store, and when there are none nothing is loaded.
         const vectorById = new Map<string, Document>(vectorDocs.map((doc) => [chunkKey(doc), doc]));
         const retriever = new SqliteKeywordRetriever({
           index: options.keywordIndex,
@@ -1103,8 +1103,10 @@ export async function retrieveSources(
             const loaded = await fetchChunks({
               collectionName: options.collectionName,
               queryVector,
+              distanceMetric: hybrid.distanceMetric,
               ids: missing,
               runtimeConfig,
+              store,
               timeoutMs: runtimeConfig.ragTimeoutMs,
               signal: options.abortSignal,
             });
@@ -1219,6 +1221,7 @@ export async function retrieveSources(
           collectionName: options.collectionName,
           runtimeConfig,
           remainingChars: null,
+          store,
           fetchChunks: options.fetchNeighbourChunks,
           signal: options.abortSignal,
           requestId: options.context?.requestId,
@@ -1309,6 +1312,9 @@ export async function answerQuestion(question: string, options: {
   fetchNeighbourChunks?: NeighbourChunkFetcher;
   /** See retrieveSources: totalMs counts from the start of the HTTP request. */
   requestStartedAt?: number;
+  /** See retrieveSources: the store of the active index and its recorded vector length. */
+  store?: VectorStore;
+  expectedDimensions?: number | null;
 }): Promise<{
   answer: string;
   embeddingProvider: EmbeddingProvider;
@@ -1379,6 +1385,8 @@ export async function answerQuestion(question: string, options: {
       hybrid: options.hybrid,
       keywordIndex: options.keywordIndex,
       fetchKeywordChunks: options.fetchKeywordChunks,
+      ...(options.store ? { store: options.store } : {}),
+      ...(options.expectedDimensions != null ? { expectedDimensions: options.expectedDimensions } : {}),
     });
   } catch (error) {
     auditQueryFailure(error);
@@ -1447,6 +1455,7 @@ export async function answerQuestion(question: string, options: {
         collectionName: options.collectionName,
         runtimeConfig,
         remainingChars: budget === null ? null : Math.max(0, budget - used),
+        ...(options.store ? { store: options.store } : {}),
         fetchChunks: options.fetchNeighbourChunks,
         signal: options.abortSignal,
         requestId: options.context?.requestId,

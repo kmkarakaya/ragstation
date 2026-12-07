@@ -123,6 +123,7 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "GET", pattern: /^\/v1\/admin\/config\/defaults\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/server-info\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/runtime\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "GET", pattern: /^\/v1\/admin\/vector-stores\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/models\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/source-folders\/?$/, capability: "manageSourceFolders", actionTokenRequired: false },
   { method: "POST", pattern: /^\/v1\/admin\/collections\/?$/, capability: "createCollection", actionTokenRequired: true },
@@ -183,6 +184,15 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   // Server settings: everyone signed in reads them, admins change them.
   { method: "GET", pattern: /^\/v1\/admin\/settings\/?$/, capability: "read", actionTokenRequired: false },
   { method: "PUT", pattern: /^\/v1\/admin\/settings\/?$/, capability: "manageSettings", actionTokenRequired: true },
+  // Defaults for new collections and the one-time setup wizard that sets them first: read by everyone, set by admins.
+  { method: "GET", pattern: /^\/v1\/admin\/collection-defaults\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "PUT", pattern: /^\/v1\/admin\/collection-defaults\/?$/, capability: "manageSettings", actionTokenRequired: true },
+  { method: "GET", pattern: /^\/v1\/admin\/setup-wizard\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "POST", pattern: /^\/v1\/admin\/setup-wizard\/?$/, capability: "manageSettings", actionTokenRequired: true },
+  // Installing databases and models on this server: admins only, reads included.
+  { method: "GET", pattern: /^\/v1\/admin\/installations\/?$/, capability: "manageSettings", actionTokenRequired: false },
+  { method: "GET", pattern: /^\/v1\/admin\/installations\/current\/?$/, capability: "manageSettings", actionTokenRequired: false },
+  { method: "POST", pattern: /^\/v1\/admin\/installations\/?$/, capability: "manageSettings", actionTokenRequired: true },
 ];
 
 function normalizePath(path: string): string {

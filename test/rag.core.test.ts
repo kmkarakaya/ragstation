@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
+import { mockChromaSearch, type SearchPair } from "./helpers/chromaSearch.js";
+import { ChromaVectorStore } from "../src/vectorstores/chroma.js";
 import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config, type ResolvedConfig } from "../src/config.js";
@@ -49,7 +50,7 @@ describe("rag core", () => {
       count: async () => 1,
     }) as any);
 
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
+    mockChromaSearch(t.mock, async (_vector: number[], k: number) => {
       assert.equal(k, overFetchCount(2), "more than k, so near-copies can be replaced");
 
       return [[
@@ -101,6 +102,23 @@ describe("stripNoAnswerSignal", () => {
 });
 
 describe("retrieveSources", () => {
+  it("answers 503 MODEL_BACKPRESSURE, never a 500, when the vector store cannot be reached", async () => {
+    // A real Chroma adapter (and client) against a closed port: the readability check and the search both fail.
+    const store = new ChromaVectorStore({ url: "http://127.0.0.1:1" });
+    const unreachable = (error: unknown) => {
+      assert.ok(error instanceof RagQueryError, `expected a RagQueryError, got ${String(error)}`);
+      assert.equal(error.statusCode, 503);
+      assert.equal(error.code, "MODEL_BACKPRESSURE");
+      assert.match(error.message, /127\.0\.0\.1:1/);
+      return true;
+    };
+    await assert.rejects(retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig: config, store }), unreachable);
+    await assert.rejects(
+      retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig: config, store, collectionVerified: true }),
+      unreachable,
+    );
+  });
+
   it("returns source paths relative to the project root or the server folders root, never absolute", async (t) => {
     const projectRoot = path.resolve("project-root");
     const sourceFoldersDir = path.resolve("server-folders");
@@ -109,7 +127,7 @@ describe("retrieveSources", () => {
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({
       count: async () => 2,
     }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
+    mockChromaSearch(t.mock, async () => [
       [{ metadata: { documentId: "a", sourcePath: path.join(projectRoot, "data", "docs", "a.txt") }, pageContent: "a" }, 0.1],
       [{ metadata: { documentId: "b", sourcePath: path.resolve("elsewhere", "b.txt") }, pageContent: "b" }, 0.2],
       [{ metadata: { documentId: "c", sourcePath: path.join(sourceFoldersDir, "hr", "c.txt") }, pageContent: "c" }, 0.3],
@@ -127,7 +145,7 @@ describe("retrieveSources", () => {
   it("returns the location fields a chunk carries, only when valid, and labels them for the LLM", async (t) => {
     const runtimeConfig = { ...config, retrievalDistanceThreshold: 1 };
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 3 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
+    mockChromaSearch(t.mock, async () => [
       [{ metadata: { documentId: "p", sourcePath: "data/h.pdf", sourceType: "pdf", pageNumber: 2, pageEnd: 3 }, pageContent: "pdf" }, 0.1],
       [{ metadata: { documentId: "x", sourcePath: "data/o.xlsx", sourceType: "xlsx", sheet: "Offices", rowStart: 2, rowEnd: 21, section: "  " }, pageContent: "xlsx" }, 0.2],
       // Invalid values (a page 0, an end page before the start, text pages) are dropped, not passed through.
@@ -142,9 +160,11 @@ describe("retrieveSources", () => {
     assert.equal("pageNumber" in txt || "pageEnd" in txt || "slideNumber" in txt, false);
 
     const prompt = buildSystemPrompt(result.sources);
-    assert.match(prompt, /Source 1 \| file=data\/h\.pdf \| location=pages 2-3 \| type=pdf/);
-    assert.match(prompt, /Source 2 \| file=data\/o\.xlsx \| location=sheet Offices, rows 2-21 \| type=xlsx/);
-    assert.match(prompt, /Source 3 \| file=data\/n\.txt \| type=text\n/);
+    assert.match(prompt, /Source 1 \| file=data\/h\.pdf \| location=pages 2-3\n/);
+    assert.match(prompt, /Source 2 \| file=data\/o\.xlsx \| location=sheet Offices, rows 2-21\n/);
+    assert.match(prompt, /Source 3 \| file=data\/n\.txt\n/);
+    // No reader type in the label: a small chat model gave "type=markdown" as the answer to a question about formats.
+    assert.doesNotMatch(prompt, /type=/);
   });
 });
 
@@ -154,7 +174,7 @@ describe("passages the distance threshold left out", () => {
 
   function mockHits(t: any, hits: unknown[]) {
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
+    mockChromaSearch(t.mock, () => hits as SearchPair[]);
   }
 
   it("is 0, with no nearestLeftOutDistance, when the threshold removed nothing", async (t) => {
@@ -225,7 +245,7 @@ describe("repeated passages in search results", () => {
     const runtimeConfig = { ...config, retrievalDistanceThreshold: 0.5 };
     let asked = 0;
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 8 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
+    mockChromaSearch(t.mock, async (_vector: number[], k: number) => {
       asked = k;
       const doc = (id: string, text: string) => ({ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: text });
       // Unsorted on purpose; "a" and "a-copy" have the same text; "far" is beyond the threshold.
@@ -259,7 +279,7 @@ describe("source locations", () => {
 describe("answer generation with the optional chat LLM", () => {
   function mockRetrieval(t: { mock: { method: (...args: any[]) => unknown } }) {
     t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
+    mockChromaSearch(t.mock, async () => [
       [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "Murat Karakaya is a professor." }, 0.1],
     ] as any);
   }
@@ -406,7 +426,7 @@ describe("generation context and prompt", () => {
   describe("why an answer stopped (logged as details.cause)", () => {
     const failing = (t: any, invoke: (options: any) => Promise<unknown>) => {
       t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);
-      t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
+      mockChromaSearch(t.mock, async () => [
         [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "A passage." }, 0.1],
       ] as any);
       t.mock.method(ChatOpenAICompletions.prototype, "invoke", async (_messages: unknown, options: any) => invoke(options));

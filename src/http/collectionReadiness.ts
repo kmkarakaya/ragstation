@@ -4,9 +4,11 @@ import { checkChatProvider } from "../chat.js";
 import { resolveChatTarget } from "../chatServices.js";
 import { activeEmbeddingTarget, checkEmbeddingTarget, type EmbeddingProvider } from "../embeddings/index.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
-import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
+import { activeVectorStoreId, desiredVectorStoreId, normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import { checkChromaHealth } from "../rag.js";
 import { describeChatReadiness, describeEmbeddingReadiness, recommendedActionFor, unique } from "../readiness.js";
+import { describeVectorStore, vectorStoresFor } from "../vectorstores/resolver.js";
+import type { VectorStoreKind, VectorStoreResolver } from "../vectorstores/types.js";
 
 export type CollectionReadinessIssue = {
   code: string;
@@ -20,8 +22,21 @@ export type CollectionReadinessPayload = {
   hasActivePhysicalCollection: boolean;
   activeVersion: string | null;
   activeJob: Pick<IndexJob, "id" | "status"> | null;
+  /** The store of the active index: whether it can be read and how many chunks it holds; null without an active index. */
+  vectorStore: {
+    id: string;
+    kind: VectorStoreKind | null;
+    label: string;
+    /** False when the store is not installed on this server (any more). */
+    installed: boolean;
+    readable: boolean;
+    count: number | null;
+  } | null;
+  /** The store the next re-index builds in (differs from vectorStore.id until the collection is re-indexed after a change). */
+  desiredVectorStoreId: string;
+  /** Alias of vectorStore.readable (from before stores were selectable). */
   chromaReadable: boolean;
-  /** Chunks in the active index; null when there is none or it cannot be read. */
+  /** Alias of vectorStore.count: chunks in the active index; null when there is none or it cannot be read. */
   chromaCount: number | null;
   modelAvailability: {
     /** The embedding the active index was built with (what reads use). */
@@ -52,6 +67,7 @@ export type CollectionReadinessPayload = {
 
 export type CollectionReadinessHealthChecks = {
   checkChromaHealth?: typeof checkChromaHealth;
+  checkVectorStoreHealth?: typeof checkChromaHealth;
   checkEmbeddingTarget?: typeof checkEmbeddingTarget;
   checkChatProvider?: typeof checkChatProvider;
 };
@@ -74,7 +90,9 @@ export async function buildCollectionReadinessPayload(
   collection: RagCollection,
   runtimeConfig: ResolvedConfig,
   healthChecks?: CollectionReadinessHealthChecks,
+  vectorStores?: VectorStoreResolver,
 ): Promise<CollectionReadinessPayload> {
+  const stores = vectorStoresFor(runtimeConfig, vectorStores);
   const activeJob = await registry.getActiveJobForCollection(context, collection.id);
   // Reads use the embedding the active index was built with (and its service), so that is what is checked here.
   const readEmbedding = await resolveEmbeddingTarget({
@@ -95,11 +113,17 @@ export async function buildCollectionReadinessPayload(
 
   let chromaCount: number | null = null;
   let chromaReadable = false;
+  // The active index is read from its own store; one that is not installed cannot be read at all.
+  const activeStoreId = activeVectorStoreId(collection);
+  const activeStoreInfo = activeStoreId ? describeVectorStore(stores, activeStoreId) : null;
 
-  if (collection.activePhysicalCollection) {
-    const health = await (healthChecks?.checkChromaHealth ?? checkChromaHealth)(
+  if (collection.activePhysicalCollection && activeStoreInfo) {
+    const check = activeStoreInfo.kind === "chroma"
+      ? healthChecks?.checkChromaHealth ?? checkChromaHealth
+      : healthChecks?.checkVectorStoreHealth ?? checkChromaHealth;
+    const health = await check(
       runtimeConfig,
-      { collectionName: collection.activePhysicalCollection },
+      { collectionName: collection.activePhysicalCollection, store: stores.get(activeStoreInfo.id) },
     );
     chromaReadable = health.details?.collectionReadable === true;
     if (chromaReadable) {
@@ -109,6 +133,7 @@ export async function buildCollectionReadinessPayload(
 
   const blockers: CollectionReadinessIssue[] = [];
   const warnings: CollectionReadinessIssue[] = [];
+  const desiredStoreId = desiredVectorStoreId(collection);
 
   const jobInProgress = activeJob && (activeJob.status === "queued" || activeJob.status === "running") ? activeJob : null;
   if (!hasActivePhysicalCollection) {
@@ -125,10 +150,24 @@ export async function buildCollectionReadinessPayload(
         "No active physical collection exists. Run re-index first.",
         runtimeConfig,
       ));
+  } else if (!activeStoreInfo) {
+    blockers.push(makeIssue(
+      "VECTOR_STORE_NOT_INSTALLED",
+      `The active index is in vector store "${activeStoreId}", which is not installed on this server.`,
+      runtimeConfig,
+    ));
   } else if (!chromaReadable) {
     blockers.push(makeIssue(
       "COLLECTION_ACTIVE_PHYSICAL_UNREADABLE",
       `Active physical collection ${collection.activePhysicalCollection} is not readable.`,
+      runtimeConfig,
+    ));
+  }
+  // A store chosen for the next re-index that is not installed: the re-index would fail.
+  if (!describeVectorStore(stores, desiredStoreId)) {
+    blockers.push(makeIssue(
+      "VECTOR_STORE_NOT_INSTALLED",
+      `The collection's vector store "${desiredStoreId}" is not installed on this server, so it cannot be re-indexed there.`,
       runtimeConfig,
     ));
   }
@@ -167,6 +206,17 @@ export async function buildCollectionReadinessPayload(
     hasActivePhysicalCollection,
     activeVersion: collection.activeVersion ?? null,
     activeJob: activeJob ? { id: activeJob.id, status: activeJob.status } : null,
+    vectorStore: activeStoreId
+      ? {
+        id: activeStoreId,
+        kind: activeStoreInfo?.kind ?? null,
+        label: activeStoreInfo?.label ?? activeStoreId,
+        installed: Boolean(activeStoreInfo),
+        readable: chromaReadable,
+        count: chromaCount,
+      }
+      : null,
+    desiredVectorStoreId: desiredStoreId,
     chromaReadable,
     chromaCount,
     modelAvailability: {
@@ -190,7 +240,8 @@ export async function buildCollectionReadinessPayload(
     capabilities: {
       query: queryReady,
       retrieve: retrieveReady,
-      reindex: true,
+      // A re-index builds in the desired store: impossible while that store is not installed.
+      reindex: Boolean(describeVectorStore(stores, desiredStoreId)),
     },
     blockers,
     warnings,

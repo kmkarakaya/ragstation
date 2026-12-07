@@ -5,7 +5,13 @@ import type { AppDependencies } from "../app.js";
 import { HttpError } from "./errors.js";
 import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
-import { requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
+import {
+  requireVisibleRagCollection,
+  resolveActiveVectorStore,
+  resolveReadableCollection,
+} from "../collections/resolveReadableCollection.js";
+import { activeEmbeddingDimensions, desiredVectorStoreId } from "../collections/indexState.js";
+import { vectorStoresFor } from "../vectorstores/resolver.js";
 import { retrieveSources, answerQuestion, type RagAuditDetails, type HybridSettings, type NeighbourSettings, type RerankSettings } from "../rag.js";
 import { auditSafeText } from "../observability/auditThrottle.js";
 import { activeEmbeddingTarget } from "../embeddings/index.js";
@@ -26,6 +32,9 @@ function mapToPublicCollectionDTO(c: RagCollection) {
     indexedFileCount: c.indexedFileCount ?? null,
     chunkCount: c.chunkCount ?? null,
     activeVersion: c.activeVersion ?? null,
+    // The store the next re-index builds in, and the one the active index is in (null without one).
+    vectorStoreId: desiredVectorStoreId(c),
+    activeVectorStoreId: c.activePhysicalCollection ? c.activeVectorStoreId ?? null : null,
     updatedAt: c.updatedAt,
     indexState: c.indexState ?? null,
     readyUrl: `/v1/rag/collections/${c.id}/ready`,
@@ -52,7 +61,10 @@ function createRequestAbortSignal(req: Request, res: Response): AbortSignal {
  * version. A key is publishable (anyone who opens a page that uses it can read these answers) and apps do not need
  * them; the tenant's own clients (admin panel, sessions, header requests) still get them.
  */
-const SERVICE_DETAIL_FIELDS = ["activeVersion", "chatModel", "chatServiceId", "embeddingProvider", "embeddingModel", "embeddingServiceId"] as const;
+const SERVICE_DETAIL_FIELDS = [
+  "activeVersion", "chatModel", "chatServiceId", "embeddingProvider", "embeddingModel", "embeddingServiceId",
+  "vectorStoreId", "activeVectorStoreId",
+] as const;
 
 function forCaller(context: RequestContext, body: Record<string, unknown>): Record<string, unknown> {
   if (!context.accessKey) return body;
@@ -72,6 +84,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   const retrieve = deps.ragHandlers?.retrieveSources ?? retrieveSources;
   const answer = deps.ragHandlers?.answerQuestion ?? answerQuestion;
   const resolveCollection = deps.ragHandlers?.resolveReadableCollection ?? resolveReadableCollection;
+  const vectorStores = vectorStoresFor(runtimeConfig, deps.vectorStores);
   /** A request's audit details; the question only with the setting auditQuestionText (personal data). */
   const auditBag = (question: string): RagAuditDetails =>
     runtimeConfig.auditQuestionText === true ? { question: auditSafeText(question, 500) } : {};
@@ -123,6 +136,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         collection,
         runtimeConfig,
         deps.healthChecks,
+        vectorStores,
       );
 
       // An app with an access key gets what it needs to enable its buttons; the full report (models, service
@@ -162,7 +176,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       
       const abortSignal = createRequestAbortSignal(req, res);
 
-      const collection = await resolveCollection(req, { registry: deps.registry! }, runtimeConfig, {
+      const collection = await resolveCollection(req, { registry: deps.registry!, vectorStores }, runtimeConfig, {
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
@@ -199,8 +213,11 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         audit,
         onStage: stream?.stage,
-        // resolveCollection already checked that the active physical collection is readable in Chroma.
+        // resolveCollection already checked that the active physical collection is readable in its vector store.
         collectionVerified: true,
+        // The store of the active index, and its recorded vector length (checked before the search).
+        store: resolveActiveVectorStore(vectorStores, collection),
+        ...(activeEmbeddingDimensions(collection) !== null ? { expectedDimensions: activeEmbeddingDimensions(collection) } : {}),
         requestStartedAt,
       });
       const publicResult = result;
@@ -239,7 +256,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       
       const abortSignal = createRequestAbortSignal(req, res);
 
-      const collection = await resolveCollection(req, { registry: deps.registry! }, runtimeConfig, {
+      const collection = await resolveCollection(req, { registry: deps.registry!, vectorStores }, runtimeConfig, {
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
@@ -285,8 +302,11 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         audit,
         onStage: stream?.stage,
-        // resolveCollection already checked that the active physical collection is readable in Chroma.
+        // resolveCollection already checked that the active physical collection is readable in its vector store.
         collectionVerified: true,
+        // The store of the active index, and its recorded vector length (checked before the search).
+        store: resolveActiveVectorStore(vectorStores, collection),
+        ...(activeEmbeddingDimensions(collection) !== null ? { expectedDimensions: activeEmbeddingDimensions(collection) } : {}),
         requestStartedAt,
       });
       const { chatModel, chatServiceId, embeddingProvider, embeddingModel, ...publicResult } = result;
@@ -320,7 +340,10 @@ function collectionRerank(collection: RagCollection): { rerank?: RerankSettings 
 
 /** The collection's hybrid search settings for retrieveSources / answerQuestion; none when it has it off. */
 function collectionHybrid(collection: RagCollection): { hybrid?: HybridSettings } {
-  return collection.hybridSearch ? { hybrid: { weight: collection.keywordWeight } } : {};
+  if (!collection.hybridSearch) return {};
+  // The metric of the active index: a changed one applies only after the re-index.
+  const distanceMetric = collection.indexState?.activeSnapshot?.distanceMetric ?? collection.distanceMetric;
+  return { hybrid: { weight: collection.keywordWeight, distanceMetric } };
 }
 
 /** The collection's neighbouring passages for retrieveSources / answerQuestion; none when it has them off. */

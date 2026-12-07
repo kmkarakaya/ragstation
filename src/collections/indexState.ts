@@ -1,6 +1,7 @@
 import type { DistanceMetric } from "../config.js";
 import { isEmbeddingProvider, type EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";
+import { LEGACY_VECTOR_STORE_ID } from "../vectorstores/settings.js";
 import type { CollectionIndexReason, CollectionIndexSnapshot, CollectionIndexState, RagCollection } from "./types.js";
 
 const INDEX_SNAPSHOT_FIELDS = [
@@ -11,7 +12,30 @@ const INDEX_SNAPSHOT_FIELDS = [
   "embeddingModel",
   "embeddingServiceId",
   "sourceFolder",
+  "vectorStoreId",
 ] as const satisfies Array<keyof CollectionIndexSnapshot>;
+
+/** The store a collection's next re-index builds in (a missing value is the store every collection used before). */
+export function desiredVectorStoreId(collection: Pick<RagCollection, "vectorStoreId">): string {
+  return collection.vectorStoreId || LEGACY_VECTOR_STORE_ID;
+}
+
+/** The store the collection's active index is in; null while there is no active index. */
+export function activeVectorStoreId(collection: Pick<RagCollection, "activeVectorStoreId" | "activePhysicalCollection">): string | null {
+  if (!collection.activePhysicalCollection) return null;
+  return collection.activeVectorStoreId || LEGACY_VECTOR_STORE_ID;
+}
+
+/** Vector length of the active index, when its snapshot recorded one. */
+export function activeEmbeddingDimensions(collection: Pick<RagCollection, "indexState">): number | null {
+  const dimensions = collection.indexState?.activeSnapshot?.embeddingDimensions;
+  return typeof dimensions === "number" && dimensions > 0 ? dimensions : null;
+}
+
+/** A snapshot field as compared: a snapshot without a store is in Chroma. */
+function snapshotValue(snapshot: CollectionIndexSnapshot, field: (typeof INDEX_SNAPSHOT_FIELDS)[number]): unknown {
+  return field === "vectorStoreId" ? snapshot.vectorStoreId || LEGACY_VECTOR_STORE_ID : (snapshot[field] ?? null);
+}
 
 /**
  * One value per embedding connection: builtin has no service; an openai-compatible collection names its service
@@ -25,7 +49,7 @@ export function normalizeEmbeddingServiceId(provider: EmbeddingProvider, service
 export function buildCollectionIndexSnapshot(collection: Pick<
   RagCollection,
   "distanceMetric" | "chunkSize" | "chunkOverlap" | "embeddingProvider" | "embeddingModel"
-> & { embeddingServiceId?: string | null; sourceFolder?: string | null }): CollectionIndexSnapshot {
+> & { embeddingServiceId?: string | null; sourceFolder?: string | null; vectorStoreId?: string | null }): CollectionIndexSnapshot {
   return {
     distanceMetric: collection.distanceMetric,
     chunkSize: collection.chunkSize,
@@ -34,6 +58,7 @@ export function buildCollectionIndexSnapshot(collection: Pick<
     embeddingModel: collection.embeddingModel,
     embeddingServiceId: normalizeEmbeddingServiceId(collection.embeddingProvider, collection.embeddingServiceId),
     sourceFolder: collection.sourceFolder ?? null,
+    vectorStoreId: collection.vectorStoreId || LEGACY_VECTOR_STORE_ID,
   };
 }
 
@@ -66,6 +91,11 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
     ),
     // Snapshots from before folder collections have none: uploaded documents.
     sourceFolder: typeof value.sourceFolder === "string" && value.sourceFolder ? value.sourceFolder : null,
+    // Indexes built before stores were selectable are in Chroma.
+    vectorStoreId: typeof value.vectorStoreId === "string" && value.vectorStoreId ? value.vectorStoreId : LEGACY_VECTOR_STORE_ID,
+    ...(typeof value.embeddingDimensions === "number" && value.embeddingDimensions > 0
+      ? { embeddingDimensions: value.embeddingDimensions }
+      : {}),
     // Only indexes built since incremental re-index carry it (older ones are rebuilt fully once).
     ...(typeof value.formatVersion === "number" ? { formatVersion: value.formatVersion } : {}),
     ...(typeof value.formatFingerprint === "string" ? { formatFingerprint: value.formatFingerprint } : {}),
@@ -79,7 +109,7 @@ export function buildCollectionIndexState(
   collection: Pick<
     RagCollection,
     "distanceMetric" | "chunkSize" | "chunkOverlap" | "embeddingProvider" | "embeddingModel" | "activePhysicalCollection"
-  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null },
+  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null; vectorStoreId?: string | null },
   activeSnapshot: CollectionIndexSnapshot | null,
   currentFormatVersion: number = INDEX_FORMAT_VERSION,
 ): CollectionIndexState {
@@ -112,7 +142,9 @@ export function buildCollectionIndexState(
 
   // Every reason is listed; the note explains the first one.
   // An absent value (a snapshot from before folder collections) counts as null (uploaded documents).
-  const changedFields = INDEX_SNAPSHOT_FIELDS.filter((field) => (activeSnapshot[field] ?? null) !== (desiredSnapshot[field] ?? null));
+  const changedFields = INDEX_SNAPSHOT_FIELDS.filter(
+    (field) => snapshotValue(activeSnapshot, field) !== snapshotValue(desiredSnapshot, field),
+  );
   const reasons: CollectionIndexReason[] = [];
   if (changedFields.length > 0) reasons.push("settings_changed");
   if (documentsChanged) reasons.push("documents_changed");

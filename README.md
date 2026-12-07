@@ -32,14 +32,16 @@ Who it is for:
 - **Neighbouring passages (Optional).** When an answer continues across a chunk boundary, each passage found is also returned merged with the chunks just before and after it (`context`, in Retrieve and Query; Query gives it to the language model, so an answer no longer stops at a chunk edge); on for new collections, switched per collection, the passages found and their order unchanged, and no re-index is needed.
 - **Your own retrieval models.** Add any embedding or reranker model from Hugging Face by its id (it is checked, downloaded in the background and tested first) and choose it for your collections; it runs on the CPU inside RAGStation, with no external service.
 - **Re-index without downtime.** A new index is built next to the active one and replaces it only when it is complete; an incremental re-index embeds only the files that changed. **Jobs** shows who started each job (a person or the folder check) and which files were added, changed or removed.
+- **Move a collection to another vector database.** Choose another installed database in the collection's Settings tab and save: the stored vectors are copied there (nothing is embedded again), searches keep using the old index until the move is finished, and the old index is deleted afterwards.
 - **Ready for your app or website.** Per-collection access keys (read only, allowed websites, their own request limit) and ready-made code: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python.
 - **An admin panel for everything.** Collections, documents, index jobs, a Playground to try searches, embedding and chat services, users, settings, the audit log and system health. It shows the running version, tells admins when a newer release is out (with the update commands to copy) and links each view to its help.
 - **Users and roles.** Sign-in with viewer, operator and admin roles, a one-time setup code for the first admin, protected changes and an audit log of who changed what.
 - **A detailed audit log.** Every query shows its outcome (time, sources, tokens, answered or not) and the access key and website behind it; refused requests, sign-ins and changes (old and new value, never secrets) are recorded too. Questions and users' addresses are kept only when an admin turns that on.
+- **A guided first start.** After the first admin, a one-time setup page picks the default vector database (among those installed) and embedding model for new collections; Settings changes them later, and each collection can still choose its own.
 - **Fair under load.** Searches go ahead of indexing and share model calls, index jobs queue and take turns, and every request reports where its time went (`timings`, live stages); `GET /v1/admin/runtime` shows what the server is busy with. Details and measured numbers: [docs/concurrency.md](docs/concurrency.md).
 - **Settings in the panel, applied at once.** Limits, upload size, chunking defaults and answer parameters change without a restart; only the machine settings (port, folders) are in `.env`.
 - **Your data stays with you.** Self-hosted: with the built-in embedding model and a local chat model (for example Ollama), documents and questions never leave your machine.
-- **One command to run.** `docker compose up -d` starts RAGStation and Chroma (amd64 and arm64), and a sample collection is ready to search on the first start. The few machine settings (ports, the shared folder) come as a ready `.env` file, every value optional.
+- **One command to run, the rest in the panel.** `docker compose up -d` starts RAGStation (amd64 and arm64) and nothing else: no database, no model. The one-time setup page then asks which vector databases (Chroma, Qdrant, pgvector, Weaviate, Milvus or LanceDB), embedding models and (optional) chat models and rerankers you want and installs exactly those, with progress; Settings adds more later. A sample collection is ready to search once the setup is finished. The few machine settings (ports, the shared folder) come as a ready `.env` file, every value optional.
 - **A documented API.** REST with an OpenAPI description, step-by-step HTTP examples and a guide for building apps with AI coding agents ([docs/](docs/README.md)).
 - **Open source** under the Apache-2.0 license.
 
@@ -62,7 +64,7 @@ The guide below goes from the quickest start to the more advanced setups. Stop a
 - On Windows, pick the **AMD64** installer (also for Intel processors) unless your PC has an ARM processor; `$env:PROCESSOR_ARCHITECTURE` in PowerShell tells you which. Docker Desktop also needs hardware virtualization turned on in the BIOS/UEFI (Task Manager → Performance → CPU shows "Virtualization: Enabled").
 - Linux: install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin.
 
-Check it in a terminal: `docker --version` and `docker compose version` must both print a version.
+Check it in a terminal: `docker --version` and `docker compose version` must both print a version (Compose 2.20 or newer).
 
 macOS / Linux (Terminal):
 
@@ -86,21 +88,35 @@ docker compose logs -f backend   # wait for the setup code, then press Ctrl+C
 
 In Windows PowerShell, `curl` (without `.exe`) is a different command and `&&` does not work, so use the PowerShell block as written.
 
-The second line downloads the settings file and saves it as `.env`; if a `.env` is already there, it is kept and the new file is saved as `.env.1`. The file holds the ports, a folder to search and CPU threads; every value in it is empty, which means the default, so the stack runs unchanged. Fill in only what you need; everything else is set in the admin panel.
+This starts RAGStation and a small helper that installs what you choose; no database and no model are downloaded yet.
+
+The second line downloads the settings file and saves it as `.env`; if a `.env` is already there, it is kept and the new file is saved as `.env.1`. The file holds the ports, a folder to search and CPU threads; every value in it is empty, which means the default, so the stack runs unchanged. Fill in only what you need; everything else is set in the admin panel. The setup page adds the lines of the databases and models it installs (`RAG_VECTOR_STORES`, `COMPOSE_PROFILES`, ...).
 
 1. A new server has no user yet, so it prints a one-time **setup code** under "No admin user yet" (the last command above shows it; the first start takes a few seconds). Later, `docker compose logs backend` shows it again until the first admin exists.
-2. Open `http://localhost:3010/admin`. The sign-in page shows **Create the first admin**: enter the setup code, a username and a password (at least 12 characters), and you are in. A collection called **Sample documents** is created and indexed on the first start. The first indexing downloads the built-in embedding model (about 350 MB, once), so it can take a few minutes; **Jobs** shows the progress.
+2. Open `http://localhost:3010/admin`. The sign-in page shows **Create the first admin**: enter the setup code, a username and a password (at least 12 characters), and you are in. A one-time **Set up RAGStation** page then asks for a vector database, an embedding model and, optionally, a chat model, and installs what you chose with a progress bar; nothing is downloaded that you did not choose. Approximate downloads: Chroma 176 MB, Qdrant 74 MB, pgvector 164 MB, Weaviate 89 MB, Milvus 379 MB, LanceDB none (it runs inside RAGStation); the built-in embedding model about 350 MB; Ollama in Docker about 3.4 GB plus each model. When it finishes, a collection called **Sample documents** is created and indexed. **Jobs** shows the progress.
 3. When the collection is `ready`, open it, go to the **Playground** tab, type `What is a chunk?` and click **Retrieve**.
 4. You get the passages (chunks) closest in meaning to your question, each with its source file and a distance: the smaller the distance, the closer the match. This is retrieval, the core of RAG. The sample documents explain the rest of the concepts.
 5. Optional: add an embedding service (Ollama, OpenAI, ...) under **Embedding services**, and a chat model under **Chat services** if you want written answers ([Level 4](#level-4--get-written-answers-optional), [Level 5](#level-5--choose-the-embedding-model)). Without them the built-in model does the embedding and the server is retrieve-only.
 
 Good to know:
 
-- Everything lives next to `docker-compose.yml`: your uploaded documents (`./data/collections`) and the registry in `./data`, the vectors in `./chroma_data`, the downloaded model in `./models`. `docker compose down` stops the stack and keeps all of it; `docker compose up -d` starts it again in seconds.
+- Your uploaded documents (`./data/collections`), the registry (`./data`) and the downloaded models (`./models`) live next to `docker-compose.yml`. An existing Chroma keeps its vectors in `./chroma_data`; databases installed by the setup page keep their data in Docker volumes (Ollama in Docker too), and LanceDB in `./data/lancedb`. `docker compose down` stops the stack and keeps all of it; `docker compose up -d` starts it again in seconds. **`docker compose down -v` deletes the volumes, and with them those databases and models.**
+- More databases or models later? **Settings > Databases and models** installs them from the panel. By hand: set `COMPOSE_PROFILES` and `RAG_VECTOR_STORES` in `.env` and run `docker compose up -d`. A database is never removed by the panel; take it away by hand, after its collections are moved or deleted. [docs/configuration.md](docs/configuration.md#vector-databases-ollama-and-a-company-ca-docker) explains it.
+- Ollama: the setup page runs it in Docker (CPU), or uses the Ollama already running on your computer (with a GPU, for example). On Linux that Ollama must listen on more than `127.0.0.1` (`OLLAMA_HOST=0.0.0.0`); the page checks it and says how.
+- Company network that inspects HTTPS (downloads fail with certificate errors)? Put `EXTRA_CA_CERTS=<your CA bundle file>` in `.env` and run `docker compose up -d`.
+- A VPN that has no network for the containers (its routes cover Docker's network)? Add a `docker-compose.override.yml` next to `docker-compose.yml` that pins another network, then `docker compose up -d`:
+
+  ```yaml
+  networks:
+    default:
+      ipam:
+        config:
+          - subnet: 10.231.0.0/24
+  ```
 - A new version is out? See [Update to a new version](#update-to-a-new-version) below.
 - Port already in use? Open the `.env` next to `docker-compose.yml` and set `BACKEND_HOST_PORT=3020` (and/or `CHROMA_HOST_PORT=8020`) and open that port instead. The startup log still prints `localhost:3010`, its port inside the container.
-- Prefer the source code? `git clone https://github.com/kmkarakaya/ragstation.git`, `cd ragstation`, `docker compose up -d`. `docker compose up -d --build` builds the image from your working copy.
-- Don't want the sample collection? Delete it in the admin panel (it is not recreated), or put `RAG_SAMPLE_COLLECTION=false` in `.env` before the first start.
+- Prefer the source code? `git clone https://github.com/kmkarakaya/ragstation.git`, `cd ragstation`, `docker compose up -d --build` builds the image from your working copy.
+- Don't want the sample collection? Untick it on the setup page, delete it in the admin panel (it is not recreated), or put `RAG_SAMPLE_COLLECTION=false` in `.env` before the first start.
 
 ### Update to a new version
 
@@ -127,7 +143,7 @@ docker compose up -d
 ```
 
 - **Notice in the panel:** admins see a "vX.Y.Z available" button at the bottom of the left menu when a newer release exists; it shows these same commands. Settings > Housekeeping > *Check for new versions* turns it off.
-- **What stays:** your documents, the registry (users, collections, access keys, services, settings), the vectors and the model. The new version updates the registry when it starts. Your machine settings are in `.env`, so downloading `docker-compose.yml` again loses nothing (unless you edited it).
+- **What stays:** your documents, the registry (users, collections, access keys, services, settings), the vectors and the model. An existing install with Chroma is recognised at the first start and keeps its data; the new `docker-compose.yml` starts no database by itself. The new version updates the registry when it starts. Your machine settings are in `.env`, so downloading `docker-compose.yml` again loses nothing (unless you edited it).
 - **Your `.env` is not touched:** the update does not download it. To see machine settings added in a new version, download the release's file under another name and compare: `curl -fL -o env.example https://github.com/kmkarakaya/ragstation/releases/latest/download/env.example` (PowerShell: the same with `curl.exe`).
 - **After an update that reads documents better** (see the CHANGELOG), each collection shows **Re-index needed** with the note "An improved way of reading documents is available". Searches keep using the old index until you re-index the collection.
 - **Stay on one version:** in `docker-compose.yml`, replace `latest` with the version number, for example `ghcr.io/kmkarakaya/ragstation:0.2.0`. `latest` is always the newest release; `edge` follows the main branch between releases.
@@ -148,13 +164,13 @@ cd ragstation
 docker compose down
 ```
 
-**Remove it completely.** This deletes your documents, users, collections, vectors and the downloaded model, and cannot be undone. To keep anything, copy the `data` folder first. All data lives in the folder of `docker-compose.yml` (`./data`, `./chroma_data`, `./models`; there are no separate Docker volumes), so deleting the folder deletes it; `--rmi all` also removes the RAGStation and Chroma images (about 1-2 GB).
+**Remove it completely.** This deletes your documents, users, collections, vectors and the downloaded model, and cannot be undone. To keep anything, copy the `data` folder first. Your documents and registry live in the folder of `docker-compose.yml` (`./data`, `./models`, `./chroma_data` if you had Chroma); the databases and Ollama installed by the setup page are in Docker volumes. `-v` deletes those volumes, `--rmi all` also removes the images of RAGStation and the databases.
 
 macOS / Linux (Terminal; `sudo`, because the files the containers wrote belong to root on Linux):
 
 ```bash
 cd ragstation
-docker compose down --rmi all
+docker compose down -v --rmi all
 cd ..
 sudo rm -rf ragstation
 ```
@@ -163,7 +179,7 @@ Windows (PowerShell):
 
 ```powershell
 cd ragstation
-docker compose down --rmi all
+docker compose down -v --rmi all
 cd ..
 Remove-Item -Recurse -Force ragstation
 ```
@@ -294,6 +310,8 @@ The backend can also write an answer from the retrieved passages (`POST /v1/rag/
 
 In the admin panel, open **Chat services** in the left menu: **Add service** (with Ollama on your computer, click **Ollama on this computer**; run `ollama pull gemma3:4b` first) → **Test connection** → **Save**, then pick the service and the model under **Answer generation** and **Save**. For a cloud provider, add its `apiKey` to the service; it is stored on the server and never shown again.
 
+With an Ollama the setup page installed (`RAG_OLLAMA_URL`), the one-time setup page does this for you: its step **Answers (optional)** lists chat models and installs the ones you choose, adds the chat service and saves the choice, or leaves the server search only. An embedding model such as `bge-m3` cannot write answers: it is not offered as chat model and refused (`422 CHAT_MODEL_EMBEDDING_ONLY`).
+
 The same over the API (admin calls need the session cookie and an action token as in [Level 2](#level-2--search-your-own-documents); the requests, in order):
 
 ```text
@@ -330,7 +348,7 @@ How it fits together:
 
 - **The model is chosen per collection.** Each collection stores its provider, embedding service and model, is indexed with them and is always searched with them. Different collections can use different services and models.
 - **Embedding services are connections you manage** in the admin panel (**Embedding services** in the left menu) or over the API. Models that run inside RAGStation need no connection and are managed under **Retrieval models** instead (admins only, see setup 3 below). Adding or changing one takes effect at once; no restart, no file to edit. You can add several (for example Ollama and OpenAI) and use them side by side.
-- **There is no service in `.env`.** Every service is added in the panel. A new collection that names no embedding uses the built-in model; changing a service later never touches the models of existing collections.
+- **There is no service in `.env`.** Every service is added in the panel. A new collection that names no embedding uses the default for new collections (the built-in model, unless an admin chose another one on the setup page or under Settings); changing a service later never touches the models of existing collections.
 
 ### Common setups
 
@@ -346,7 +364,7 @@ POST /v1/admin/collections               {"displayName":"My docs","embeddingProv
 
 (Admin calls need the session cookie and an action token, as in [Level 2](#level-2--search-your-own-documents).)
 
-If `embeddingServiceId` is left out, the server picks the tenant's only service (several services: it asks for one, `400`; none: `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`).
+If `embeddingServiceId` is left out, the server picks the service of the default for new collections when that is one, else the tenant's only service (several services: it asks for one, `400`; none: `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`).
 
 **3. Add a model from Hugging Face** that runs inside RAGStation, for example one made for your language. In the admin panel (admins only), open **Retrieval models** (above **Embedding services**) → **Add model**, type the Hugging Face id, choose the type (embedding or reranker) and click **Check**. It shows the weights (q8 or fp32), the size, the license and any warnings; for an embedding model also the suggested pooling and prefixes, read from the model's files (or from the original model's files). Click **Add**: the model is downloaded in the background, tested on 10 questions (5 Turkish, 5 English) and, if another pooling is clearly better, tuned. When it shows **Test: N/10 found first** and **Available**, pick it in a collection's **Settings**: provider **Inside RAGStation (runs in the backend)** and the model (an embedding model needs a re-index), or, for a reranker, in the **Reranking** section (applies at once). A download can be cancelled, and a model that a collection uses cannot be removed. The same over the API (the provider value stays `builtin`):
 
@@ -441,6 +459,9 @@ The two places for settings (`.env` for the machine, the admin panel for the res
 | `docker compose up` fails with `open //./pipe/dockerDesktopLinuxEngine`, `open //./pipe/docker_engine` or `Cannot connect to the Docker daemon` | Docker Desktop (or the Docker service) is not running                                                                                          | Start Docker Desktop, wait for "Engine running", try again                                                                                                                                                                                                       |
 | Docker Desktop says "Virtualization is disabled in firmware"                                                                                            | Hardware virtualization is off in the BIOS/UEFI                                                                                                | Turn on Intel Virtualization Technology (VT-x) or AMD-V/SVM in the BIOS/UEFI and restart; on a managed computer, ask your IT administrator                                                                                                                       |
 | `no configuration file provided: not found`                                                                                                           | `docker compose` was run in a folder without `docker-compose.yml`                                                                          | `cd` into the folder with the downloaded file (Level 1: `ragstation`)                                                                                                                                                                                        |
+| The setup page fails to install a database or model (`tls_inspection`, `network`, `no_space`) | A company network re-signs HTTPS, the download is blocked, or the disk is full | The failed item shows a hint; fix it (CA bundle: see Level 1; free some disk space) and click retry: finished items are skipped |
+| The setup page says there is no installer helper | The `installer` service is not running, or it was removed on purpose | `docker compose up -d`; or run the `.env` lines and the command the page shows yourself |
+| The panel says `NO_VECTOR_STORE` when creating a collection | No database is installed yet | Install one on the setup page or under **Settings > Databases and models** |
 | The first re-index takes minutes, or fails with `EMBEDDING_PROVIDER_UNREACHABLE` on the built-in model                                                | The built-in model (~350 MB) downloads on the first indexing and needs internet access                                                         | Wait for the download (once), or check the network; the model is then kept in `./models`                                                                                                                                                                       |
 | Creating a collection or re-indexing returns `422 UNAVAILABLE_MODEL`                                                                                  | The external embedding service does not offer that model                                                                                       | Pick a model from `details.availableModels`; for Ollama, `ollama pull <model>` first                                                                                                                                                                         |
 | `503 EMBEDDING_PROVIDER_UNREACHABLE` or `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`                                                                     | The collection's embedding service is down, its URL or key is wrong, it was deleted, or there is none                                          | Start it, then check it under **Embedding services** → **Test** (in Docker use `host.docker.internal`, not `localhost`); or switch the collection to another service or to `builtin` |

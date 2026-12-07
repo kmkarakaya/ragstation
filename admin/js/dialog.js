@@ -6,8 +6,8 @@ import { createEl } from "./dom.js";
  * button is enabled only after that exact text is typed (for actions that cannot be undone).
  */
 /**
- * `option` ({ label, hint }) adds a checkbox; then the dialog resolves false (cancelled) or { optionChecked }.
- * Without it, it resolves true or false.
+ * `option` ({ label, hint, checked }) adds a checkbox (unticked unless `checked` is true); then the dialog resolves
+ * false (cancelled) or { optionChecked }. Without it, it resolves true or false.
  */
 export function confirmDialog({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false, requireText = null, option = null }) {
     return new Promise((resolve) => {
@@ -43,6 +43,7 @@ export function confirmDialog({ title, message, confirmLabel = "Confirm", cancel
             const label = createEl("label", "mt-4 flex items-start gap-2 text-sm text-slate-700");
             optionInput = createEl("input", "mt-0.5");
             optionInput.type = "checkbox";
+            optionInput.checked = option.checked === true;
             const text = createEl("span", "");
             text.appendChild(createEl("span", "font-medium", option.label));
             if (option.hint) text.appendChild(createEl("span", "block text-xs text-slate-500", option.hint));

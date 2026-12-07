@@ -14,7 +14,8 @@ import {
 const systemPromptSchema = z.string().trim().min(1).max(MAX_SYSTEM_PROMPT_CHARS);
 
 /** Optional reranker settings (query time only; null = off / default / no filter). */
-const rerankModelSchema = z.string().trim().refine(
+/** A reranker a collection can choose: the one that comes with RAGStation, or a ready one that was added. */
+export const rerankModelSchema = z.string().trim().refine(
   (model) => builtinRerankModelIds().includes(model),
   // A function: the list includes models added at runtime (Retrieval models).
   () => ({ message: `rerankModel must be one of: ${builtinRerankModelIds().join(", ")}.` }),
@@ -40,6 +41,8 @@ export const collectionCreateSchema = z.object({
   embeddingModel: z.string().trim().min(1).optional(),
   /** openai-compatible only: the id of an embedding service (admin panel: Embedding services). */
   embeddingServiceId: z.string().trim().min(1).optional(),
+  /** An installed vector store's id (GET /v1/admin/vector-stores); default: the server's default store. */
+  vectorStoreId: z.string().trim().min(1).max(64).optional(),
   systemPrompt: systemPromptSchema.optional(),
   /** Subfolder of the server's source folders root; null/absent = uploaded documents. Content is checked elsewhere. */
   sourceFolder: z.string().trim().min(1).max(1024).nullable().optional(),
@@ -63,6 +66,8 @@ export const collectionUpdateSchema = z.object({
   embeddingProvider: z.enum(EMBEDDING_PROVIDERS).optional(),
   embeddingModel: z.string().trim().min(1).optional(),
   embeddingServiceId: z.string().trim().min(1).optional(),
+  /** Moves the collection to another installed store with the next re-index (its vectors are copied, not re-embedded). */
+  vectorStoreId: z.string().trim().min(1).max(64).optional(),
   /** null: back to the default (the tenant's, else the built-in prompt). */
   systemPrompt: systemPromptSchema.nullable().optional(),
   /** A folder can be changed, not removed. Content is checked elsewhere. */
