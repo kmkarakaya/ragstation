@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kmkarakaya/ragstation/security/advisories/new
+    about: Report security problems privately. Do not open a public issue.
+  - name: Read the documentation
+    url: https://github.com/kmkarakaya/ragstation#readme
+    about: The README has the setup steps, the features and a troubleshooting table.
