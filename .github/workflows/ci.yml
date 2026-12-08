@@ -1,6 +1,9 @@
-# Tests on every push and pull request; on main (image tag edge) and on v* tags (latest and the
-# version) also publishes the backend image to ghcr.io, which docker-compose.yml pulls. After the first publish, make the package public once:
-# GitHub -> your profile -> Packages -> ragstation -> Package settings -> Change visibility.
+# Tests on every push and pull request: unit and acceptance tests, integration tests against Chroma (the version in
+# docker-compose.yml) and, on pull requests, a Docker image build. `ci-ok` sums them up and is the check a pull request
+# needs before it can be merged into main. On main (image tag edge) and on v* tags (latest and the version) CI also
+# publishes the backend image to ghcr.io, which docker-compose.yml pulls. After the first publish, make the package
+# public once: GitHub -> your profile -> Packages -> ragstation -> Package settings -> Change visibility.
+# Every action is pinned to a commit SHA (the comment is its release); Dependabot keeps them up to date.
 name: CI
 
 on:
@@ -12,12 +15,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A new push to a pull request cancels its older run; runs on main and tags always finish.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    name: Unit and acceptance tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -28,29 +39,113 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run typecheck
       - run: npm run typecheck:test
+      - run: npm run build
       - run: npm test
       - name: Admin panel CSS is up to date
         # admin/tailwind.css is built from the classes in admin/ and committed; rebuild it after changing them.
         run: npm run build:admin-css && git diff --exit-code admin/tailwind.css
 
+  integration:
+    name: Integration tests (Chroma)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Built-in embedding model cache
+        # Some integration tests use the real built-in model (~331 MB); without the cache every run downloads it.
+        # A cache made on main is shared with all branches; one made in a pull request only with that pull request.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: models
+          key: models-${{ runner.os }}-embeddinggemma-2-ONNX-v1
+      - name: Start Chroma
+        # The version comes from docker-compose.yml only (Dependabot updates it there).
+        run: docker compose up -d chroma
+      - name: Wait for Chroma
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/api/v2/heartbeat && exit 0
+            sleep 2
+          done
+          echo "Chroma did not answer within 60 seconds"
+          exit 1
+      - run: npm run test:integration
+        env:
+          RAG_CHROMA_URL: http://localhost:8000
+      - name: Chroma logs
+        if: failure()
+        run: docker compose logs chroma
+
+  docker-build:
+    name: Docker image builds
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha
+
+  ci-ok:
+    # The one required check for merging into main: green only when every job above passed
+    # (docker-build runs on pull requests only, so it may be skipped on pushes).
+    name: ci-ok
+    needs: [test, integration, docker-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed
+        env:
+          TEST: ${{ needs.test.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          DOCKER_BUILD: ${{ needs.docker-build.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "test: $TEST, integration: $INTEGRATION, docker-build: $DOCKER_BUILD ($EVENT)"
+          [ "$TEST" = success ] || exit 1
+          [ "$INTEGRATION" = success ] || exit 1
+          if [ "$EVENT" = pull_request ]; then
+            [ "$DOCKER_BUILD" = success ] || exit 1
+          else
+            [ "$DOCKER_BUILD" = success ] || [ "$DOCKER_BUILD" = skipped ] || exit 1
+          fi
+
   publish:
-    needs: test
+    needs: [test, integration]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           # latest = the newest release (a v* tag, not a pre-release such as v0.2.0-rc.1), which
@@ -63,7 +158,7 @@ jobs:
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -82,7 +177,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
