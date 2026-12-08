@@ -5,6 +5,7 @@ import { readTextFile } from "./readers/text.js";
 import { readHtml } from "./readers/html.js";
 import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
+import { readEpub } from "./readers/epub.js";
 import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
 
@@ -123,6 +124,14 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     locations: ["section"],
     chunking: "markdown",
     read: readHtml,
+  },
+  {
+    extension: ".epub",
+    sourceType: "epub",
+    label: "EPUB e-book",
+    locations: ["section"],
+    chunking: "markdown",
+    read: readEpub,
   },
   {
     extension: ".csv",

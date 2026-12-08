@@ -4,6 +4,12 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+EPUB e-books.
+
+- **New format: EPUB.** An `.epub` e-book is indexed chapter by chapter: each chapter of the book's spine becomes one Markdown text, so a passage carries its `section` (the headings above it) like in a DOCX or HTML file. E-books without readable text (scanned or DRM-protected) give the usual `FILE_HAS_NO_TEXT` warning, and a broken file fails that file only, as with the other formats.
+
 ## 0.10.1 (2026-12-06)
 
 Two small fixes, no action after updating.

@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import JSZip from "jszip";
 import { loadFileDocuments, type LoadedFile } from "../src/ingestion/pipeline.js";
 import { fileFormatFor, FILE_FORMATS } from "../src/ingestion/formats.js";
 
@@ -39,7 +40,7 @@ describe("format registry", () => {
   it("lists the formats in the documented order", () => {
     assert.deepEqual(
       FILE_FORMATS.map((format) => format.extension),
-      [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
+      [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx"],
     );
   });
 });
@@ -181,8 +182,108 @@ describe("Excel", () => {
   });
 });
 
+/** A minimal EPUB: a package file in OEBPS/, chapters under Text/, and the given spine item order. */
+async function writeEpub(
+  name: string,
+  options: { chapters?: Array<{ href: string; mediaType?: string; body: string }>; spine?: string[] } = {},
+): Promise<string> {
+  const chapters = options.chapters ?? [
+    {
+      href: "Text/ch%201.xhtml",
+      body: `<?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter One</title><style>p{color:red}</style></head>
+        <body><nav>Site menu</nav><h1>Chapter One</h1><p>It was a bright cold day in April.</p></body></html>`,
+    },
+    {
+      href: "Text/ch2.xhtml",
+      body: `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter Two</title></head>
+        <body><h1>Chapter Two</h1><p>Winston Smith worked in the Records Department.</p></body></html>`,
+    },
+  ];
+  const spine = options.spine ?? chapters.map((_chapter, index) => `ch${index + 1}`);
+
+  const zip = new JSZip();
+  zip.file("mimetype", "application/epub+zip");
+  zip.file("META-INF/container.xml", `<?xml version="1.0"?>
+    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+      <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+    </container>`);
+  const manifest = chapters.map((chapter, index) => {
+    const mediaType = chapter.mediaType ?? "application/xhtml+xml";
+    return `<item id="ch${index + 1}" href="${chapter.href}" media-type="${mediaType}"/>`;
+  }).join("\n            ");
+  zip.file("OEBPS/content.opf", `<?xml version="1.0"?>
+    <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Book</dc:title><dc:identifier id="id">test-book</dc:identifier></metadata>
+      <manifest>
+            ${manifest}
+      </manifest>
+      <spine>${spine.map((idref) => `<itemref idref="${idref}"/>`).join("")}</spine>
+    </package>`);
+  for (const chapter of chapters) {
+    zip.file(`OEBPS/${decodeURIComponent(chapter.href)}`, chapter.body);
+  }
+  return writeTemp(name, await zip.generateAsync({ type: "nodebuffer" }));
+}
+
+describe("EPUB", () => {
+  it("gives one document per spine chapter in book order, with headings and without styles and navigation", async () => {
+    const { documents, warnings } = await load(await writeEpub("book.epub"));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 2);
+    assert.match(documents[0].pageContent, /^# Chapter One$/m);
+    assert.match(documents[0].pageContent, /bright cold day in April/);
+    assert.ok(!documents[0].pageContent.includes("Site menu"), "navigation is dropped");
+    assert.ok(!documents[0].pageContent.includes("color:red"), "styles are dropped");
+    assert.match(documents[1].pageContent, /^# Chapter Two$/m);
+    assert.match(documents[1].pageContent, /Records Department/);
+    assert.ok(documents.every((document) => document.metadata.chunking === "markdown" && document.metadata.sourceType === "epub"));
+  });
+
+  it("follows the spine order, not the manifest order, and skips non-text spine items", async () => {
+    const { documents } = await load(await writeEpub("reordered.epub", {
+      chapters: [
+        { href: "Text/cover.svg", mediaType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg"></svg>` },
+        { href: "Text/a.xhtml", body: `<html><body><h1>First</h1><p>Alpha text.</p></body></html>` },
+        { href: "Text/b.xhtml", body: `<html><body><h1>Second</h1><p>Beta text.</p></body></html>` },
+      ],
+      // The spine reads the third chapter first, the second next, and never opens the SVG cover.
+      spine: ["ch3", "ch2"],
+    }));
+    assert.deepEqual(documents.map((document) => document.pageContent.match(/^# (.+)$/m)?.[1]), ["Second", "First"]);
+  });
+
+  it("warns FILE_HAS_NO_TEXT for an EPUB whose chapters have no readable text", async () => {
+    const { documents, warnings } = await load(await writeEpub("empty.epub", {
+      chapters: [{ href: "Text/cover.svg", mediaType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg"></svg>` }],
+    }));
+    assert.equal(documents.length, 0);
+    assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_HAS_NO_TEXT"]);
+  });
+
+  it("reads a book whose package file sits in the zip root", async () => {
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip");
+    zip.file("META-INF/container.xml", `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+      </container>`);
+    zip.file("content.opf", `<?xml version="1.0"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Root Book</dc:title></metadata>
+        <manifest><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine><itemref idref="c1"/></spine>
+      </package>`);
+    zip.file("chapter.xhtml", `<html><body><h1>Root Chapter</h1><p>Text at the root.</p></body></html>`);
+    const { documents, warnings } = await load(await writeTemp("root.epub", await zip.generateAsync({ type: "nodebuffer" })));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /Text at the root\./);
+  });
+});
+
 describe("broken files", () => {
-  for (const extension of [".pptx", ".xlsx", ".docx"]) {
+  for (const extension of [".pptx", ".xlsx", ".docx", ".epub"]) {
     it(`rejects random bytes saved as ${extension}`, async () => {
       const filePath = await writeTemp(`broken${extension}`, randomBytes(2048));
       await assert.rejects(() => load(filePath));
