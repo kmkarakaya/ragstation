@@ -4,6 +4,12 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+Upload progress in the panel.
+
+- **Upload progress.** The Documents tab shows an upload as it happens: one bar for the whole upload (files, bytes, percentage) and one bar per file. Files are sent in batches of up to 20 per request, so a batch uses one action token and writes one audit row while each file's progress is derived from the request's byte offsets; a file over the size limit is marked without being sent, and a file the server refuses (unsupported type, too large) is marked on its bar without stopping the others; the panel reports what happened until the next upload starts.
+
 ## 0.10.1 (2026-12-06)
 
 Two small fixes, no action after updating.

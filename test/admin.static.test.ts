@@ -43,7 +43,16 @@ describe("admin panel static contract", () => {
     assert.ok(html.includes('id="tab-files"'));
     assert.ok(html.includes('id="filesInput" type="file" multiple'));
     assert.ok(js.includes("`${API.admin}/collections/${id}/files`"));
-    assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id), { method: "POST", body: form })'));
+    // Uploads go in batches of up to the server's per-request limit through XMLHttpRequest, so one request carries
+    // several files and each file's progress is derived from the request's byte offsets.
+    assert.ok(js.includes("const maxPerRequest = Math.max(1, Number(state.serverInfo?.uploads?.maxFilesPerRequest) || 20);"));
+    assert.ok(js.includes("for (let start = 0; start < pending.length; start += maxPerRequest) {"));
+    assert.ok(js.includes("form.append(\"files\", entry.file, entry.file.name);"));
+    assert.ok(js.includes("await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {"));
+    assert.ok(js.includes("onProgress: (loaded) => {"));
+    assert.ok(js.includes("entry.loaded = Math.max(0, Math.min(entry.file.size, loaded - offsets[index]));"));
+    assert.ok(html.includes('id="filesUploadProgress"'), "the upload progress panel exists");
+    assert.ok(js.includes("export function renderUploadProgress()"));
     assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id, fileName), { method: "DELETE" })'));
     // The removed free-form server path (sourcePath/sourceKind) never comes back; server folders are chosen with the
     // admin-only picker under RAG_SOURCE_FOLDERS_DIR instead.
@@ -57,8 +66,8 @@ describe("admin panel static contract", () => {
     // What the session may do comes from the server; the panel keeps no role table.
     assert.ok(js.includes("return state.auth.capabilities.includes(capability);"));
     assert.ok(!js.includes('"cancelJob", "manageDocuments"'));
-    // Upload limits and file types come from GET /v1/admin/server-info.
-    assert.ok(js.includes("const batchSize = state.serverInfo?.uploads?.maxFilesPerRequest || files.length;"));
+    // Upload limits and file types come from GET /v1/admin/server-info (the drop zone's hint).
+    assert.ok(js.includes("elements.filesDropHint.textContent = describeUploadLimits();"));
     assert.ok(!js.includes("MAX_FILES_PER_UPLOAD"));
     assert.ok(!html.includes('accept=".txt'));
     // The external embedding provider is only selectable once the server has a service configured.

@@ -378,3 +378,52 @@ export async function adminMutationRequest(url, options = {}) {
         headers,
     });
 }
+
+/**
+ * Like adminMutationRequest for an upload, but sent with XMLHttpRequest so the browser can report how much of
+ * the body is on its way: onProgress receives loaded and total bytes. The response and errors are read exactly
+ * like apiRequest reads them (401 ends the session, the error envelope is normalized).
+ */
+export async function adminUploadRequest(url, form, { onProgress } = {}) {
+    const token = await requestAdminActionToken("POST", normalizeAdminActionPath(url));
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", url);
+        xhr.setRequestHeader("Accept", "application/json");
+        if (token) xhr.setRequestHeader("x-admin-action-token", token);
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable) onProgress?.(event.loaded, event.total);
+        };
+        xhr.onload = () => {
+            let data = null;
+            const contentType = xhr.getResponseHeader("content-type") || "";
+            if (xhr.responseText && xhr.responseText.trim()) {
+                if (contentType.includes("application/json")) {
+                    try {
+                        data = JSON.parse(xhr.responseText);
+                    } catch (error) {
+                        reject(normalizeError(error, {
+                            status: xhr.status,
+                            code: "RESPONSE_PARSE_ERROR",
+                            message: "The server sent a response the panel could not read.",
+                        }));
+                        return;
+                    }
+                } else {
+                    data = xhr.responseText;
+                }
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(xhr.status === 204 ? null : data);
+                return;
+            }
+            reject(apiError(url, xhr.status, data, xhr.statusText));
+        };
+        xhr.onerror = () => reject(normalizeError(null, {
+            status: 0,
+            code: "NETWORK_ERROR",
+            message: "Network request failed",
+        }));
+        xhr.send(form);
+    });
+}
