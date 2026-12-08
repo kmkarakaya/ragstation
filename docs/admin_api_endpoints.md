@@ -83,10 +83,11 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "checkForUpdates": true
   },
   "uploads": {
-    "extensions": [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
+    "extensions": [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx"],
     "formats": [
       { "extension": ".pdf", "label": "PDF document", "locations": ["pageNumber", "pageEnd"] },
       { "extension": ".pptx", "label": "PowerPoint presentation", "locations": ["slideNumber", "section"] },
+      { "extension": ".epub", "label": "EPUB e-book", "locations": ["section"] },
       { "extension": ".xlsx", "label": "Excel workbook", "locations": ["sheet", "rowStart", "rowEnd"] }
     ],
     "maxFileSizeBytes": 52428800,
@@ -946,7 +947,7 @@ Notes:
 - Before queueing, the backend runs the same cheap embedding preflight as create on the collection's saved `embeddingProvider` / `embeddingModel` (the job builds with that pair). It never downloads or embeds: a built-in model only has to be in the catalog (if it is not downloaded yet, the job downloads it once before embedding), and an `openai-compatible` model is checked with a free `GET /models` on the collection's embedding service. On failure no job starts: `422 UNAVAILABLE_MODEL`, `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`, or `503 EMBEDDING_PROVIDER_UNREACHABLE`. The chat LLM is never involved in indexing, so a retrieve-only deployment can still index.
 - When the job succeeds, the collection's `activeEmbeddingProvider` / `activeEmbeddingModel` become the job's `targetEmbeddingProvider` / `targetEmbeddingModel`.
 - Reindex is one of the rate-limited operations ([operations.md](./operations.md#limits)).
-- A job of a collection without documents fails with "This collection has no indexable documents. Upload documents (.txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx), then re-index."
+- A job of a collection without documents fails with "This collection has no indexable documents. Upload documents (.txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .epub, .csv, .xlsx), then re-index."
 - A job of a [server folder](#server-folders) collection reads the folder instead: an empty folder fails it with "The server folder of this collection has no indexable documents (.txt, .md, ...)." (the supported extensions); a folder that is gone fails it with the `INVALID_SOURCE_FOLDER` message. Its `SOURCE_ANALYSIS_STARTED` event has `details.sourceFolder` (uploads: `details.sourcePath`). The re-index is also started by the server's periodic folder check (user `system:folder-scan`).
 
 ## Embedding services
@@ -1154,7 +1155,7 @@ Rules for every upload and delete:
 
 - While a reindex job of the collection is queued or running, uploads and deletes return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
 - A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself.
-- Supported types: `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.csv`, `.xlsx` (the list is `uploads.extensions` in `GET /v1/admin/server-info`). File names are plain names (no paths), may not start with a dot, and may not contain `< > : " | ? *` or control characters. UTF-8 names (for example Turkish characters) are kept.
+- Supported types: `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub`, `.csv`, `.xlsx` (the list is `uploads.extensions` in `GET /v1/admin/server-info`). File names are plain names (no paths), may not start with a dot, and may not contain `< > : " | ? *` or control characters. UTF-8 names (for example Turkish characters) are kept.
 - Each file may be at most `maxUploadFileSizeMb` (Settings > Uploads; default 50 MB; larger files return `413 FILE_TOO_LARGE`), at most 20 files per request (`400 TOO_MANY_FILES`).
 - Uploads and deletes need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
 - Files are written next to a temporary name and then renamed, so an interrupted upload never replaces an existing document.
@@ -1219,7 +1220,7 @@ Example response (`201 Created`):
     { "name": "notes.md", "sizeBytes": 1520, "replaced": true }
   ],
   "rejected": [
-    { "name": "photo.png", "code": "UNSUPPORTED_FILE", "reason": "Unsupported file type. Supported: .txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx." }
+    { "name": "photo.png", "code": "UNSUPPORTED_FILE", "reason": "Unsupported file type. Supported: .txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .epub, .csv, .xlsx." }
   ],
   "indexState": { "status": "reindex_required", "reindexRequired": true, "documentsChanged": true, "reasons": ["documents_changed"] }
 }

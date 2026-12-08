@@ -93,7 +93,7 @@ describe("server facts for API clients", () => {
     const locations = Object.fromEntries(body.uploads.formats.map((format: any) => [format.extension, format.locations]));
     assert.deepEqual(locations, {
       ".txt": [], ".md": ["section"], ".pdf": ["pageNumber", "pageEnd"], ".doc": [], ".docx": ["section"],
-      ".pptx": ["slideNumber", "section"], ".html": ["section"], ".htm": ["section"],
+      ".pptx": ["slideNumber", "section"], ".html": ["section"], ".htm": ["section"], ".epub": ["section"],
       ".csv": ["rowStart", "rowEnd"], ".xlsx": ["sheet", "rowStart", "rowEnd"],
     });
     assert.deepEqual(body.uploads.formats.map((format: any) => format.extension), body.uploads.extensions);
