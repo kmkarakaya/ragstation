@@ -57,7 +57,7 @@ bash scripts/release-notes.sh v0.2.2
 
 ## A tag that went wrong
 
-For example the CHANGELOG section was missing. Delete the tag (and the Release, if one was made), fix `main`, then tag again:
+For example the CHANGELOG section was missing. Delete the tag (and the Release, if one was made), fix `main` through a pull request, then tag again:
 
 ```bash
 git tag -d v0.2.2

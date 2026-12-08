@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push to a pull request cancels its older run; runs on main and tags always finish.
+  # A new push to a pull request cancels its older run. On main and tags a started run is
+  # never cancelled; a run still waiting behind it is replaced by a newer push.
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
