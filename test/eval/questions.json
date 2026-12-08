@@ -555,5 +555,50 @@
       "contains": "İK Portalı üzerinden",
       "section": "İzin talebi"
     }
+  },
+  {
+    "id": "epub-chunking",
+    "question": "RAG'de belgeler neden parçalara (chunk) ayrılır ve bu adım neden önemlidir?",
+    "expect": {
+      "file": "rag-kisa-rehber.epub",
+      "contains": "belgeler parçalara (chunk) ayrılır",
+      "section": "RAG Nedir?"
+    }
+  },
+  {
+    "id": "epub-no-retrain",
+    "question": "RAG'in modeli yeniden eğitmeden güncel bilgi kullanmasını sağlayan temel fikir nedir?",
+    "expect": {
+      "file": "rag-kisa-rehber.epub",
+      "contains": "modeli yeniden eğitmeden",
+      "section": "Neden Kullanılır?"
+    }
+  },
+  {
+    "id": "epub-pros-cons",
+    "question": "RAG'in artıları ve eksileri nelerdir? Eksilerden en az ikisini açıklar mısın?",
+    "expect": {
+      "file": "rag-kisa-rehber.epub",
+      "contains": "kötü parçalama yanlış bağlam üretir",
+      "section": "Eksileri"
+    }
+  },
+  {
+    "id": "epub-model-sizes",
+    "question": "Mistral 7B, Llama 2 ve GPT-3 modellerinin parametre sayıları nedir? Kapalı ticari modellerin boyutları hakkında ne deniyor?",
+    "expect": {
+      "file": "rag-kisa-rehber.epub",
+      "contains": "GPT-3 175 milyar parametre içerir",
+      "section": "Model Boyutları ve Türleri"
+    }
+  },
+  {
+    "id": "epub-tools",
+    "question": "Bir RAG sistemi için hangi araçlar kullanılabilir ve bunlardan vektör aramaya yarayanlar hangileri?",
+    "expect": {
+      "file": "rag-kisa-rehber.epub",
+      "contains": "FAISS, Chroma, Pinecone ve pgvector",
+      "section": "Modern Örnekler"
+    }
   }
 ]
