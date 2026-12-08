@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest an idea or an improvement.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Check [docs/roadmap.md](https://github.com/kmkarakaya/ragstation/blob/main/docs/roadmap.md) first: it may already be planned.
+        For a large change (a new dependency, service, database, provider, Docker or auth change), wait for the maintainer's yes before you write code.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Retrieval
+        - Ingestion / file formats
+        - Embedding / reranker models
+        - Vector database
+        - Chat / answers
+        - Admin panel
+        - API
+        - Docker / installation
+        - Other
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      description: Describe what you are trying to do and what is hard or missing today.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How could it work?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: dropdown
+    id: pr
+    attributes:
+      label: Would you like to open a pull request for it?
+      options:
+        - "Yes"
+        - "Maybe, I would need guidance"
+        - "No"

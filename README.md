@@ -472,6 +472,10 @@ The two places for settings (`.env` for the machine, the admin panel for the res
 - [RELEASING.md](RELEASING.md) — how a new version is released (for maintainers).
 - Stack: Node.js, TypeScript, Express 5, LangChain, Chroma, SQLite (`better-sqlite3`), transformers.js (built-in embeddings).
 
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request; larger changes start with an issue. Report security problems privately, as described in [SECURITY.md](SECURITY.md), not in a public issue. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE).

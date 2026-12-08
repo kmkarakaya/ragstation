@@ -81,10 +81,12 @@ Implemented in [src/http/adminAuth.ts](src/http/adminAuth.ts), users in [src/adm
 | How clients/AI agents should integrate | `docs/building_with_ai.md` |
 | A file format, how files are read or chunked | `src/ingestion/formats.ts` (registry) and `docs/user_api_endpoints.md` (location fields); bump `INDEX_FORMAT_VERSION`; run `npm run eval` |
 | A planned feature shipped or agreed | `docs/roadmap.md`; user-visible changes also in `CHANGELOG.md` and the README's **Features** list |
+| How to contribute, PR/issue templates, review rules | `CONTRIBUTING.md`, `.github/` |
 
 - API: [docs/README.md](docs/README.md), [docs/user_api_endpoints.md](docs/user_api_endpoints.md), [docs/admin_api_endpoints.md](docs/admin_api_endpoints.md), [docs/http_workflows.md](docs/http_workflows.md), [docs/openapi.yaml](docs/openapi.yaml).
 - Architecture rationale: [docs/architecture.md](docs/architecture.md). Planned features: [docs/roadmap.md](docs/roadmap.md) (keep it current when a planned feature ships or a new one is agreed).
 - Releases: [CHANGELOG.md](CHANGELOG.md), license Apache-2.0 ([LICENSE](LICENSE)). How a release is made (version numbers, steps, what CI does, fixing a bad tag): [RELEASING.md](RELEASING.md). Tag only after the user's yes.
+- Contributing: every change, the maintainer's and agents' too, comes from a branch as a pull request and is squash-merged once the required check `ci-ok` is green; no direct pushes to `main`. [CONTRIBUTING.md](CONTRIBUTING.md) is the human summary of these rules; update it when a rule here changes.
 - **Knowledge graph**: see [AGENTS.md](AGENTS.md). For codebase questions run `graphify query "<question>"` (also `graphify path` / `graphify explain`) when `graphify-out/graph.json` exists, instead of broad grep.
 
 ## After changing code
