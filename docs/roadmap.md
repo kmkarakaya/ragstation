@@ -30,7 +30,7 @@ What we plan to build next, roughly in order of priority. There are no dates: a 
 
 ## Project health
 
-- Keep dependencies up to date (`npm audit`) and the CI actions current.
+- Review Dependabot's weekly update pull requests (npm, CI actions, Docker); the major upgrades zod 4 and Tailwind CSS 4 each need their own change.
 - Add a linter to the CI checks.
 - A "Known limitations" section in the README.
 
