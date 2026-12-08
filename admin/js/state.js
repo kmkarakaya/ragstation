@@ -48,7 +48,7 @@ export let state = {
     dashboardReady: false,
     currentView: "collections",
     activeTab: "ready",
-    files: { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [] },
+    files: { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null },
     // "Use in your app" tab: the collection's access keys and the generated code (GET .../access-keys, .../snippets).
     useInApp: { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "" },
     embeddingServices: emptyEmbeddingServicesState(),
@@ -399,6 +399,7 @@ export const elements = {
     filesDropHint: document.getElementById("filesDropHint"),
     filesInput: document.getElementById("filesInput"),
     filesUploadStatus: document.getElementById("filesUploadStatus"),
+    filesUploadProgress: document.getElementById("filesUploadProgress"),
     filesRejected: document.getElementById("filesRejected"),
     filesList: document.getElementById("filesList"),
     toastContainer: document.getElementById("toastContainer"),
