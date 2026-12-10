@@ -1,3 +1,11 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/*
+ * Source of admin/tailwind.css (npm run build:admin-css, committed; CI fails when it is stale).
+ * The panel used the Tailwind v3 CDN before; this builds the same classes locally so it works offline.
+ * Tailwind v4 is configured in CSS, not in a JS config file: the v3 config's content globs are the
+ * @source rules below.
+ */
+@import "tailwindcss" source(none);
+
+/* The files the v3 config scanned, and nothing else, so the build only sees the panel. */
+@source "./index.html";
+@source "./js/**/*.js";

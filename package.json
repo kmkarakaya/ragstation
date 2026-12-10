@@ -19,7 +19,7 @@
     "typecheck:test": "tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "test:load": "tsx scripts/loadTest.ts",
     "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
-    "build:admin-css": "tailwindcss -c admin/tailwind.config.cjs -i admin/tailwind.input.css -o admin/tailwind.css --minify"
+    "build:admin-css": "tailwindcss -i admin/tailwind.input.css -o admin/tailwind.css --minify"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
@@ -46,13 +46,14 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
     "@types/better-sqlite3": "^7.6.13",
     "@types/d3-dsv": "^3.0.7",
     "@types/express": "^5.0.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.19.4",
     "@types/turndown": "^5.0.6",
-    "tailwindcss": "^3.4.19",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.0.0",
     "yaml": "^2.9.1"
