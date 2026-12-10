@@ -698,6 +698,32 @@ describe("admin panel static contract", () => {
     assert.ok(layeredSelectors(css).includes(".auth-shell"), ".auth-shell must stay in @layer admin so .hidden hides the sign-in screen");
   });
 
+  it("keeps the keyboard focus ring: a control only cancels it with the prefixed utility", async () => {
+    const [css, html, js] = await Promise.all([
+      readAdminFile("admin.css"),
+      readAdminFile("index.html"),
+      readAdminScripts(),
+    ]);
+
+    // admin.css draws a 2px indigo ring on keyboard focus. A utility of @layer utilities beats a rule
+    // of @layer admin whatever its specificity, so the unprefixed `outline-none` cancels that ring for
+    // good, while `focus:outline-none` cancels it only while the control is focused. On v3 the element
+    // selector of admin.css (input:focus-visible, 0,1,1) still outranked `.outline-none` (0,1,0), so a
+    // control carrying the bare class showed the ring; #pgQuestion, #editDisplayName and
+    // #editDescription lost it when their classes moved into the layer.
+    assert.match(css, /input:focus-visible/, "admin.css still draws the focus ring");
+    for (const id of ["pgQuestion", "editDisplayName", "editDescription"]) {
+      assert.ok(new RegExp(`id="${id}"[^>]*focus:ring-2`).test(html), `${id} keeps its focus styling`);
+    }
+
+    const bare = (classAttribute: string) => classAttribute.split(/\s+/).filter((token) => token === "outline-none");
+    for (const match of html.matchAll(/class="([^"]*)"/g)) {
+      assert.deepEqual(bare(match[1]), [], `"${match[1]}" uses outline-none: it cancels the focus ring of admin.css, use focus:outline-none`);
+    }
+    // The class lists the scripts build follow the same rule.
+    assert.ok(!/(^|[\s"'`])outline-none(?![\w-])/.test(js), "a script builds a class list with the unprefixed outline-none");
+  });
+
   it("contains the planned playground and job monitor controls", async () => {
     const html = await readAdminFile("index.html");
     const js = await readAdminScripts();
