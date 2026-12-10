@@ -139,8 +139,10 @@
     }
 
     /* --- Accessibility: Focus states --- */
-    /* A control that asks for no outline (focus:outline-none, outline-none) keeps it: the utility
-       wins over these, as it did on v3 where tailwind.css came after this file. */
+    /* A control may only cancel the ring in the state the ring is meant for, with the prefixed
+       utility (`focus:outline-none`, 0,2,0). The unprefixed `outline-none` must not be used on a
+       control: it is a utility like any other and wins over this layer, while on v3 the element
+       selector below (0,1,1) still outranked it, so the ring showed on keyboard focus. */
     *:focus-visible {
         outline: 2px solid #4f46e5;
         outline-offset: 2px;
