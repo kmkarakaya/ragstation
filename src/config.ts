@@ -155,7 +155,7 @@ export type SettingValues = typeof SETTING_DEFAULTS;
 /** The machine settings from the environment, and every panel setting at its default. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()) {
   const chromaUrl = envValue(env, MACHINE_ENV.chromaUrl) ?? "http://localhost:8000";
-  if (!z.string().url().safeParse(chromaUrl).success) {
+  if (!z.url().safeParse(chromaUrl).success) {
     throw new Error(`Invalid ${MACHINE_ENV.chromaUrl}: expected a URL such as http://localhost:8000, got "${chromaUrl}".`);
   }
   const defaults = SETTING_DEFAULTS;

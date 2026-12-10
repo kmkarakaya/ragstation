@@ -27,7 +27,8 @@ export type ServiceConnectionModels = {
   error?: string;
 };
 
-export const httpUrlSchema = z.string().trim().url().refine(
+// z.url() ignores surrounding whitespace when it validates, so the trim() here only cleans the stored value.
+export const httpUrlSchema = z.url().trim().refine(
   (value) => /^https?:\/\//i.test(value),
   "Use an http:// or https:// URL, for example http://host.docker.internal:11434/v1.",
 ).transform((value) => value.replace(/\/+$/, ""));
