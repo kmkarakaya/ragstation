@@ -7,7 +7,7 @@ import { elements, state } from "../state.js";
 // Users (admins): who may sign in and with which role. A client of GET/POST/PATCH/DELETE /v1/admin/users: the roles
 // and what each may do, and the password and username rules, come from the API.
 
-const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-sm";
+const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-xs";
 const CARD_TITLE = "text-sm font-bold uppercase text-slate-500";
 const INPUT = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none";
 
@@ -106,7 +106,7 @@ export function renderUsers() {
     password.autocomplete = "new-password";
     const role = roleSelect(data.roles, "viewer");
     role.className = INPUT;
-    const submit = createEl("button", "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700", "Add user");
+    const submit = createEl("button", "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700", "Add user");
     submit.type = "submit";
     form.append(field("Username", username), field("Password", password), field("Role", role), submit);
     form.addEventListener("submit", (event) => {

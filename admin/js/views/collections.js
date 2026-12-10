@@ -121,7 +121,7 @@ export function renderCollections() {
     }
 
     state.collections.forEach((collection) => {
-        const card = createEl("button", "group relative rounded-lg border border-slate-200 bg-white p-6 text-left shadow-sm transition-all hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600");
+        const card = createEl("button", "group relative rounded-lg border border-slate-200 bg-white p-6 text-left shadow-xs transition-all hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600");
         card.type = "button";
         card.addEventListener("click", () => openInspector(collection.id));
 
@@ -147,7 +147,7 @@ export function renderCollections() {
 
 /** No collections yet: what is ready, what is optional, and the first step (from GET /ready). */
 export function renderGettingStarted() {
-    const box = createEl("section", "col-span-full rounded-xl border border-slate-200 bg-white p-6 shadow-sm");
+    const box = createEl("section", "col-span-full rounded-xl border border-slate-200 bg-white p-6 shadow-xs");
     box.appendChild(createEl("h3", "text-lg font-semibold text-slate-800", "Get started"));
     box.appendChild(createEl("p", "mt-1 text-sm text-slate-600", "A collection is a set of documents you can search (Retrieve) and ask questions about (Query)."));
 
@@ -188,7 +188,7 @@ export function renderGettingStarted() {
     box.appendChild(list);
 
     if (canAdminAction("createCollection")) {
-        const create = createEl("button", "mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700", "New collection");
+        const create = createEl("button", "mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700", "New collection");
         create.type = "button";
         create.addEventListener("click", () => { location.hash = "#/collections/new"; });
         box.appendChild(create);

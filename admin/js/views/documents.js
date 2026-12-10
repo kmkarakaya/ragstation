@@ -129,7 +129,7 @@ function renderFolderIndexStatus(folderIndex, fileCount) {
         const canReindex = canAdminAction("reindexCollection");
         const button = createButton(
             "Re-index now",
-            "shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed",
+            "shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs disabled:opacity-50 disabled:cursor-not-allowed",
             // Reload the list afterwards, so the line shows the job at once instead of at the next refresh.
             () => reindexCollection().then(() => loadCollectionFiles({ quiet: true })),
             canReindex ? {} : { title: "Your role cannot re-index collections." },
