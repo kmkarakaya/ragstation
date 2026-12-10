@@ -57,7 +57,9 @@ It prints a new random password once and signs that user out. Change it after si
 
 ## Sign-in throttling
 
-10 failed sign-ins for one client and username block that pair for 15 minutes: `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. Parallel attempts count too.
+10 failed sign-ins for one client and username block that pair for 15 minutes: `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. 100 failed sign-ins from one client over all names block that client for 15 minutes too (guessing many names from one address); the check comes before the password is hashed, so a blocked client costs no hashing, and a right password does not reset this count. Parallel attempts count too.
+
+Changing one's own password asks for the current one: 10 wrong current passwords for one user block further attempts for 15 minutes (`429 RATE_LIMIT_EXCEEDED` with `Retry-After`, even with the right password); a successful change clears the count.
 
 Known limit: the client is told apart by its IP address. Behind a reverse proxy (HTTPS, a domain) every request comes from the proxy's address, so 10 wrong passwords for a name from anywhere block that name for everyone for 15 minutes. Set [`RAG_TRUST_PROXY`](./configuration.md#behind-a-reverse-proxy) in `.env` so the server reads each client's own address from `X-Forwarded-For`; the lockout then counts per real client. Without it (or if the proxy does not pass the header), keep admin names that are hard to guess (not `admin`), and limit who can reach `/admin` at the proxy if you can. An unknown username takes as long to answer as a wrong password (so names cannot be probed by timing), and password hashing is asynchronous, so a sign-in does not block other requests.
 

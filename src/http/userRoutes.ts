@@ -171,10 +171,13 @@ export function registerUserRoutes(router: Router, deps: { users: AdminUserStore
     try {
       const input = parse(passwordChangeSchema, req.body, "Send { currentPassword, newPassword }.");
       const current = session(res);
+      // Counted before the current password is checked (429 after too many wrong ones); cleared once it was right.
+      adminAuth.takePasswordChangeAttempt(current.username);
       const user = await users.getAdminUser(current.username);
       if (!user || !(await verifyPasswordHash(input.currentPassword, user.passwordHash).catch(() => false))) {
         throw new HttpError(403, "PASSWORD_INVALID", "The current password is not right.");
       }
+      adminAuth.clearPasswordChangeFailures(current.username);
       const updated = await users.updateAdminUser(user.tenantId, user.username, { passwordHash: await hashPassword(input.newPassword) });
       // Every other session of this user ends; this one continues with a new session.
       adminAuth.endUserSessions(updated.username);
@@ -183,6 +186,10 @@ export function registerUserRoutes(router: Router, deps: { users: AdminUserStore
       res.setHeader("Cache-Control", "no-store");
       res.json(sessionResponse(fresh));
     } catch (error) {
+      if (error instanceof HttpError && error.statusCode === 429) {
+        const retryAfterMs = Number((error.details as { retryAfterMs?: number } | undefined)?.retryAfterMs ?? 60_000);
+        res.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+      }
       next(toHttpError(error));
     }
   });

@@ -435,8 +435,8 @@ paths:
       summary: Create an admin session cookie with username and password
       description: >-
         401 UNAUTHORIZED for a wrong name or password (an unknown name takes as long as a wrong password).
-        429 RATE_LIMIT_EXCEEDED with Retry-After after 10 failed sign-ins for the same client and username
-        (15 minutes).
+        429 RATE_LIMIT_EXCEEDED with Retry-After after 10 failed sign-ins for the same client and username,
+        or 100 from the same client over all names (15 minutes).
       requestBody:
         required: true
         content:
@@ -744,7 +744,8 @@ paths:
       operationId: changeOwnPassword
       summary: Change the signed-in user's own password (read capability; action token)
       description: >-
-        Ends the user's other sessions and renews this one (a new cookie is set).
+        Ends the user's other sessions and renews this one (a new cookie is set). 429 RATE_LIMIT_EXCEEDED with
+        Retry-After after 10 wrong current passwords for the user (15 minutes; a successful change clears the count).
       security:
         - AdminSessionCookie: []
       parameters:
@@ -773,6 +774,12 @@ paths:
           $ref: "#/components/responses/ApiError"
         "403":
           description: PASSWORD_INVALID (the current password is wrong) or FORBIDDEN (action token)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "429":
+          description: RATE_LIMIT_EXCEEDED (too many wrong current passwords; Retry-After)
           content:
             application/json:
               schema:
