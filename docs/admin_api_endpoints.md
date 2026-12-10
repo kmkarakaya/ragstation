@@ -234,7 +234,7 @@ Returns `{ authenticated, session, capabilities }`:
 
 ### `POST /v1/admin/auth/login`
 
-Authenticates an admin user and sets the session cookie. Returns `{ session, capabilities }` (same fields as `GET /v1/admin/auth/session`). `401 UNAUTHORIZED` for a wrong name or password (an unknown name takes as long as a wrong password); `429 RATE_LIMIT_EXCEEDED` with `Retry-After` after 10 failed attempts for the same client and username (15 minutes).
+Authenticates an admin user and sets the session cookie. Returns `{ session, capabilities }` (same fields as `GET /v1/admin/auth/session`). `401 UNAUTHORIZED` for a wrong name or password (an unknown name takes as long as a wrong password); `429 RATE_LIMIT_EXCEEDED` with `Retry-After` after 10 failed attempts for the same client and username, or 100 from the same client over all names (15 minutes).
 
 Request body:
 
@@ -323,7 +323,7 @@ Capability: `manageUsers`, action token → `204`. The user's sessions end at on
 
 ### `PUT /v1/admin/account/password`
 
-Every signed-in user changes their own password. Capability: `read`, action token. `{ "currentPassword": "...", "newPassword": "..." }` → `200 { session, capabilities }`: the user's other sessions end and this one is renewed (new cookie). `403 PASSWORD_INVALID` when the current password is wrong; `400` when the new one breaks the rule.
+Every signed-in user changes their own password. Capability: `read`, action token. `{ "currentPassword": "...", "newPassword": "..." }` → `200 { session, capabilities }`: the user's other sessions end and this one is renewed (new cookie). `403 PASSWORD_INVALID` when the current password is wrong; `400` when the new one breaks the rule; `429 RATE_LIMIT_EXCEEDED` with `Retry-After` after 10 wrong current passwords for the user (15 minutes; a successful change clears the count).
 
 These operations are written to the audit log: `admin_setup`, `user_create`, `user_update`, `user_delete`, `password_change` (never with passwords).
 
@@ -1601,7 +1601,7 @@ Rules:
 | `EMBEDDING_PROVIDER_NOT_CONFIGURED` | `422` | Create: `openai-compatible` was chosen without a service and the tenant has no embedding service yet; create or reindex: the collection's embedding service was removed |
 | `EMBEDDING_PROVIDER_UNREACHABLE` | `503` | Create or reindex preflight could not reach the embedding service or the API key was rejected; see `details.embeddingBaseUrl` |
 | `ROUTE_NOT_FOUND` | `404` | Job lookup failed tenant scoping or the route is wrong |
-| `RATE_LIMIT_EXCEEDED` | `429` | Reindex limit was hit, too many failed sign-ins (`Retry-After`), or a setup attempt within a second of a wrong setup code |
+| `RATE_LIMIT_EXCEEDED` | `429` | Reindex limit was hit, too many failed sign-ins or wrong current passwords (`Retry-After`), or a setup attempt within a second of a wrong setup code |
 | `SETUP_DONE` | `409` | `POST /setup`: a user exists already |
 | `SETUP_CODE_INVALID` | `403` | `POST /setup`: the setup code is wrong |
 | `USER_EXISTS` | `409` | `POST /users`: the username is taken |

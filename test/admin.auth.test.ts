@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createApp } from "../src/app.js";
 import { createSqliteCollectionRegistry, type SqliteRegistry } from "../src/collections/sqliteRegistry.js";
-import { createAdminAuthService, createSetupCode, hasAdminCapability, type AdminAuthService } from "../src/http/adminAuth.js";
+import { createAdminAuthService, createSetupCode, hasAdminCapability, matchAdminRoute, normalizePath, type AdminAuthService } from "../src/http/adminAuth.js";
 import { hashPassword } from "../src/admin/passwordHash.js";
 import { resetAdminPassword } from "../src/admin/resetPassword.js";
 import { normalizeUsername } from "../src/admin/users.js";
@@ -83,6 +83,46 @@ describe("admin auth service", () => {
     assert.ok(await auth.login("admin", TEST_PASSWORD, "someone-else"));
   });
 
+  it("throttles a client over all names, before any password is hashed, and a right password does not reset it", async () => {
+    const { auth } = await setup([{ username: "admin", role: "admin" }]);
+    // 100 failures with 100 different (unknown) names from one client: no single name is near its own limit.
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => auth.login(`guess${i}`, "wrong-password-1", "scanner")));
+    assert.ok(results.every((result) => result === null));
+    // Now even the right password of a real user is refused, with a wait and without hashing it.
+    await assert.rejects(auth.login("admin", TEST_PASSWORD, "scanner"), (error: any) => (
+      error.statusCode === 429 && error.code === "RATE_LIMIT_EXCEEDED" && error.details.retryAfterMs > 0 && /from this client/.test(error.message)
+    ));
+    // Another client is unaffected.
+    assert.ok(await auth.login("admin", TEST_PASSWORD, "someone-else"));
+
+    // Right passwords give back their own attempt only: 99 failures, then any number of successes, then one more failure passes, the next is refused.
+    await Promise.all(Array.from({ length: 99 }, (_, i) => auth.login(`guess${i}`, "p", "careful")));
+    for (let i = 0; i < 3; i += 1) assert.ok(await auth.login("admin", TEST_PASSWORD, "careful"));
+    assert.equal(await auth.login("guess-last", "p", "careful"), null);
+    await assert.rejects(auth.login("admin", TEST_PASSWORD, "careful"), (error: any) => error.statusCode === 429);
+  });
+
+  it("lets the client-wide limit expire with its window", async () => {
+    let nowMs = 1_000_000;
+    const { auth } = await setup([{ username: "admin", role: "admin" }], () => nowMs);
+    await Promise.all(Array.from({ length: 100 }, (_, i) => auth.login(`guess${i}`, "p", "scanner")));
+    await assert.rejects(auth.login("admin", TEST_PASSWORD, "scanner"), (error: any) => error.statusCode === 429);
+    nowMs += 15 * 60 * 1000;
+    assert.ok(await auth.login("admin", TEST_PASSWORD, "scanner"));
+  });
+
+  it("throttles wrong current passwords per user and clears them on a right one", async () => {
+    let nowMs = 1_000_000;
+    const { auth } = await setup([{ username: "admin", role: "admin" }, { username: "ops", role: "operator" }], () => nowMs);
+    for (let i = 0; i < 9; i += 1) auth.takePasswordChangeAttempt("admin");
+    auth.clearPasswordChangeFailures("admin");
+    for (let i = 0; i < 10; i += 1) auth.takePasswordChangeAttempt("admin");
+    assert.throws(() => auth.takePasswordChangeAttempt("admin"), (error: any) => error.statusCode === 429 && error.details.retryAfterMs > 0);
+    auth.takePasswordChangeAttempt("ops");
+    nowMs += 15 * 60 * 1000;
+    auth.takePasswordChangeAttempt("admin");
+  });
+
   it("throttles parallel guesses too, keeps names no user can have bounded, and treats a re-created user as a new one", async () => {
     const { registry, auth } = await setup([{ username: "admin", role: "admin" }, { username: "ops", role: "operator" }]);
     // 50 wrong guesses at once from one client: only the first 10 are tried, the rest wait.
@@ -158,6 +198,22 @@ describe("admin auth service", () => {
     const expired = tokenFor();
     nowMs += 5 * 60 * 1000 + 1;
     assert.equal(code(invokeMiddleware(auth.requireActionTokenFor(path), { method: "POST", path, token: expired, session: sessionA })), "FORBIDDEN");
+  });
+
+  it("trims trailing slashes in linear time and never returns an empty path", () => {
+    assert.equal(normalizePath("/v1/admin/x///"), "/v1/admin/x");
+    assert.equal(normalizePath("/v1/admin/x"), "/v1/admin/x");
+    assert.equal(normalizePath("  /v1/admin/x/ "), "/v1/admin/x");
+    assert.equal(normalizePath("///"), "/");
+    assert.equal(normalizePath("/"), "/");
+    assert.equal(normalizePath(""), "/");
+    assert.equal(normalizePath("/".repeat(100_000) + "x"), "/".repeat(100_000) + "x", "only trailing slashes go");
+
+    const started = performance.now();
+    assert.equal(normalizePath("/v1/admin/x" + "/".repeat(100_000)), "/v1/admin/x");
+    assert.equal(normalizePath("/".repeat(100_000)), "/");
+    assert.ok(performance.now() - started < 50, "100 000 trailing slashes are trimmed fast");
+    assert.deepEqual(matchAdminRoute("PUT", "/v1/admin/account/password///"), { capability: "read", actionTokenRequired: true });
   });
 
   it("makes setup codes that are hard to guess and easy to type", () => {
@@ -337,6 +393,26 @@ describe("setup, users and the admin surface over HTTP", () => {
     assert.equal((await call("GET", "/v1/admin/auth/session", undefined, { cookie: second })).status, 401);
     assert.equal((await call("GET", "/v1/admin/auth/session", undefined, { cookie: first })).status, 401);
     assert.equal((await call("POST", "/v1/admin/auth/login", { username: "admin", password: "new-password-123" })).status, 200);
+  });
+
+  it("answers 429 with Retry-After after 10 wrong current passwords, and a right one starts the count again", async () => {
+    const reg = await start();
+    await seedAdminUsers(reg, [{ username: "admin", role: "admin" }]);
+    let cookie = cookieOf(await call("POST", "/v1/admin/auth/login", { username: "admin", password: TEST_PASSWORD }));
+    const change = (currentPassword: string, newPassword: string) => mutate(cookie, "PUT", "/v1/admin/account/password", { currentPassword, newPassword });
+
+    for (let i = 0; i < 9; i += 1) assert.equal((await change("not-it-at-all", "new-password-123")).status, 403);
+    // A right current password clears the count (the password changes, this session continues).
+    const changed = await change(TEST_PASSWORD, "new-password-123");
+    assert.equal(changed.status, 200);
+    cookie = cookieOf(changed);
+
+    for (let i = 0; i < 10; i += 1) assert.equal((await change("not-it-at-all", "newer-password-123")).status, 403);
+    const blocked = await change("new-password-123", "newer-password-123");
+    assert.equal(blocked.status, 429, "even the right password waits");
+    assert.equal(blocked.body.code, "RATE_LIMIT_EXCEEDED");
+    assert.match(blocked.body.message, /Too many wrong current passwords/);
+    assert.ok(Number(blocked.headers.get("retry-after")) > 0);
   });
 
   it("protects the admin surface without affecting public routes", async () => {
