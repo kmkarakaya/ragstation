@@ -8,12 +8,21 @@
     <link rel="apple-touch-icon" href="/admin/brand/icon-app-128.png">
     <link rel="stylesheet" href="/admin/admin.css">
     <style>
-        .nav-item.active {
-            background-color: rgba(255, 255, 255, 0.1);
-            border-left: 4px solid white;
+        /* Same layer as admin.css (its @layer statement comes first): a utility such as
+           hover:bg-slate-800 wins over the active nav item, as it did when this was unlayered on v3. */
+        @layer admin {
+            .nav-item.active {
+                background-color: rgba(255, 255, 255, 0.1);
+                border-left: 4px solid white;
+            }
         }
     </style>
-    <!-- Last, like the Tailwind CDN script injected it before: utilities such as .hidden win over admin.css. -->
+    <!--
+        Built Tailwind CSS, last as the CDN script was before. It puts its utilities in @layer
+        utilities and admin.css puts its own rules in @layer admin, which is ordered before them, so
+        a utility wins over the panel's CSS (.hidden hides an element even where admin.css sets
+        display: flex). Only the id overrides at the end of admin.css stay outside every layer.
+    -->
     <link rel="stylesheet" href="/admin/tailwind.css">
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans min-h-screen overflow-hidden">
