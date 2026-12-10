@@ -4,6 +4,13 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## 0.10.2 (2026-12-10)
+
+Security updates, no action after updating.
+
+- **Security updates of libraries.** Libraries that RAGStation's own libraries use are updated to versions that fix known vulnerabilities: axios, body-parser, follow-redirects, form-data, handlebars, js-yaml, proxy-addr, qs, uuid and ws; the development tools tsx and esbuild too. Nothing changes in behaviour, the API or settings.
+- **For contributors.** The repository has a contribution guide ([CONTRIBUTING.md](CONTRIBUTING.md)), a security policy ([SECURITY.md](SECURITY.md): report vulnerabilities privately), a code of conduct, and issue and pull request templates. Every change, the maintainer's too, comes as a pull request and is merged once the check `ci-ok` is green (unit, acceptance and integration tests and a Docker build).
+
 ## 0.10.1 (2026-12-06)
 
 Two small fixes, no action after updating.
