@@ -7,6 +7,49 @@ async function readAdminFile(fileName: string): Promise<string> {
   return fs.readFile(path.resolve(process.cwd(), "admin", fileName), "utf8");
 }
 
+/**
+ * The selectors of a stylesheet, with the rules that sit inside `@layer admin { … }` (or inside a
+ * block that does) kept apart from the ones outside every layer. At-rules such as @media and
+ * @keyframes are walked through, not reported.
+ */
+function layerMap(css: string): { layered: string[]; unlayered: string[] } {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const layered: string[] = [];
+  const unlayered: string[] = [];
+  const stack: { name: string; inKeyframes: boolean; layered: boolean }[] = [];
+  let prelude = "";
+  for (const char of clean) {
+    if (char === "{") {
+      const name = prelude.trim().replace(/\s+/g, " ");
+      prelude = "";
+      const entry = {
+        name,
+        inKeyframes: stack.some((open) => open.inKeyframes) || /^@keyframes\b/.test(name),
+        layered: stack.some((open) => open.layered) || /^@layer\s+admin\b/.test(name),
+      };
+      stack.push(entry);
+      if (!entry.name.startsWith("@") && !entry.inKeyframes) (entry.layered ? layered : unlayered).push(entry.name);
+    } else if (char === "}") {
+      stack.pop();
+    } else if (char === ";") {
+      prelude = ""; // an at-rule statement, e.g. `@layer theme, base, components, admin;`
+    } else {
+      prelude += char;
+    }
+  }
+  return { layered, unlayered };
+}
+
+/** The selectors a stylesheet leaves outside `@layer admin`, i.e. the ones that beat any utility. */
+function rulesOutsideLayer(css: string): string[] {
+  return layerMap(css).unlayered;
+}
+
+/** The selectors a stylesheet keeps inside `@layer admin`, i.e. the ones a utility may override. */
+function layeredSelectors(css: string): string[] {
+  return layerMap(css).layered;
+}
+
 /** Every panel script (admin/js/**), joined, so the contract checks see the whole client. */
 async function readAdminScripts(): Promise<string> {
   const root = path.resolve(process.cwd(), "admin", "js");
@@ -619,11 +662,40 @@ describe("admin panel static contract", () => {
     const html = await readAdminFile("index.html");
     assert.ok(!html.includes("cdn.tailwindcss.com"));
     assert.ok(html.includes('<link rel="stylesheet" href="/admin/tailwind.css">'));
-    // Tailwind must load after admin.css (as the CDN injected it), or admin.css rules beat utilities like .hidden.
+    // Both stylesheets are linked (admin.css first, as the CDN script was injected last); which one
+    // wins is decided by the cascade layers, see the next test, not by this order.
     assert.ok(html.indexOf('href="/admin/tailwind.css"') > html.indexOf('href="/admin/admin.css"'));
     assert.ok(html.includes('<script type="module" src="/admin/js/main.js"></script>'));
     const css = await readAdminFile("tailwind.css");
     assert.ok(css.includes(".translate-x-full"), "admin/tailwind.css is built (npm run build:admin-css)");
+  });
+
+  it("puts the panel's own CSS in a layer Tailwind orders before its utilities, so .hidden still hides", async () => {
+    const [css, html, built] = await Promise.all([
+      readAdminFile("admin.css"),
+      readAdminFile("index.html"),
+      readAdminFile("tailwind.css"),
+    ]);
+
+    // Tailwind v4 generates everything inside @layer theme, base, components, utilities, and a rule
+    // outside every layer beats a layered one whatever its specificity. admin.css therefore declares
+    // the layer order and keeps its rules in `admin`, which sits after Tailwind's own layers and
+    // before the utilities: there a utility wins as it did on v3, by source order and specificity.
+    assert.match(css, /@layer theme, base, components, admin;/, "admin.css declares the layer order");
+    assert.ok(built.includes("@layer utilities{"), "the built Tailwind CSS puts its utilities in a layer");
+    assert.ok(html.includes("@layer admin"), "the panel's inline <style> joins the same layer");
+
+    // Everything the utilities may override is in the layer. Only the overrides that have to win over
+    // a utility on the same element stay outside it, and those are id or body overrides: an id
+    // already outranked every utility on v3, so leaving it unlayered changes nothing.
+    const rules = rulesOutsideLayer(css);
+    assert.ok(rules.length > 0, "there are overrides outside the layer");
+    for (const selector of rules) {
+      assert.match(selector, /#[\w-]+|\bbody\b/, `"${selector}" must be in @layer admin: a utility it competes with has to win, as on v3`);
+    }
+    // The case that broke: `.auth-shell` sets display, and admin/js/auth.js hides the sign-in screen
+    // by adding `hidden`. Outside the layer that display beat `.hidden` and the screen stayed up.
+    assert.ok(layeredSelectors(css).includes(".auth-shell"), ".auth-shell must stay in @layer admin so .hidden hides the sign-in screen");
   });
 
   it("contains the planned playground and job monitor controls", async () => {
