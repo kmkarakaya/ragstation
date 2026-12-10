@@ -46,7 +46,7 @@ Run these and fix what fails:
 [CLAUDE.md](CLAUDE.md) has the full rules and conventions. They are written for AI agents, but humans follow them too. The short version:
 
 - Relative imports in TypeScript end in `.js` (ESM with NodeNext).
-- Request bodies and config are checked with zod `.strict()` schemas.
+- Request bodies and config are checked with zod 4 strict schemas (`z.strictObject({...})`, `z.url()`).
 - Errors are `HttpError` (or `RagQueryError`). A new error code is added to the `ApiErrorCode` union.
 - Every registry query is scoped to the tenant.
 - `.env` is for machine settings only (port, paths). Everything else is a setting in the admin panel. Do not add environment variables for anything else.

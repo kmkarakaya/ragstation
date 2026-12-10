@@ -230,14 +230,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   }
   const adminUsers = isAdminUserStore(deps.registry) ? deps.registry : NO_ADMIN_USERS;
   const adminAuth: AdminAuthService = deps.adminAuth ?? createAdminAuthService({ users: adminUsers });
-  const adminLoginSchema = z.object({
+  const adminLoginSchema = z.strictObject({
     username: z.string().trim().min(1).max(64),
     password: z.string().min(1).max(256),
-  }).strict();
-  const adminActionTokenSchema = z.object({
+  });
+  const adminActionTokenSchema = z.strictObject({
     method: z.string().trim().min(1),
     path: z.string().trim().min(1),
-  }).strict();
+  });
 
   const requireRegistry = (req: Request, _res: Response, next: NextFunction) => {
     if (!deps.registry) {
@@ -1510,9 +1510,9 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     }
   });
 
-  const reindexBodySchema = z.object({
+  const reindexBodySchema = z.strictObject({
     mode: z.enum(["auto", "full"]).optional(),
-  }).strict();
+  });
 
   router.post("/collections/:collectionId/reindex", requireRegistry, requireJobRunner, async (req, res, next) => {
     try {

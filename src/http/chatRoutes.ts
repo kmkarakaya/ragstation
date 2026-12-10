@@ -38,15 +38,15 @@ export type ChatRouteDeps = {
   };
 };
 
-const chatSettingsSchema = z.object({
+const chatSettingsSchema = z.strictObject({
   /** A chat service id (added in the admin panel or with POST /v1/admin/chat-services). */
   serviceId: z.string().trim().min(1),
   model: z.string().trim().min(1).max(200),
-}).strict();
+});
 
-const systemPromptSchema = z.object({
+const systemPromptSchema = z.strictObject({
   systemPrompt: z.string().trim().min(1).max(MAX_SYSTEM_PROMPT_CHARS),
-}).strict();
+});
 
 export function registerChatRoutes(
   router: Router,

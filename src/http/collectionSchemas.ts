@@ -28,7 +28,7 @@ const keywordWeightSchema = z.number().min(KEYWORD_WEIGHT_MIN).max(KEYWORD_WEIGH
 /** Neighbouring passages (query time only): passages on each side of a passage found; null = the default window. */
 const neighbourWindowSchema = z.number().int().min(NEIGHBOUR_WINDOW_MIN).max(NEIGHBOUR_WINDOW_MAX);
 
-export const collectionCreateSchema = z.object({
+export const collectionCreateSchema = z.strictObject({
   displayName: z.string().trim().min(1),
   description: z.string().optional(),
   distanceMetric: z.enum(["l2", "cosine", "ip"]).optional(),
@@ -50,9 +50,9 @@ export const collectionCreateSchema = z.object({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
-}).strict();
+});
 
-export const collectionUpdateSchema = z.object({
+export const collectionUpdateSchema = z.strictObject({
   displayName: z.string().trim().min(1).optional(),
   description: z.string().nullable().optional(),
   distanceMetric: z.enum(["l2", "cosine", "ip"]).optional(),
@@ -74,4 +74,4 @@ export const collectionUpdateSchema = z.object({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
-}).strict();
+});
