@@ -45,6 +45,13 @@ describe("machine settings (.env) and the defaults", () => {
     assert.throws(() => loadConfig({ RAG_CHROMA_URL: "chroma" }), /Invalid RAG_CHROMA_URL/);
   });
 
+  it("accepts Docker and local host names in RAG_CHROMA_URL", () => {
+    for (const url of ["http://chroma:8000", "http://localhost:8000", "http://host.docker.internal:11434/v1"]) {
+      assert.equal(loadConfig({ RAG_CHROMA_URL: url }).chromaUrl, url);
+    }
+    assert.throws(() => loadConfig({ RAG_CHROMA_URL: "not a url" }), /Invalid RAG_CHROMA_URL/);
+  });
+
   it("built-in threads: 0 (the default) is automatic, half of the CPUs, 1 to 8", () => {
     assert.equal(resolveBuiltinThreads(0, 12), 6);
     assert.equal(resolveBuiltinThreads(0, 1), 1);

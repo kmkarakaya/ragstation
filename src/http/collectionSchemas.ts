@@ -16,8 +16,8 @@ const systemPromptSchema = z.string().trim().min(1).max(MAX_SYSTEM_PROMPT_CHARS)
 /** Optional reranker settings (query time only; null = off / default / no filter). */
 const rerankModelSchema = z.string().trim().refine(
   (model) => builtinRerankModelIds().includes(model),
-  // A function: the list includes models added at runtime (Retrieval models).
-  () => ({ message: `rerankModel must be one of: ${builtinRerankModelIds().join(", ")}.` }),
+  // Lazy (a function): the list includes models added at runtime (Retrieval models).
+  { error: () => `rerankModel must be one of: ${builtinRerankModelIds().join(", ")}.` },
 );
 const rerankCandidatesSchema = z.number().int().min(MIN_RERANK_CANDIDATES).max(MAX_RERANK_CANDIDATES);
 const rerankMinScoreSchema = z.number().min(0).max(1);

@@ -4,6 +4,12 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+Security update, no action after updating.
+
+- **Security update of the validation library.** zod (the library that validates requests and settings) moved to version 4, which fixes a known vulnerability (memory exhaustion when validating oversized lists). Validation errors (`400 INVALID_REQUEST_BODY`) keep `details.issues` with the field (`path`, or `key` for settings) and `message` for each problem, but the wording of messages and other issue fields follow zod 4 (example: "Invalid input: expected string, received undefined" instead of "Required"); clients should show the message and not parse it.
+
 ## 0.10.2 (2026-12-10)
 
 Security updates, no action after updating.

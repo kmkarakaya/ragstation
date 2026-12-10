@@ -119,7 +119,7 @@ Implementation in the repo:
 - The API composition is set up in [src/app.ts](../src/app.ts).
 - [src/server.ts](../src/server.ts) only does the bootstrap: the SQLite registry, the job runner, stale job recovery, due cleanup and the `listen` call.
 - The HTTP surface is split between [src/http/adminRouter.ts](../src/http/adminRouter.ts) and [src/http/ragRouter.ts](../src/http/ragRouter.ts).
-- Request bodies are validated with Zod.
+- Request bodies are validated with Zod 4.
 - After a successful validation, collection resolution, registry access and the RAG helpers are called.
 
 The job of this file in the backend architecture is kept within this boundary:

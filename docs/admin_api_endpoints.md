@@ -1612,7 +1612,7 @@ Rules:
 
 ## Structured Validation Errors
 
-- Zod-backed payload validation failures usually include `details.issues`.
+- Zod-backed payload validation failures usually include `details.issues` (what an issue contains: [Structured Validation Errors](user_api_endpoints.md#structured-validation-errors)).
 - Error responses may include `requestId`; log it and surface it in troubleshooting screens.
 
 ## Practical Frontend Rules
