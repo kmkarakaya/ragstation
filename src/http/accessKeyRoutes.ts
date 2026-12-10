@@ -50,17 +50,17 @@ const allowedOriginsSchema = z.array(z.string()).max(MAX_ALLOWED_ORIGINS).transf
 const nameSchema = z.string().trim().min(1).max(80);
 const maxRequestsSchema = z.number().int().min(0).max(MAX_KEY_REQUESTS_PER_MINUTE);
 
-const createSchema = z.object({
+const createSchema = z.strictObject({
   name: nameSchema,
   allowedOrigins: allowedOriginsSchema.optional(),
   maxRequestsPerMinute: maxRequestsSchema.optional(),
-}).strict();
+});
 
-const updateSchema = z.object({
+const updateSchema = z.strictObject({
   name: nameSchema.optional(),
   allowedOrigins: allowedOriginsSchema.optional(),
   maxRequestsPerMinute: maxRequestsSchema.optional(),
-}).strict();
+});
 
 export type AccessKeyRouteDeps = {
   registry: CollectionRegistry;

@@ -142,10 +142,10 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  const retrieveSchema = z.object({
+  const retrieveSchema = z.strictObject({
     question: z.string().trim().min(1),
     k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
-  }).strict();
+  });
 
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
   // Errors found before the work starts (body, access, readiness) are normal HTTP errors in both modes.
@@ -223,9 +223,9 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  const querySchema = z.object({
+  const querySchema = z.strictObject({
     question: z.string().trim().min(1),
-  }).strict();
+  });
 
   router.post("/collections/:collectionId/query", requireRegistry, async (req, res, next) => {
     const requestStartedAt = Date.now();

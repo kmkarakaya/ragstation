@@ -25,11 +25,11 @@ const usernameSchema = z.string().trim().min(1).max(64)
   .refine((value) => normalizeUsername(value) !== null, { message: `Username: ${USERNAME_RULE}.` });
 const roleSchema = z.enum(ADMIN_ROLES);
 
-const setupSchema = z.object({ setupCode: z.string().trim().min(1).max(64), username: usernameSchema, password: passwordSchema }).strict();
-const createUserSchema = z.object({ username: usernameSchema, password: passwordSchema, role: roleSchema }).strict();
-const updateUserSchema = z.object({ role: roleSchema.optional(), password: passwordSchema.optional() }).strict()
+const setupSchema = z.strictObject({ setupCode: z.string().trim().min(1).max(64), username: usernameSchema, password: passwordSchema });
+const createUserSchema = z.strictObject({ username: usernameSchema, password: passwordSchema, role: roleSchema });
+const updateUserSchema = z.strictObject({ role: roleSchema.optional(), password: passwordSchema.optional() })
   .refine((value) => value.role !== undefined || value.password !== undefined, { message: "Send role or password." });
-const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword: passwordSchema }).strict();
+const passwordChangeSchema = z.strictObject({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword: passwordSchema });
 
 function parse<T>(schema: z.ZodType<T, unknown>, body: unknown, message: string): T {
   const parsed = schema.safeParse(body ?? {});
