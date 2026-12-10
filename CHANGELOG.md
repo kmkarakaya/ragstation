@@ -4,7 +4,7 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
-## Unreleased
+## 0.10.3 (2026-12-10)
 
 Security update, no action after updating.
 
