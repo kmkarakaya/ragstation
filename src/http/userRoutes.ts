@@ -31,7 +31,7 @@ const updateUserSchema = z.object({ role: roleSchema.optional(), password: passw
   .refine((value) => value.role !== undefined || value.password !== undefined, { message: "Send role or password." });
 const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword: passwordSchema }).strict();
 
-function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown, message: string): T {
+function parse<T>(schema: z.ZodType<T, unknown>, body: unknown, message: string): T {
   const parsed = schema.safeParse(body ?? {});
   if (!parsed.success) {
     throw new HttpError(400, "INVALID_REQUEST_BODY", parsed.error.issues[0]?.message && parsed.error.issues.length === 1

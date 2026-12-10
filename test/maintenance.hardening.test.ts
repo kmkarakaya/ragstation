@@ -49,7 +49,7 @@ describe("cleanup hardening", () => {
 
   it("keeping replaced indexes for less than 5 minutes is rejected", () => {
     const current = effectiveSettings([]);
-    assert.throws(() => validateSettingsChange(current, { retiredIndexRetentionMinutes: 0 }), /Keep replaced indexes: Number must be greater than or equal to 5/);
+    assert.throws(() => validateSettingsChange(current, { retiredIndexRetentionMinutes: 0 }), /Keep replaced indexes: .*\b5\b/);
     const runtimeConfig = structuredClone(config);
     applySettings(runtimeConfig, effectiveSettings([{ key: "retiredIndexRetentionMinutes", value: MIN_CLEANUP_RETENTION_MS / 60_000, updatedAt: "", updatedBy: "" }]));
     assert.equal(runtimeConfig.cleanupRetentionMs, MIN_CLEANUP_RETENTION_MS);

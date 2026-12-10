@@ -1664,6 +1664,18 @@ describe("v1 admin and rag api endpoints", () => {
       assert.equal(response.status, 400);
       assert.equal(((await response.json()) as any).code, "INVALID_REQUEST_BODY");
     }
+
+    // The unknown model's message names the allowed models, on update and on create.
+    const badUpdate = await send("PATCH", url, { rerankModel: "no/such-model" });
+    const badUpdateBody = await badUpdate.json() as any;
+    assert.equal(badUpdate.status, 400);
+    assert.equal(badUpdateBody.code, "INVALID_REQUEST_BODY");
+    assert.match(JSON.stringify(badUpdateBody), /rerankModel must be one of:/);
+    const badCreate = await send("POST", "/v1/admin/collections", { displayName: "Bad Rerank Model", rerankModel: "no/such-model" });
+    const badCreateBody = await badCreate.json() as any;
+    assert.equal(badCreate.status, 400);
+    assert.equal(badCreateBody.code, "INVALID_REQUEST_BODY");
+    assert.match(JSON.stringify(badCreateBody), /rerankModel must be one of:/);
   });
 
   it("hybrid search settings: create default, PATCH round trip, range, immediate, keywordIndex state", async () => {

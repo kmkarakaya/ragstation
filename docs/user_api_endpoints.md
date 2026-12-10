@@ -757,5 +757,5 @@ Example error envelope (`status` is the HTTP status, also inside a stream's `err
 ## Structured Validation Errors
 
 - Error responses may include `requestId`. Preserve and log it.
-- Schema-validation failures commonly include `details.issues`, especially on `INVALID_REQUEST_BODY`.
+- Schema-validation failures commonly include `details.issues`, especially on `INVALID_REQUEST_BODY`. Each issue has `path` (the field path) and `message`; the wording and any other fields may change between releases, so show the message and do not parse it.
 - Query/retrieve failures may also include the effective `embeddingProvider` / `embeddingModel` and (for query) the `chatModel` / `chatServiceId` in `details` for troubleshooting. The chat and embedding API keys are never included.
