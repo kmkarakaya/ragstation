@@ -8,8 +8,8 @@ Before 1.0, a release may change the API or settings in ways that need action; i
 
 Security updates, no action after updating.
 
-- **Security updates of libraries.** Libraries that RAGStation's own libraries use are updated to versions that fix known vulnerabilities: axios, body-parser, follow-redirects, form-data, handlebars, js-yaml, proxy-addr, qs, uuid and ws; the development tools tsx and esbuild too. Nothing changes in behaviour, the API or settings.
-- **For contributors.** The repository has a contribution guide ([CONTRIBUTING.md](CONTRIBUTING.md)), a security policy ([SECURITY.md](SECURITY.md): report vulnerabilities privately), a code of conduct, and issue and pull request templates. Every change, the maintainer's too, comes as a pull request and is merged once the check `ci-ok` is green (unit, acceptance and integration tests and a Docker build).
+- **Security updates of libraries.** Libraries that RAGStation's own libraries use are updated to versions that fix known vulnerabilities: axios, body-parser, esbuild, follow-redirects, form-data, handlebars, js-yaml, proxy-addr, qs, uuid and ws (esbuild is used only by the development tool tsx, which is upgraded with it). Nothing changes in behaviour, the API or settings.
+- **For contributors.** The repository has a contribution guide ([CONTRIBUTING.md](CONTRIBUTING.md)), a security policy ([SECURITY.md](SECURITY.md): report vulnerabilities privately), a code of conduct, and issue and pull request templates. Every change, the maintainer's too, comes as a pull request and is merged once the check `ci-ok` is green (unit, acceptance and integration tests and a Docker build) and every review conversation is resolved.
 
 ## 0.10.1 (2026-12-06)
 
