@@ -776,6 +776,26 @@ describe("admin panel static contract", () => {
     );
   });
 
+  it("keeps a search field the plain text field v3's preflight made it", async () => {
+    const [built, input, html] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+      readAdminFile("index.html"),
+    ]);
+
+    // v3's preflight carried [type="search"] { -webkit-appearance: textfield; outline-offset: -2px }; v4
+    // dropped it, so the audit filters were drawn as the browser's own search field, with the focus outline
+    // offset outside the box instead of inside it.
+    assert.match(input, /\[type="search"\]\s*\{\s*-webkit-appearance:\s*textfield;\s*outline-offset:\s*-2px;\s*\}/, "the input CSS restores v3's rule");
+    const base = built.slice(built.indexOf("@layer base{"), built.indexOf("@layer components;"));
+    assert.ok(base.includes("[type=search]{-webkit-appearance:textfield;outline-offset:-2px}"), "the built CSS carries it in @layer base");
+
+    // The three fields it is for are the audit log's filters.
+    for (const id of ["auditCollectionSearch", "auditOperationSearch", "auditAccessKeySearch"]) {
+      assert.match(html, new RegExp(`id="${id}" type="search"`), `${id} is a search field`);
+    }
+  });
+
   it("contains the planned playground and job monitor controls", async () => {
     const html = await readAdminFile("index.html");
     const js = await readAdminScripts();

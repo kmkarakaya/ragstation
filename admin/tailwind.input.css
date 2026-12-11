@@ -134,6 +134,16 @@
     opacity: revert;
   }
 
+  /*
+   * v3's preflight also carried `[type="search"] { -webkit-appearance: textfield; outline-offset: -2px }`,
+   * which v4 dropped: the three audit filters (#auditCollectionSearch, #auditOperationSearch,
+   * #auditAccessKeySearch) were drawn as a plain text field there, and here as the browser's own search
+   * field with the focus outline offset outside the box instead of inside it.
+   */
+  [type="search"] {
+    -webkit-appearance: textfield;
+    outline-offset: -2px;
+  }
 }
 
 /*
