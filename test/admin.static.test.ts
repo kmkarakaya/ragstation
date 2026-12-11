@@ -750,6 +750,32 @@ describe("admin panel static contract", () => {
     }
   });
 
+  it("gives the form controls back the background and the opacity the browser gives them, as v3 did", async () => {
+    const [built, input] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+    ]);
+
+    // v4's preflight pins `background-color: #0000` and `opacity: 1` on every form control; v3's preflight
+    // pinned neither, so the controls had the browser's own opaque background and a disabled <select> was
+    // drawn at 0.7. On v4 the fields showed the panel behind them and a disabled <select> looked enabled.
+    const preflight = built.match(/button,input,select,optgroup,textarea\{[^}]*\}/)?.[0];
+    assert.ok(preflight, "the built CSS carries v4's preflight rule for the form controls");
+    assert.match(preflight ?? "", /background-color:#0000/, "and it makes the controls transparent");
+    assert.match(preflight ?? "", /opacity:1/, "and it pins their opacity");
+
+    // `revert` hands the two properties back to the browser, which is what v3 did by saying nothing, so no
+    // value has to be kept in step with the browser. It has to sit in @layer base after that rule, and a
+    // utility (bg-white, disabled:bg-slate-50, opacity-50) still wins over it, as it did on v3.
+    assert.match(input, /input,\s*select,\s*textarea\s*\{\s*background-color:\s*revert;\s*opacity:\s*revert;\s*\}/, "the input CSS reverts the background and the opacity");
+    const base = built.slice(built.indexOf("@layer base{"), built.indexOf("@layer components;"));
+    assert.ok(base.includes("input,select,textarea{background-color:revert;opacity:revert}"), "the built CSS reverts them in @layer base");
+    assert.ok(
+      base.indexOf("input,select,textarea{background-color:revert") > (base.indexOf(preflight ?? "") ?? -1),
+      "and it comes after the preflight rule it undoes, in the same layer",
+    );
+  });
+
   it("contains the planned playground and job monitor controls", async () => {
     const html = await readAdminFile("index.html");
     const js = await readAdminScripts();

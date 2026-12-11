@@ -118,6 +118,22 @@
     color: var(--color-gray-400);
   }
 
+  /*
+   * v4's preflight pins `background-color: #0000` and `opacity: 1` on every form control. v3's preflight
+   * pinned neither, so on v3 these controls kept the values the browser itself gives: an opaque background
+   * (white for a text field, the browser's grey for a disabled one) and, for a disabled `<select>`, the 0.7
+   * the browser draws it at. On v4 both are lost: the control shows what is behind it, and a disabled
+   * `<select>` looks enabled. `revert` hands the property back to the browser, which is what v3 did by
+   * saying nothing, so no value here has to be kept in step with the browser. A utility still wins over
+   * this (`bg-white`, `disabled:bg-slate-50`, `opacity-50`), as it did on v3.
+   */
+  input,
+  select,
+  textarea {
+    background-color: revert;
+    opacity: revert;
+  }
+
 }
 
 /*
