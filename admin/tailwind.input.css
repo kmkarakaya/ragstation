@@ -117,4 +117,18 @@
   textarea::placeholder {
     color: var(--color-gray-400);
   }
+
+}
+
+/*
+ * `hidden` has to beat the display of the element it hides. On v3 that held by source order: the build
+ * put .hidden after .inline-flex, so an element carrying both (the three "unsaved changes" notes)
+ * stayed hidden. v4 lists them the other way round, so .inline-flex won and the note showed. This rule
+ * is the last word of the utilities layer, and it only matches an element that carries both classes —
+ * a responsive pair such as `hidden md:inline-flex` is a different class name and is not touched.
+ */
+@layer utilities {
+  .hidden.inline-flex {
+    display: none;
+  }
 }

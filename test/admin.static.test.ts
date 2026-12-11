@@ -724,6 +724,32 @@ describe("admin panel static contract", () => {
     assert.ok(!/(^|[\s"'`])outline-none(?![\w-])/.test(js), "a script builds a class list with the unprefixed outline-none");
   });
 
+  it("keeps .hidden above the display utility of the same element, whatever order v4 lists them in", async () => {
+    const [built, input, html] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+      readAdminFile("index.html"),
+    ]);
+
+    // v3's build listed .hidden after .inline-flex, so an element carrying both stayed hidden. v4 lists
+    // them the other way round, so the three "unsaved changes" notes showed. The last word of the
+    // utilities layer settles it, and inside the layer, so a utility still beats every other layer.
+    assert.match(built, /\.hidden\.inline-flex\{display:none\}/, "the built CSS keeps .hidden above .inline-flex");
+    assert.match(input, /@layer utilities\s*\{\s*\.hidden\.inline-flex/, "the input CSS asks for it in the utilities layer");
+    const utilities = built.slice(built.indexOf("@layer utilities{"));
+    assert.ok(utilities.includes(".hidden.inline-flex{display:none}"), "the rule is in @layer utilities");
+    assert.ok(utilities.indexOf(".hidden.inline-flex") > utilities.indexOf(".inline-flex{"), "and it comes after .inline-flex");
+
+    // The pattern it protects is real: these notes carry `hidden` and `inline-flex`, and a script
+    // toggles `hidden` to show them.
+    for (const id of ["dpUnsaved", "cbUnsaved", "editUnsavedNote"]) {
+      const element = html.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0];
+      assert.ok(element, `${id} exists`);
+      assert.match(element ?? "", /class="[^"]*\bhidden\b[^"]*"/, `${id} starts hidden`);
+      assert.match(element ?? "", /class="[^"]*\binline-flex\b[^"]*"/, `${id} shows as inline-flex`);
+    }
+  });
+
   it("contains the planned playground and job monitor controls", async () => {
     const html = await readAdminFile("index.html");
     const js = await readAdminScripts();
