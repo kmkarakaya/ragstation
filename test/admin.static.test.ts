@@ -7,6 +7,49 @@ async function readAdminFile(fileName: string): Promise<string> {
   return fs.readFile(path.resolve(process.cwd(), "admin", fileName), "utf8");
 }
 
+/**
+ * The selectors of a stylesheet, with the rules that sit inside `@layer admin { … }` (or inside a
+ * block that does) kept apart from the ones outside every layer. At-rules such as @media and
+ * @keyframes are walked through, not reported.
+ */
+function layerMap(css: string): { layered: string[]; unlayered: string[] } {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const layered: string[] = [];
+  const unlayered: string[] = [];
+  const stack: { name: string; inKeyframes: boolean; layered: boolean }[] = [];
+  let prelude = "";
+  for (const char of clean) {
+    if (char === "{") {
+      const name = prelude.trim().replace(/\s+/g, " ");
+      prelude = "";
+      const entry = {
+        name,
+        inKeyframes: stack.some((open) => open.inKeyframes) || /^@keyframes\b/.test(name),
+        layered: stack.some((open) => open.layered) || /^@layer\s+admin\b/.test(name),
+      };
+      stack.push(entry);
+      if (!entry.name.startsWith("@") && !entry.inKeyframes) (entry.layered ? layered : unlayered).push(entry.name);
+    } else if (char === "}") {
+      stack.pop();
+    } else if (char === ";") {
+      prelude = ""; // an at-rule statement, e.g. `@layer theme, base, components, admin;`
+    } else {
+      prelude += char;
+    }
+  }
+  return { layered, unlayered };
+}
+
+/** The selectors a stylesheet leaves outside `@layer admin`, i.e. the ones that beat any utility. */
+function rulesOutsideLayer(css: string): string[] {
+  return layerMap(css).unlayered;
+}
+
+/** The selectors a stylesheet keeps inside `@layer admin`, i.e. the ones a utility may override. */
+function layeredSelectors(css: string): string[] {
+  return layerMap(css).layered;
+}
+
 /** Every panel script (admin/js/**), joined, so the contract checks see the whole client. */
 async function readAdminScripts(): Promise<string> {
   const root = path.resolve(process.cwd(), "admin", "js");
@@ -619,11 +662,138 @@ describe("admin panel static contract", () => {
     const html = await readAdminFile("index.html");
     assert.ok(!html.includes("cdn.tailwindcss.com"));
     assert.ok(html.includes('<link rel="stylesheet" href="/admin/tailwind.css">'));
-    // Tailwind must load after admin.css (as the CDN injected it), or admin.css rules beat utilities like .hidden.
+    // Both stylesheets are linked (admin.css first, as the CDN script was injected last); which one
+    // wins is decided by the cascade layers, see the next test, not by this order.
     assert.ok(html.indexOf('href="/admin/tailwind.css"') > html.indexOf('href="/admin/admin.css"'));
     assert.ok(html.includes('<script type="module" src="/admin/js/main.js"></script>'));
     const css = await readAdminFile("tailwind.css");
     assert.ok(css.includes(".translate-x-full"), "admin/tailwind.css is built (npm run build:admin-css)");
+  });
+
+  it("puts the panel's own CSS in a layer Tailwind orders before its utilities, so .hidden still hides", async () => {
+    const [css, html, built] = await Promise.all([
+      readAdminFile("admin.css"),
+      readAdminFile("index.html"),
+      readAdminFile("tailwind.css"),
+    ]);
+
+    // Tailwind v4 generates everything inside @layer theme, base, components, utilities, and a rule
+    // outside every layer beats a layered one whatever its specificity. admin.css therefore declares
+    // the layer order and keeps its rules in `admin`, which sits after Tailwind's own layers and
+    // before the utilities: there a utility wins as it did on v3, by source order and specificity.
+    assert.match(css, /@layer theme, base, components, admin;/, "admin.css declares the layer order");
+    assert.ok(built.includes("@layer utilities{"), "the built Tailwind CSS puts its utilities in a layer");
+    assert.ok(html.includes("@layer admin"), "the panel's inline <style> joins the same layer");
+
+    // Everything the utilities may override is in the layer. Only the overrides that have to win over
+    // a utility on the same element stay outside it, and those are id or body overrides: an id
+    // already outranked every utility on v3, so leaving it unlayered changes nothing.
+    const rules = rulesOutsideLayer(css);
+    assert.ok(rules.length > 0, "there are overrides outside the layer");
+    for (const selector of rules) {
+      assert.match(selector, /#[\w-]+|\bbody\b/, `"${selector}" must be in @layer admin: a utility it competes with has to win, as on v3`);
+    }
+    // The case that broke: `.auth-shell` sets display, and admin/js/auth.js hides the sign-in screen
+    // by adding `hidden`. Outside the layer that display beat `.hidden` and the screen stayed up.
+    assert.ok(layeredSelectors(css).includes(".auth-shell"), ".auth-shell must stay in @layer admin so .hidden hides the sign-in screen");
+  });
+
+  it("keeps the keyboard focus ring: a control only cancels it with the prefixed utility", async () => {
+    const [css, html, js] = await Promise.all([
+      readAdminFile("admin.css"),
+      readAdminFile("index.html"),
+      readAdminScripts(),
+    ]);
+
+    // admin.css draws a 2px indigo ring on keyboard focus. A utility of @layer utilities beats a rule
+    // of @layer admin whatever its specificity, so the unprefixed `outline-none` cancels that ring for
+    // good, while `focus:outline-none` cancels it only while the control is focused. On v3 the element
+    // selector of admin.css (input:focus-visible, 0,1,1) still outranked `.outline-none` (0,1,0), so a
+    // control carrying the bare class showed the ring; #pgQuestion, #editDisplayName and
+    // #editDescription lost it when their classes moved into the layer.
+    assert.match(css, /input:focus-visible/, "admin.css still draws the focus ring");
+    for (const id of ["pgQuestion", "editDisplayName", "editDescription"]) {
+      assert.ok(new RegExp(`id="${id}"[^>]*focus:ring-2`).test(html), `${id} keeps its focus styling`);
+    }
+
+    const bare = (classAttribute: string) => classAttribute.split(/\s+/).filter((token) => token === "outline-none");
+    for (const match of html.matchAll(/class="([^"]*)"/g)) {
+      assert.deepEqual(bare(match[1]), [], `"${match[1]}" uses outline-none: it cancels the focus ring of admin.css, use focus:outline-none`);
+    }
+    // The class lists the scripts build follow the same rule.
+    assert.ok(!/(^|[\s"'`])outline-none(?![\w-])/.test(js), "a script builds a class list with the unprefixed outline-none");
+  });
+
+  it("keeps .hidden above the display utility of the same element, whatever order v4 lists them in", async () => {
+    const [built, input, html] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+      readAdminFile("index.html"),
+    ]);
+
+    // v3's build listed .hidden after .inline-flex, so an element carrying both stayed hidden. v4 lists
+    // them the other way round, so the three "unsaved changes" notes showed. The last word of the
+    // utilities layer settles it, and inside the layer, so a utility still beats every other layer.
+    assert.match(built, /\.hidden\.inline-flex\{display:none\}/, "the built CSS keeps .hidden above .inline-flex");
+    assert.match(input, /@layer utilities\s*\{\s*\.hidden\.inline-flex/, "the input CSS asks for it in the utilities layer");
+    const utilities = built.slice(built.indexOf("@layer utilities{"));
+    assert.ok(utilities.includes(".hidden.inline-flex{display:none}"), "the rule is in @layer utilities");
+    assert.ok(utilities.indexOf(".hidden.inline-flex") > utilities.indexOf(".inline-flex{"), "and it comes after .inline-flex");
+
+    // The pattern it protects is real: these notes carry `hidden` and `inline-flex`, and a script
+    // toggles `hidden` to show them.
+    for (const id of ["dpUnsaved", "cbUnsaved", "editUnsavedNote"]) {
+      const element = html.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0];
+      assert.ok(element, `${id} exists`);
+      assert.match(element ?? "", /class="[^"]*\bhidden\b[^"]*"/, `${id} starts hidden`);
+      assert.match(element ?? "", /class="[^"]*\binline-flex\b[^"]*"/, `${id} shows as inline-flex`);
+    }
+  });
+
+  it("gives the form controls back the background and the opacity the browser gives them, as v3 did", async () => {
+    const [built, input] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+    ]);
+
+    // v4's preflight pins `background-color: #0000` and `opacity: 1` on every form control; v3's preflight
+    // pinned neither, so the controls had the browser's own opaque background and a disabled <select> was
+    // drawn at 0.7. On v4 the fields showed the panel behind them and a disabled <select> looked enabled.
+    const preflight = built.match(/button,input,select,optgroup,textarea\{[^}]*\}/)?.[0];
+    assert.ok(preflight, "the built CSS carries v4's preflight rule for the form controls");
+    assert.match(preflight ?? "", /background-color:#0000/, "and it makes the controls transparent");
+    assert.match(preflight ?? "", /opacity:1/, "and it pins their opacity");
+
+    // `revert` hands the two properties back to the browser, which is what v3 did by saying nothing, so no
+    // value has to be kept in step with the browser. It has to sit in @layer base after that rule, and a
+    // utility (bg-white, disabled:bg-slate-50, opacity-50) still wins over it, as it did on v3.
+    assert.match(input, /input,\s*select,\s*textarea\s*\{\s*background-color:\s*revert;\s*opacity:\s*revert;\s*\}/, "the input CSS reverts the background and the opacity");
+    const base = built.slice(built.indexOf("@layer base{"), built.indexOf("@layer components;"));
+    assert.ok(base.includes("input,select,textarea{background-color:revert;opacity:revert}"), "the built CSS reverts them in @layer base");
+    assert.ok(
+      base.indexOf("input,select,textarea{background-color:revert") > (base.indexOf(preflight ?? "") ?? -1),
+      "and it comes after the preflight rule it undoes, in the same layer",
+    );
+  });
+
+  it("keeps a search field the plain text field v3's preflight made it", async () => {
+    const [built, input, html] = await Promise.all([
+      readAdminFile("tailwind.css"),
+      readAdminFile("tailwind.input.css"),
+      readAdminFile("index.html"),
+    ]);
+
+    // v3's preflight carried [type="search"] { -webkit-appearance: textfield; outline-offset: -2px }; v4
+    // dropped it, so the audit filters were drawn as the browser's own search field, with the focus outline
+    // offset outside the box instead of inside it.
+    assert.match(input, /\[type="search"\]\s*\{\s*-webkit-appearance:\s*textfield;\s*outline-offset:\s*-2px;\s*\}/, "the input CSS restores v3's rule");
+    const base = built.slice(built.indexOf("@layer base{"), built.indexOf("@layer components;"));
+    assert.ok(base.includes("[type=search]{-webkit-appearance:textfield;outline-offset:-2px}"), "the built CSS carries it in @layer base");
+
+    // The three fields it is for are the audit log's filters.
+    for (const id of ["auditCollectionSearch", "auditOperationSearch", "auditAccessKeySearch"]) {
+      assert.match(html, new RegExp(`id="${id}" type="search"`), `${id} is a search field`);
+    }
   });
 
   it("contains the planned playground and job monitor controls", async () => {

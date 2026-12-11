@@ -12,7 +12,7 @@ import { settingValues } from "./settings.js";
  * the load right now, then collections and the server-wide settings. Each fact is shown once.
  */
 
-const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-sm";
+const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-xs";
 const CARD_TITLE = "text-sm font-bold uppercase text-slate-500";
 
 /** Fields that change on every call without meaning anything changed; a background refresh ignores them. */

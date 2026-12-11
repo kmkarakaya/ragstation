@@ -8,12 +8,21 @@
     <link rel="apple-touch-icon" href="/admin/brand/icon-app-128.png">
     <link rel="stylesheet" href="/admin/admin.css">
     <style>
-        .nav-item.active {
-            background-color: rgba(255, 255, 255, 0.1);
-            border-left: 4px solid white;
+        /* Same layer as admin.css (its @layer statement comes first): a utility such as
+           hover:bg-slate-800 wins over the active nav item, as it did when this was unlayered on v3. */
+        @layer admin {
+            .nav-item.active {
+                background-color: rgba(255, 255, 255, 0.1);
+                border-left: 4px solid white;
+            }
         }
     </style>
-    <!-- Last, like the Tailwind CDN script injected it before: utilities such as .hidden win over admin.css. -->
+    <!--
+        Built Tailwind CSS, last as the CDN script was before. It puts its utilities in @layer
+        utilities and admin.css puts its own rules in @layer admin, which is ordered before them, so
+        a utility wins over the panel's CSS (.hidden hides an element even where admin.css sets
+        display: flex). Only the id overrides at the end of admin.css stay outside every layer.
+    -->
     <link rel="stylesheet" href="/admin/tailwind.css">
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans min-h-screen overflow-hidden">
@@ -39,13 +48,13 @@
                 <form id="authLoginForm" class="mt-6 space-y-4">
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Username</span>
-                        <input id="authUsername" type="text" autocomplete="username" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="admin">
+                        <input id="authUsername" type="text" autocomplete="username" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="admin">
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Password</span>
-                        <input id="authPassword" type="password" autocomplete="current-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="••••••••">
+                        <input id="authPassword" type="password" autocomplete="current-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="••••••••">
                     </label>
-                    <button id="authLoginButton" type="submit" class="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-slate-800">
+                    <button id="authLoginButton" type="submit" class="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-slate-800">
                         Sign in
                     </button>
                 </form>
@@ -53,21 +62,21 @@
                 <form id="authSetupForm" class="hidden mt-6 space-y-4">
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Setup code (from the server's log)</span>
-                        <input id="setupCode" type="text" autocomplete="off" spellcheck="false" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX">
+                        <input id="setupCode" type="text" autocomplete="off" spellcheck="false" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX">
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Username</span>
-                        <input id="setupUsername" type="text" autocomplete="username" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="admin">
+                        <input id="setupUsername" type="text" autocomplete="username" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="admin">
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Password</span>
-                        <input id="setupPassword" type="password" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none">
+                        <input id="setupPassword" type="password" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none">
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Password again</span>
-                        <input id="setupPasswordAgain" type="password" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none">
+                        <input id="setupPasswordAgain" type="password" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:border-indigo-500 focus:outline-none">
                     </label>
-                    <button id="setupButton" type="submit" class="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-slate-800">
+                    <button id="setupButton" type="submit" class="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-slate-800">
                         Create the first admin
                     </button>
                 </form>
@@ -159,10 +168,10 @@
                     </div>
                 </div>
                 <span id="authBadge" class="auth-badge">Signed out</span>
-                <button id="authPasswordButton" type="button" class="hidden rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50">
+                <button id="authPasswordButton" type="button" class="hidden rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50">
                     Change password
                 </button>
-                <button id="authLogoutButton" type="button" class="hidden rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                <button id="authLogoutButton" type="button" class="hidden rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                     Sign out
                 </button>
             </div>
@@ -170,7 +179,7 @@
                 <button id="btnRefresh" type="button" class="p-2 text-slate-500 hover:text-indigo-600 transition-colors rounded-full hover:bg-slate-100" title="Refresh Data" aria-label="Refresh data">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11V5a8 8 0 00-16 0v12a8 8 0 008 8 8 8 0 008-8z"></path></svg>
                 </button>
-                <button id="btnCreateCollection" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-sm flex items-center gap-2" >
+                <button id="btnCreateCollection" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-xs flex items-center gap-2" >
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
                     <span id="headerActionLabel">New collection</span>
                 </button>
@@ -188,25 +197,25 @@
 
             <!-- Jobs View -->
             <div id="view-jobs" class="view-container hidden space-y-6">
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4">
                     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                         <div class="flex flex-wrap items-end gap-3">
                             <label class="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                                 Status
-                                <select id="jobsStatusFilter" class="min-w-40 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none">
+                                <select id="jobsStatusFilter" class="min-w-40 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-indigo-500 focus:outline-none">
                                     <option value="all">All statuses</option>
                                 </select>
                             </label>
-                            <button id="jobsRefreshList" type="button" class="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-slate-800">
+                            <button id="jobsRefreshList" type="button" class="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-slate-800">
                                 Refresh list
                             </button>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <button id="jobsPrevPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                            <button id="jobsPrevPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 Previous
                             </button>
                             <span id="jobsPageInfo" class="text-xs font-semibold uppercase tracking-wider text-slate-500">Page 1</span>
-                            <button id="jobsNextPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                            <button id="jobsNextPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 Next
                             </button>
                         </div>
@@ -216,12 +225,12 @@
                         <div class="font-medium">
                             <span id="jobsBulkSelectionCount">0 jobs selected</span>
                         </div>
-                        <button id="jobsBulkRemove" type="button" class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                        <button id="jobsBulkRemove" type="button" class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
                             Remove selected
                         </button>
                     </div>
                 </div>
-                <section id="jobDetail" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3" aria-labelledby="jobDetailTitle">
+                <section id="jobDetail" class="hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3" aria-labelledby="jobDetailTitle">
                     <div class="flex items-start justify-between gap-3">
                         <div>
                             <h3 id="jobDetailTitle" class="text-sm font-semibold text-slate-800">Job</h3>
@@ -231,7 +240,7 @@
                     </div>
                     <div id="jobDetailBody"></div>
                 </section>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm table-responsive">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs table-responsive">
                     <table class="w-full min-w-[1120px] text-left text-sm">
                         <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-xs font-semibold">
                             <tr>
@@ -259,12 +268,12 @@
             <!-- Embedding services View (GET/POST /v1/admin/embedding-services, PATCH/DELETE .../:id, POST .../test) -->
             <div id="view-embedding-services" class="view-container hidden space-y-6">
                 <div id="esWarnings" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"></div>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <p class="text-sm text-slate-600">Connections to OpenAI-compatible embedding APIs such as Ollama, OpenAI or LM Studio; a collection that uses an external service picks one of them. The models that run inside RAGStation need no connection: they are under <span class="font-semibold">Retrieval models</span>. Changes take effect at once, without a restart.</p>
                     <p id="esRoleNote" class="hidden shrink-0 text-xs text-slate-500">Your role can view embedding services but not add or change them.</p>
-                    <button id="btnAddEmbeddingService" type="button" class="hidden shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-sm">Add service</button>
+                    <button id="btnAddEmbeddingService" type="button" class="hidden shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-xs">Add service</button>
                 </div>
-                <form id="esForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+                <form id="esForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-4">
                     <input type="hidden" id="esFormId">
                     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <h3 id="esFormTitle" class="text-sm font-semibold text-slate-800">Add embedding service</h3>
@@ -296,10 +305,10 @@
                     <div class="flex justify-end gap-3">
                         <button type="button" id="btnEsTest" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Test connection</button>
                         <button type="button" id="btnEsCancel" class="px-4 py-2 text-slate-500 hover:text-slate-700 text-sm font-medium">Cancel</button>
-                        <button type="submit" id="btnEsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm">Save</button>
+                        <button type="submit" id="btnEsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                     </div>
                 </form>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                     <div class="table-responsive">
                         <table class="w-full text-sm">
                             <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -321,14 +330,14 @@
 
             <!-- Retrieval models View (GET/POST /v1/admin/retrieval-models, POST .../check, POST .../<id>/retry, DELETE .../<id>) -->
             <div id="view-retrieval-models" class="view-container hidden space-y-6">
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4">
                     <div class="space-y-2 text-sm text-slate-600">
                         <p>Here you manage the models RAGStation uses to search your documents. <span class="font-semibold">Embedding models</span> turn texts into vectors so that the passages matching a question can be found; <span class="font-semibold">rerankers</span> then put the best of those passages first. Both run inside RAGStation, so no external service is needed.</p>
                         <p>RAGStation installs two models by default: <span id="lmDefaultEmbedding" class="font-semibold">its embedding model</span> as the embedding model and <span id="lmDefaultReranker" class="font-semibold">its reranker</span> as the reranker.</p>
                         <p>To use another model (for example one that is better in your language), click <span class="font-semibold">Add model</span>, enter its Hugging Face id and click <span class="font-semibold">Check</span>. RAGStation downloads the model, finds its settings and tests it. When it shows <span class="font-semibold">Available</span>, choose it in a collection's <span class="font-semibold">Settings</span> tab.</p>
                     </div>
                 </div>
-                <form id="lmForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+                <form id="lmForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-4">
                     <h3 class="text-sm font-semibold text-slate-800">Add model</h3>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
@@ -374,7 +383,7 @@
                     <div class="flex justify-end gap-3">
                         <button type="button" id="btnLmCheck" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Check</button>
                         <button type="button" id="btnLmCancel" class="px-4 py-2 text-slate-500 hover:text-slate-700 text-sm font-medium">Cancel</button>
-                        <button type="submit" id="btnLmAdd" disabled class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">Add</button>
+                        <button type="submit" id="btnLmAdd" disabled class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs disabled:opacity-50 disabled:cursor-not-allowed">Add</button>
                     </div>
                 </form>
                 <div class="space-y-2">
@@ -382,7 +391,7 @@
                         <h3 class="text-sm font-semibold text-slate-800">Embedding models</h3>
                         <p class="text-xs text-slate-500">Find the passages that match a question. Changing a collection's embedding model needs a re-index.</p>
                     </div>
-                    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                         <div class="table-responsive">
                             <table class="w-full text-sm">
                                 <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -406,7 +415,7 @@
                         <h3 class="text-sm font-semibold text-slate-800">Rerankers</h3>
                         <p class="text-xs text-slate-500">Put the best passages first. Turning one on in a collection applies at once.</p>
                     </div>
-                    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                         <div class="table-responsive">
                             <table class="w-full text-sm">
                                 <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -430,7 +439,7 @@
             <!-- Chat services View (GET/PUT/DELETE /v1/admin/chat-settings; GET/POST /v1/admin/chat-services, PATCH/DELETE .../:id, POST .../test) -->
             <div id="view-chat-services" class="view-container hidden space-y-6">
                 <div id="csWarnings" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"></div>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
                     <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                         <h3 class="text-sm font-semibold text-slate-800">Answer generation (Query)</h3>
                         <span id="csSettingsSource" class="text-xs font-semibold text-slate-500"></span>
@@ -454,12 +463,12 @@
                         </div>
                         <div class="md:col-span-2 flex justify-end gap-3">
                             <button type="button" id="btnCsSettingsReset" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Turn answers off</button>
-                            <button type="submit" id="btnCsSettingsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm">Save</button>
+                            <button type="submit" id="btnCsSettingsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                         </div>
                     </form>
                 </div>
                 <!-- Default system prompt (GET/PUT/DELETE /v1/admin/chat-settings/system-prompt) -->
-                <div id="dpCard" class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+                <div id="dpCard" class="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
                     <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                         <h3 class="text-sm font-semibold text-slate-800">Default system prompt</h3>
                         <span id="dpBadge" class="shrink-0"></span>
@@ -476,16 +485,16 @@
                         <div class="flex flex-wrap items-center justify-end gap-3">
                             <span id="dpUnsaved" role="status" class="hidden mr-auto inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>Unsaved changes</span>
                             <button type="button" id="btnDpReset" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Restore RAGStation default</button>
-                            <button type="submit" id="btnDpSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm">Save</button>
+                            <button type="submit" id="btnDpSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                         </div>
                     </form>
                 </div>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <p class="text-sm text-slate-600">Connections to OpenAI-compatible chat APIs such as Ollama, OpenAI, OpenRouter or LM Studio. Add one, test it, then choose it with a model under Answer generation. Changes take effect at once, without a restart.</p>
                     <p id="csRoleNote" class="hidden shrink-0 text-xs text-slate-500">Your role can view chat services but not add or change them, or choose the chat LLM.</p>
-                    <button id="btnAddChatService" type="button" class="hidden shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-sm">Add service</button>
+                    <button id="btnAddChatService" type="button" class="hidden shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-xs">Add service</button>
                 </div>
-                <form id="csForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+                <form id="csForm" class="hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-4">
                     <input type="hidden" id="csFormId">
                     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <h3 id="csFormTitle" class="text-sm font-semibold text-slate-800">Add chat service</h3>
@@ -517,10 +526,10 @@
                     <div class="flex justify-end gap-3">
                         <button type="button" id="btnCsTest" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Test connection</button>
                         <button type="button" id="btnCsCancel" class="px-4 py-2 text-slate-500 hover:text-slate-700 text-sm font-medium">Cancel</button>
-                        <button type="submit" id="btnCsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm">Save</button>
+                        <button type="submit" id="btnCsSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                     </div>
                 </form>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                     <div class="table-responsive">
                         <table class="w-full text-sm">
                             <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -542,11 +551,11 @@
 
             <!-- Audit View -->
             <div id="view-audit" class="view-container hidden space-y-6">
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs p-4">
                     <div class="grid gap-4 xl:grid-cols-3 xl:items-end 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
                         <div class="relative min-w-0" id="auditCollectionPicker">
                             <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Collections</div>
-                            <button id="auditCollectionToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                            <button id="auditCollectionToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
                                 <span class="min-w-0 flex-1">
                                     <span id="auditCollectionSummary" class="block truncate text-sm font-semibold text-slate-800">All visible collections</span>
                                     <span id="auditCollectionDetail" class="mt-1 block truncate text-xs text-slate-500">Visible collections from this tenant</span>
@@ -557,7 +566,7 @@
                                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <label class="flex-1">
                                         <span class="sr-only">Search collections</span>
-                                        <input id="auditCollectionSearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="Search collections">
+                                        <input id="auditCollectionSearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="Search collections">
                                     </label>
                                     <div class="flex gap-2">
                                         <button id="auditCollectionAll" type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50">All</button>
@@ -570,7 +579,7 @@
                         </div>
                         <div class="relative min-w-0" id="auditOperationPicker">
                             <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Operations</div>
-                            <button id="auditOperationToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                            <button id="auditOperationToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
                                 <span class="min-w-0 flex-1">
                                     <span id="auditOperationSummary" class="block truncate text-sm font-semibold text-slate-800">All operations</span>
                                     <span id="auditOperationDetail" class="mt-1 block truncate text-xs text-slate-500">Select one or more operation types</span>
@@ -581,7 +590,7 @@
                                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <label class="flex-1">
                                         <span class="sr-only">Search operations</span>
-                                        <input id="auditOperationSearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="Search operations">
+                                        <input id="auditOperationSearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="Search operations">
                                     </label>
                                     <div class="flex gap-2">
                                         <button id="auditOperationAll" type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50">All</button>
@@ -594,7 +603,7 @@
                         </div>
                         <div class="relative min-w-0" id="auditAccessKeyPicker">
                             <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Access keys</div>
-                            <button id="auditAccessKeyToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                            <button id="auditAccessKeyToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
                                 <span class="min-w-0 flex-1">
                                     <span id="auditAccessKeySummary" class="block truncate text-sm font-semibold text-slate-800">All access keys</span>
                                     <span id="auditAccessKeyDetail" class="mt-1 block truncate text-xs text-slate-500">Select one or more access keys</span>
@@ -605,7 +614,7 @@
                                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <label class="flex-1">
                                         <span class="sr-only">Search access keys</span>
-                                        <input id="auditAccessKeySearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none" placeholder="Search access keys">
+                                        <input id="auditAccessKeySearch" type="search" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-indigo-500 focus:outline-none" placeholder="Search access keys">
                                     </label>
                                     <div class="flex gap-2">
                                         <button id="auditAccessKeyAll" type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50">All</button>
@@ -618,7 +627,7 @@
                         </div>
                         <div class="relative min-w-0" id="auditStatusPicker">
                             <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Statuses</div>
-                            <button id="auditStatusToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                            <button id="auditStatusToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
                                 <span class="min-w-0 flex-1">
                                     <span id="auditStatusSummary" class="block truncate text-sm font-semibold text-slate-800">All statuses</span>
                                     <span id="auditStatusDetail" class="mt-1 block truncate text-xs text-slate-500">Select one or more statuses</span>
@@ -636,7 +645,7 @@
                         </div>
                         <div class="relative min-w-0" id="auditAnswerPicker">
                             <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Answers</div>
-                            <button id="auditAnswerToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                            <button id="auditAnswerToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
                                 <span class="min-w-0 flex-1">
                                     <span id="auditAnswerSummary" class="block truncate text-sm font-semibold text-slate-800">All answers</span>
                                     <span id="auditAnswerDetail" class="mt-1 block truncate text-xs text-slate-500">Questions answered or not</span>
@@ -653,26 +662,26 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2 xl:justify-end">
-                            <button id="auditClearFilters" type="button" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50">
+                            <button id="auditClearFilters" type="button" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50">
                                 Clear filters
                             </button>
-                            <button id="auditRefreshList" type="button" class="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-slate-800">
+                            <button id="auditRefreshList" type="button" class="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xs transition-colors hover:bg-slate-800">
                                 Refresh list
                             </button>
                         </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                        <button id="auditPrevPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <button id="auditPrevPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                             Previous
                         </button>
                         <span id="auditPageInfo" class="text-xs font-semibold uppercase tracking-wider text-slate-500">Page 1</span>
-                        <button id="auditNextPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <button id="auditNextPage" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                             Next
                         </button>
                     </div>
                     <p class="mt-3 text-xs text-slate-500">What happened in this tenant, newest first.</p>
                 </div>
-                <div class="bg-white rounded-xl border border-slate-200 shadow-sm table-responsive">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-xs table-responsive">
                     <table class="w-full min-w-[1560px] text-left text-sm">
                         <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-xs font-semibold">
                             <tr>
@@ -715,7 +724,7 @@
     </div>
 
     <!-- Collection Inspector (Slide-out) -->
-    <div id="inspectorOverlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 hidden opacity-0 transition-opacity duration-200"></div>
+    <div id="inspectorOverlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden opacity-0 transition-opacity duration-200"></div>
     <div id="inspectorPanel" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle" inert class="fixed top-0 right-0 bottom-0 w-full md:w-1/2 md:min-w-[42rem] bg-white shadow-2xl z-50 translate-x-full transition-transform duration-300 ease-in-out flex flex-col">
         <div class="p-6 border-b border-slate-200 flex justify-between items-center">
             <div class="flex items-center gap-3">
@@ -782,7 +791,7 @@
                 </div>
                 <details id="physicalCollectionsSection" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-4">
                     <summary class="cursor-pointer text-sm font-semibold text-slate-800">Technical details: index versions</summary>
-                    <p class="mt-2 text-xs text-slate-500">Each re-index builds a new version and switches to it when it succeeds. Older versions are deleted after a while; failed ones are kept so their errors can be read.</p>
+                    <p class="text-xs text-slate-500">Each re-index builds a new version and switches to it when it succeeds. Older versions are deleted after a while; failed ones are kept so their errors can be read.</p>
                     <div id="physicalCollectionsSummary" class="flex flex-wrap gap-2"></div>
                     <div id="physicalCollectionsActions" class="flex flex-wrap items-center gap-2"></div>
                     <div id="physicalCollectionsList" class="space-y-3"></div>
@@ -794,7 +803,7 @@
                 <p id="filesIntro" class="text-sm text-slate-600"></p>
                 <div id="filesChangedBanner" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <p id="filesChangedText" class="text-xs text-amber-800"></p>
-                    <button id="btnFilesReindex" type="button" class="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm">Re-index now</button>
+                    <button id="btnFilesReindex" type="button" class="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-xs">Re-index now</button>
                 </div>
                 <label id="filesDropZone" for="filesInput" class="hidden flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center cursor-pointer hover:border-indigo-400 hover:bg-indigo-50/40 focus-within:ring-2 focus-within:ring-indigo-500 transition-colors">
                     <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
@@ -809,22 +818,22 @@
 
             <!-- Tab: Playground -->
             <div id="tab-playground" role="tabpanel" aria-label="Playground" class="tab-content hidden space-y-6">
-                <div class="flex gap-2 mb-4">
+                <div class="flex gap-2">
                     <button type="button" data-mode="retrieve" class="mode-btn active px-3 py-1 text-xs font-bold rounded bg-indigo-600 text-white">Retrieve</button>
                     <button type="button" data-mode="query" class="mode-btn px-3 py-1 text-xs font-bold rounded bg-slate-200 text-slate-600 hover:bg-slate-300">Query</button>
                 </div>
-                <p id="pgModeNote" class="hidden -mt-2 text-xs text-slate-500"></p>
+                <p id="pgModeNote" class="hidden text-xs text-slate-500"></p>
                 <div class="space-y-4">
                     <div>
                         <label for="pgQuestion" class="sr-only">Question</label>
-                        <textarea id="pgQuestion" rows="3" class="w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm" placeholder="Ask a question... (Ctrl+Enter to run)"></textarea>
+                        <textarea id="pgQuestion" rows="3" class="w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm" placeholder="Ask a question... (Ctrl+Enter to run)"></textarea>
                     </div>
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                         <div id="pgKField" class="w-full sm:w-36">
                             <label class="block text-xs font-bold text-slate-500 uppercase mb-1" for="pgK">Results (K)</label>
                             <input type="number" min="1" max="50" step="1" id="pgK" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="Default">
                         </div>
-                        <button id="btnPgRun" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold transition-all shadow-sm">Run Test</button>
+                        <button id="btnPgRun" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Run Test</button>
                     </div>
                     <div id="pgResult" class="bg-slate-50 border border-slate-200 rounded-xl p-4 min-h-[200px] max-h-[480px] overflow-y-auto text-sm text-slate-700">
                         <span class="text-slate-500 italic">Results will appear here...</span>
@@ -841,7 +850,7 @@
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Access keys</h4>
                     <ul id="useKeysWarnings" class="hidden space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-6 text-xs text-amber-800 list-disc"></ul>
                     <div id="useKeysList" class="space-y-2"></div>
-                    <button type="button" id="btnUseKeyNew" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-sm">New access key</button>
+                    <button type="button" id="btnUseKeyNew" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">New access key</button>
                     <form id="useKeyForm" class="hidden space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
                         <input type="hidden" id="useKeyEditId">
                         <div>
@@ -859,7 +868,7 @@
                         </div>
                         <div class="flex justify-end gap-3">
                             <button type="button" id="btnUseKeyCancel" class="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg text-sm font-bold">Cancel</button>
-                            <button type="submit" id="btnUseKeySave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm">Create key</button>
+                            <button type="submit" id="btnUseKeySave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Create key</button>
                         </div>
                     </form>
                 </section>
@@ -884,8 +893,8 @@
                     <ul id="useCodeWarnings" class="hidden space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-6 text-xs text-amber-800 list-disc"></ul>
                     <pre id="useCodeBlock" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
                     <div class="flex flex-wrap items-center gap-3">
-                        <button type="button" id="btnUseCodeCopy" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm">Copy code</button>
-                        <button type="button" id="btnUseCodeDownload" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold shadow-sm">Download</button>
+                        <button type="button" id="btnUseCodeCopy" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Copy code</button>
+                        <button type="button" id="btnUseCodeDownload" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Download</button>
                         <p class="text-xs text-slate-500">To try a question without code, use the Playground tab.</p>
                     </div>
                 </section>
@@ -912,7 +921,7 @@
                             <span id="cbUnsaved" role="status" class="hidden mr-auto inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>Unsaved changes</span>
                             <button type="button" id="btnCbPlayground" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Try it in Playground</button>
                             <button type="button" id="btnCbReset" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Back to default</button>
-                            <button type="submit" id="btnCbSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-sm">Save</button>
+                            <button type="submit" id="btnCbSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                         </div>
                     </div>
                 </form>
@@ -927,11 +936,11 @@
                     <div class="space-y-4">
                         <div>
                             <label class="block text-xs font-bold text-slate-500 uppercase mb-1" for="editDisplayName">Name *</label>
-                            <input type="text" id="editDisplayName" required class="w-full p-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm">
+                            <input type="text" id="editDisplayName" required class="w-full p-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-500 uppercase mb-1" for="editDescription">Description</label>
-                            <textarea id="editDescription" rows="2" class="w-full p-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"></textarea>
+                            <textarea id="editDescription" rows="2" class="w-full p-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm"></textarea>
                         </div>
                     </div>
 
@@ -1117,7 +1126,7 @@
                     <div id="editActions" class="sticky -bottom-6 z-10 -mx-6 -mb-6 flex items-center justify-end gap-3 border-t border-slate-200 bg-white px-6 py-3">
                         <span id="editUnsavedNote" role="status" class="hidden mr-auto inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>Unsaved changes</span>
                         <button type="button" id="btnCancelEdit" class="px-4 py-2 text-slate-500 hover:text-slate-700 text-sm font-medium transition-colors">Cancel</button>
-                        <button type="submit" id="btnSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold transition-all shadow-sm">Save changes</button>
+                        <button type="submit" id="btnSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Save changes</button>
                     </div>
                 </form>
             </div>
@@ -1128,7 +1137,7 @@
             <button id="btnViewHistory" type="button" class="hidden px-4 py-2 text-slate-700 hover:bg-slate-100 rounded-lg text-sm font-bold transition-all flex items-center gap-2" title="The audit log of this collection: creation, settings changes, documents, index jobs and searches">
                 Activity log
             </button>
-            <button id="btnReindex" type="button" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 shadow-sm" title="Start re-index for this collection">
+            <button id="btnReindex" type="button" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 shadow-xs" title="Start re-index for this collection">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11V5a8 8 0 00-16 0v12a8 8 0 008 8 8 8 0 008-8z"></path></svg>
                 Re-index collection
             </button>

@@ -605,7 +605,7 @@ export function getPhysicalCollectionStatusTone(status) {
 }
 
 export function createPhysicalCollectionCard(record) {
-    const card = createEl("article", "rounded-xl border border-slate-200 bg-white p-4 shadow-sm");
+    const card = createEl("article", "rounded-xl border border-slate-200 bg-white p-4 shadow-xs");
     const header = createEl("div", "flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between");
     const titleGroup = createEl("div", "space-y-1");
     titleGroup.appendChild(createEl("div", "text-sm font-semibold text-slate-800", record.version || "Unknown version"));
@@ -654,7 +654,7 @@ export function renderPhysicalCollectionsData(records) {
         createSummaryChip("Failed", summary.failed, summary.failed > 0 ? "failed_build" : "muted"),
     ]);
 
-    const cleanupButton = createButton("View cleanup backlog", "inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50", () => {
+    const cleanupButton = createButton("View cleanup backlog", "inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50", () => {
         switchView("health");
         requestAnimationFrame(() => {
             document.querySelector(".health-cleanup-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });

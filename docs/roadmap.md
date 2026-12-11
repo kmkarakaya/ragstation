@@ -31,7 +31,7 @@ What we plan to build next, roughly in order of priority. There are no dates: a 
 
 ## Project health
 
-- Review Dependabot's weekly update pull requests (npm, CI actions, Docker); the major upgrade Tailwind CSS 4 still needs its own change (zod 4 is done).
+- Review Dependabot's weekly update pull requests (npm, CI actions, Docker); the major upgrades zod 4 and Tailwind CSS 4 are done.
 - Add a linter to the CI checks.
 - A "Known limitations" section in the README.
 
