@@ -4,6 +4,13 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## 0.10.4 (2026-12-11)
+
+Library updates, no action after updating.
+
+- **The admin panel is built with Tailwind CSS 4.** The panel's styles (Tailwind CSS, built into the image, no CDN) moved from version 3 to 4. The panel looks and behaves as before; the only visible difference is that the **New collection** form starts a little higher.
+- **For contributors.** `npm run build:admin-css` uses `@tailwindcss/cli`, and the panel's Tailwind theme lives in `admin/tailwind.input.css` (`admin/tailwind.config.cjs` is gone). The code uses zod 4's current forms (`z.strictObject`, `z.url()`) instead of the deprecated ones; nothing changes in behaviour.
+
 ## 0.10.3 (2026-12-10)
 
 Security update, no action after updating.
