@@ -26,7 +26,7 @@ What we plan to build next, roughly in order of priority. There are no dates: a 
 - **A real end-to-end readiness check.** An optional test search (and answer) through the whole pipeline, beyond today's cheap checks of each part.
 - **Metrics.** A `GET /metrics` endpoint (Prometheus format), and the OpenAPI description served by the server and checked against its routes.
 - **Clearer embedding services list.** For each service, which collections use it now and which will use it after their next re-index.
-- **Clearer storage errors.** When a database file cannot be written (for example "attempt to write a readonly database" while indexing on Windows), the job's error will say which store failed (the registry or the keyword index in `data/`, or Chroma's `chroma_data/`) and what to check: a folder synced by OneDrive, a folder removed while the stack was running, or Windows' Controlled folder access blocking Docker.
+- **Clearer storage errors.** Partly done: at start-up the registry and the keyword index are checked, and a process that cannot write them stops with a message naming the file and what to check ([operations.md](./operations.md#documents-on-disk)). Still planned: an *index job's* error naming the store that failed when a file turns unwritable while the server runs (a folder synced by OneDrive, a folder removed while the stack was running, Windows' Controlled folder access blocking Docker), and the same for Chroma's `chroma_data/`.
 - **File names from older Windows tools.** Some Windows command-line tools send file names in the Windows code page instead of UTF-8, so non-English letters arrive broken. These names will be refused with a clear message, or converted.
 
 ## Project health

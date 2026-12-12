@@ -4,6 +4,12 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+One fix, no action after updating.
+
+- **Fixed: a database that cannot be written is caught at start-up instead of in the middle of indexing.** Opening RAGStation's SQLite files (`data/registry.sqlite` and `data/keyword-index.sqlite`) never fails when the process cannot write them; the first write does, later — on the first `docker compose up -d` on Windows, when Docker Desktop's drive sharing was not in place yet, the panel came up and indexing failed with "attempt to write a readonly database" until a restart ([#37](https://github.com/kmkarakaya/ragstation/issues/37)). Every process that opens them (the server, `npm run index`, `npm run admin:reset-password`) now proves right after opening that it can write, with one write in a transaction it rolls back (the files are left exactly as they were), and stops with a message naming the file, SQLite's reason and what to check. Docker restarts the container, so a late permission fixes itself on the next start. Details: [docs/operations.md](docs/operations.md#documents-on-disk).
+
 ## 0.10.4 (2026-12-11)
 
 Library updates, no action after updating.
