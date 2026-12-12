@@ -2,6 +2,7 @@
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
+import { assertDatabaseWritable } from "../db/writableCheck.js";
 import type { DistanceMetric } from "../config.js";
 import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
@@ -277,6 +278,13 @@ function openDatabase(dbPath: string): SqliteDatabase {
   }
 
   const db = new Database(dbPath);
+  try {
+    // A file SQLite can open but not write (issue #37) would only fail later, in the middle of an index job.
+    assertDatabaseWritable(db, dbPath);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   db.pragma("foreign_keys = ON");
   return db;
 }
