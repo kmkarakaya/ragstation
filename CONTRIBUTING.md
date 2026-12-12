@@ -41,6 +41,41 @@ Run these and fix what fails:
 - `npm run build:admin-css`, when you changed Tailwind classes in `admin/` (the built CSS is committed; CI fails when it is stale)
 - `npm run eval`, when you changed how files are read, chunked or retrieved. Run it before and after, and write both sets of numbers in the pull request.
 
+## Design principles
+
+These are decisions the project has made. They decide what fits RAGStation. A pull request that goes against one of them needs an issue and a yes from the maintainer first.
+
+### What RAGStation is
+
+- **Retrieval first.** RAGStation finds the evidence in your documents (`/retrieve`). Answering with a chat model (`/query`) is optional. The chat model runs outside RAGStation, so its limits are stated honestly, never promised away.
+- **One server, one organisation.** The admin is the server's owner. Several organisations run several servers.
+- **No conversation history.** Each `/query` question is answered on its own and RAGStation stores no conversations. An app that needs follow-up questions keeps the conversation itself.
+- **A product others install.** Nothing depends on one machine: no absolute paths in the registry, no tests against a particular LLM server.
+
+### How it is built
+
+- **API first.** Every feature is in the API (`/v1`) first, documented in `docs/openapi.yaml`. The admin panel is only a client of that API: it reads capabilities, settings, limits and allowed values from it and keeps no copies of its own.
+- **LangChain first.** RAGStation reaches external systems through LangChain's standard classes: vector store (`VectorStore`), embeddings (`Embeddings`), chat model, rerankers (`BaseDocumentCompressor`), retrievers (`BaseRetriever`) and document readers (`BaseDocumentLoader`). This is what lets one component be swapped for another later.
+  - Use a package LangChain maintains. `@langchain/community` is sunset: add no new uses of it.
+  - When LangChain's ready-made class does not fit, write your own class on the same LangChain base class, and write the reason in `docs/architecture.md`.
+  - When LangChain offers no operation at all (for example creating a collection in the vector database), the provider's own client may be used, but only inside that provider's one adapter file, never spread through the code.
+- **No provider lock-in.** Embedding and chat services are any OpenAI-compatible API that an admin adds in the panel. No code for one embedding or chat provider's own API (for example Ollama's). The built-in embedding model and reranker run inside RAGStation and need no outside service after their one-time download.
+
+### Settings and setup
+
+- **Two places for settings.** `.env` holds only the machine's settings: port, paths, the Chroma address. Everything else is a setting in the admin panel, stored in the registry. There is no config file.
+- **Settings apply at once.** A setting, a service or a model changed in the panel (or through `/v1/admin`) takes effect immediately. No restart of the server or of Docker.
+- **No keys in `.env`.** Service API keys are entered in the panel, stored in the registry and never returned by the API.
+- **No setup wizard and no onboarding script.** On the first start the server prints a one-time setup code in its log; the first admin is created with it in the panel. Services, models and access keys are added in the panel afterwards.
+- **The panel never touches the machine.** It does not write `.env`, does not control Docker and has no access to the Docker socket. A machine setting is changed by whoever runs the server, followed by a restart.
+- **One command to run.** `docker compose up -d` always gives a working server with the sample collection, with no other service to install.
+
+### Security
+
+- **Sign-in is always on.** There is no mode without sign-in.
+- **The public API needs an access key** by default (the setting `requireAccessKey`).
+- **No arbitrary server paths.** A collection's documents are uploaded into its own folder; the only other source is a read-only subfolder of the one root the machine owner shares, picked by an admin.
+
 ## Project rules
 
 [CLAUDE.md](CLAUDE.md) has the full rules and conventions. They are written for AI agents, but humans follow them too. The short version:
@@ -49,7 +84,7 @@ Run these and fix what fails:
 - Request bodies and config are checked with zod 4 strict schemas (`z.strictObject({...})`, `z.url()`).
 - Errors are `HttpError` (or `RagQueryError`). A new error code is added to the `ApiErrorCode` union.
 - Every registry query is scoped to the tenant.
-- `.env` is for machine settings only (port, paths). Everything else is a setting in the admin panel. Do not add environment variables for anything else.
+- `.env` is for machine settings only (see [Design principles](#design-principles)). Do not add environment variables for anything else.
 - An API change updates `docs/openapi.yaml` and the endpoint document (`docs/user_api_endpoints.md` or `docs/admin_api_endpoints.md`).
 - A change to how files are read or chunked bumps `INDEX_FORMAT_VERSION` and needs an `npm run eval` run.
 - Every fact has one home in the docs. The table in the "Docs & knowledge graph" section of CLAUDE.md says which document to update for which change.
