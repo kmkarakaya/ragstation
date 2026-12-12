@@ -1,0 +1,161 @@
+import type { Document } from "@langchain/core/documents";
+import type { EmbeddingsInterface } from "@langchain/core/embeddings";
+import type { VectorStore } from "@langchain/core/vectorstores";
+import type { DistanceMetric } from "../config.js";
+
+/**
+ * The one score scale of every adapter: a distance, lower is better, defined per metric from the two vectors:
+ *
+ * - `l2` → squared Euclidean distance Σ(aᵢ − bᵢ)²
+ * - `cosine` → 1 − cos(a, b)
+ * - `ip` → 1 − a·b (inner product)
+ *
+ * The threshold setting (`retrievalDistanceThreshold`, stored per collection) and the API field `distanceScore`
+ * are distances on this scale; an adapter whose database returns something else (a similarity, a scaled distance)
+ * converts it to this scale in its own file, so the ordering and the threshold mean the same on every database.
+ * `canonicalDistance` is the reference implementation the conformance suite checks every adapter against.
+ */
+export function canonicalDistance(metric: DistanceMetric, a: number[], b: number[]): number {
+  if (a.length !== b.length) {
+    throw new Error(`Vectors must have the same length to compare (${a.length} vs ${b.length}).`);
+  }
+  let dot = 0;
+  switch (metric) {
+    case "l2": {
+      let sum = 0;
+      for (let i = 0; i < a.length; i += 1) {
+        const difference = a[i]! - b[i]!;
+        sum += difference * difference;
+      }
+      return sum;
+    }
+    case "cosine": {
+      let normA = 0;
+      let normB = 0;
+      for (let i = 0; i < a.length; i += 1) {
+        dot += a[i]! * b[i]!;
+        normA += a[i]! * a[i]!;
+        normB += b[i]! * b[i]!;
+      }
+      if (normA === 0 || normB === 0) return 1;
+      return 1 - dot / (Math.sqrt(normA) * Math.sqrt(normB));
+    }
+    case "ip": {
+      for (let i = 0; i < a.length; i += 1) dot += a[i]! * b[i]!;
+      return 1 - dot;
+    }
+  }
+}
+
+/**
+ * The collection does not exist: raised by adapters (and only adapters) when a store-independent operation names a
+ * missing collection, replacing the old Chroma-only check. Adapters convert their database's own "not found" error
+ * into this; callers check with `isCollectionNotFoundError`.
+ */
+export class CollectionNotFoundError extends Error {
+  readonly collectionName: string;
+
+  constructor(collectionName: string) {
+    super(`Collection not found: ${collectionName}`);
+    this.name = "CollectionNotFoundError";
+    this.collectionName = collectionName;
+  }
+}
+
+/**
+ * True when the error says the collection does not exist: a `CollectionNotFoundError`, or a database error whose
+ * message says so ("Collection [...] does not exist" / "collection not found" / "the requested resource could not
+ * be found"). Never a bare "404" substring: physical collection names contain digits, so an unrelated error that
+ * echoes the name must not count as "gone".
+ */
+export function isCollectionNotFoundError(error: unknown): boolean {
+  if (error instanceof CollectionNotFoundError) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bcollection\b.*\b(does not exists?|not found)\b/i.test(message) || /requested resource could not be found/i.test(message);
+}
+
+/** Key of the vector distance on the documents `distancesByIds` returns (never leaves the search). */
+export const CHUNK_DISTANCE_KEY = "__distance";
+
+/** One stored chunk of an index, as listed for an incremental re-index: id and metadata only (no text, no vector). */
+export type IndexedChunk = {
+  id: string;
+  metadata: Record<string, string | number | boolean | null>;
+};
+
+/** The stored text and vector of one chunk; null when the store has none for it. */
+export type StoredChunk = { document: string | null; embedding: number[] | null };
+
+/** Reads an existing (active) physical collection, for an incremental re-index. */
+export type IndexReader = {
+  /**
+   * Every chunk's id and metadata, read in pages. No texts and no vectors, so listing a large index stays small;
+   * those are read per write slice with getChunks.
+   */
+  listChunks(signal?: AbortSignal): Promise<IndexedChunk[]>;
+  /** How many chunks the index holds, to check that the listing is complete. */
+  count?(signal?: AbortSignal): Promise<number>;
+  /** The stored text and vector of these chunk ids; ids that are not stored are missing from the map. */
+  getChunks(ids: string[], signal?: AbortSignal): Promise<Map<string, StoredChunk>>;
+};
+
+/**
+ * What RAGStation needs from a vector database beyond what LangChain's `VectorStore` offers: creating and dropping
+ * collections, readability and counts, chunk reads by id / metadata / page, stored vectors, and the LangChain
+ * `VectorStore` itself. One implementation per database (Chroma: `src/vectorStores/chroma.ts`); every implementation
+ * must pass the conformance suite (`test/helpers/vectorStoreConformance.ts`) and return distances on the scale
+ * defined by `canonicalDistance`.
+ *
+ * Timeouts: callers pass `timeoutMs`/`signal` per call where they have one (readiness checks use the configured
+ * ready timeout, searches the RAG timeout); an adapter applies its database's own deadline when the caller names
+ * none. Every method that names a collection rejects with `CollectionNotFoundError` when it does not exist, unless
+ * stated otherwise (`deleteCollection` treats it as done).
+ */
+export type VectorStoreAdapter = {
+  /** Creates a physical collection with the given distance metric (and the collection's own configuration, if any). */
+  createCollection(input: {
+    name: string;
+    distanceMetric: DistanceMetric;
+    chromaConfiguration?: Record<string, unknown>;
+  }): Promise<void>;
+  /** Resolves with the chunk count when the collection can be read; rejects with `CollectionNotFoundError` when it does not exist. */
+  assertReadable(input: { name: string; timeoutMs?: number; abortSignal?: AbortSignal }): Promise<{ count: number }>;
+  /** Deletes a collection; a collection that does not exist is not an error. */
+  deleteCollection(input: { name: string }): Promise<void>;
+  /** The database is alive. */
+  heartbeat(input?: { timeoutMs?: number }): Promise<void>;
+  /**
+   * Loads the chunks with these ids from a collection, with their distance (on the `canonicalDistance` scale, in
+   * `metadata.__distance`) to the query vector. Ids that do not exist are left out; the order is the store's.
+   */
+  distancesByIds(input: {
+    collectionName: string;
+    queryVector: number[];
+    ids: string[];
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<Document[]>;
+  /**
+   * Loads the chunks with these chunkIndex values from a collection (any file; the caller keeps those of the right
+   * file): text and stored metadata, no vectors. chunkIndex is unique within a collection.
+   */
+  chunksByIndexes(input: {
+    collectionName: string;
+    chunkIndexes: number[];
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<Document[]>;
+  /**
+   * Removes every chunk of one source file (chunks carry the file's path in metadata.sourcePath). Returns how many
+   * chunks and loaded documents were removed.
+   */
+  deleteSourceChunks(input: {
+    collectionName: string;
+    sourcePath: string;
+    timeoutMs?: number;
+  }): Promise<{ chunkCount: number; documentCount: number }>;
+  /** Reads an existing collection for an incremental re-index: paged listing, count, stored texts and vectors. */
+  openIndexReader(collectionName: string): IndexReader;
+  /** The LangChain `VectorStore` of a collection: writing (addVectors/addDocuments) and similarity search. */
+  vectorStore(collectionName: string, embeddings: EmbeddingsInterface): VectorStore;
+};

@@ -1,0 +1,201 @@
+import { Document } from "@langchain/core/documents";
+import type { EmbeddingsInterface } from "@langchain/core/embeddings";
+import { VectorStore } from "@langchain/core/vectorstores";
+import type { DistanceMetric } from "../config.js";
+import {
+  canonicalDistance,
+  CHUNK_DISTANCE_KEY,
+  CollectionNotFoundError,
+  type IndexedChunk,
+  type IndexReader,
+  type StoredChunk,
+  type VectorStoreAdapter,
+} from "./types.js";
+
+/** One collection of the in-memory store: its distance metric and its chunks by id. */
+type MemoryCollection = {
+  distanceMetric: DistanceMetric;
+  chunks: Map<string, StoredChunk & { metadata: Record<string, unknown> }>;
+};
+
+/** The distance metric the in-memory store uses for a collection that was never created explicitly. */
+const DEFAULT_METRIC: DistanceMetric = "l2";
+
+/**
+ * The in-memory `VectorStore`: brute force over the collection's chunks with `canonicalDistance`, best first.
+ * It exists so unit tests of the retrieval code have a real (tiny) store; the adapter around it
+ * (`createMemoryVectorStoreAdapter`) is what the conformance suite runs against.
+ */
+export class MemoryVectorStore extends VectorStore {
+  /** The shared state of the adapter that made this store (its collection's chunks and metric). */
+  private readonly collection: MemoryCollection;
+
+  _vectorstoreType(): string {
+    return "memory";
+  }
+
+  constructor(embeddings: EmbeddingsInterface, collection: MemoryCollection) {
+    super(embeddings, {});
+    this.collection = collection;
+  }
+
+  async addVectors(
+    vectors: number[][],
+    documents: Document[],
+    options?: { ids?: string[] },
+  ): Promise<string[]> {
+    if (vectors.length === 0) return [];
+    if (vectors.length !== documents.length) throw new Error("Vectors and documents must have the same length");
+    const ids = options?.ids ?? vectors.map((_, index) => `memory-${index}-${Date.now()}`);
+    vectors.forEach((vector, index) => {
+      this.collection.chunks.set(ids[index]!, {
+        document: documents[index]!.pageContent,
+        embedding: vector,
+        metadata: { ...documents[index]!.metadata },
+      });
+    });
+    return ids;
+  }
+
+  async addDocuments(documents: Document[], options?: { ids?: string[] }): Promise<string[]> {
+    const vectors = await this.embeddings.embedDocuments(documents.map((document) => document.pageContent));
+    return this.addVectors(vectors, documents, options);
+  }
+
+  async similaritySearchVectorWithScore(query: number[], k: number): Promise<[Document, number][]> {
+    const scored: Array<[Document, number]> = [];
+    for (const [id, chunk] of this.collection.chunks) {
+      if (!chunk.embedding) continue;
+      const distance = canonicalDistance(this.collection.distanceMetric, query, chunk.embedding);
+      scored.push([new Document({
+        id,
+        pageContent: chunk.document ?? "",
+        metadata: { ...chunk.metadata },
+      }), distance]);
+    }
+    scored.sort((left, right) => left[1] - right[1]);
+    return scored.slice(0, k);
+  }
+
+  async delete(params: { ids?: string[] }): Promise<void> {
+    for (const id of params.ids ?? []) this.collection.chunks.delete(id);
+  }
+}
+
+/**
+ * The in-memory `VectorStoreAdapter`: every operation runs over a `Map` in this process, distances with
+ * `canonicalDistance`. Used by the conformance suite (the store-independent half of it) and by unit tests that
+ * need a real vector store without Chroma.
+ */
+export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
+  const collections = new Map<string, MemoryCollection>();
+  const collectionOf = (name: string): MemoryCollection => {
+    const collection = collections.get(name);
+    if (!collection) throw new CollectionNotFoundError(name);
+    return collection;
+  };
+  const ensureCollection = (name: string, distanceMetric: DistanceMetric = DEFAULT_METRIC): MemoryCollection => {
+    let collection = collections.get(name);
+    if (!collection) {
+      collection = { distanceMetric, chunks: new Map() };
+      collections.set(name, collection);
+    }
+    return collection;
+  };
+
+  return {
+    async createCollection(input) {
+      ensureCollection(input.name, input.distanceMetric);
+    },
+
+    async assertReadable(input) {
+      return { count: collectionOf(input.name).chunks.size };
+    },
+
+    async deleteCollection(input) {
+      // A collection that does not exist is not an error (the cleanup path relies on it).
+      collections.delete(input.name);
+    },
+
+    async heartbeat() {
+      // Always alive.
+    },
+
+    async distancesByIds(input) {
+      if (input.ids.length === 0) return [];
+      const collection = collectionOf(input.collectionName);
+      const docs: Document[] = [];
+      for (const id of input.ids) {
+        const chunk = collection.chunks.get(id);
+        if (!chunk?.embedding) continue;
+        const distance = canonicalDistance(collection.distanceMetric, input.queryVector, chunk.embedding);
+        docs.push(new Document({
+          id,
+          pageContent: chunk.document ?? "",
+          metadata: { ...chunk.metadata, [CHUNK_DISTANCE_KEY]: distance },
+        }));
+      }
+      return docs;
+    },
+
+    async chunksByIndexes(input) {
+      if (input.chunkIndexes.length === 0) return [];
+      const collection = collectionOf(input.collectionName);
+      const wanted = new Set(input.chunkIndexes);
+      const docs: Document[] = [];
+      for (const [id, chunk] of collection.chunks) {
+        if (!wanted.has(chunk.metadata.chunkIndex as number)) continue;
+        docs.push(new Document({
+          id,
+          pageContent: chunk.document ?? "",
+          metadata: { ...chunk.metadata },
+        }));
+      }
+      return docs;
+    },
+
+    async deleteSourceChunks(input) {
+      const collection = collectionOf(input.collectionName);
+      const documentIds = new Set<string>();
+      let chunkCount = 0;
+      for (const [id, chunk] of collection.chunks) {
+        if (chunk.metadata.sourcePath !== input.sourcePath) continue;
+        collection.chunks.delete(id);
+        chunkCount += 1;
+        const documentId = chunk.metadata.documentId;
+        if (typeof documentId === "string") documentIds.add(documentId);
+      }
+      return { chunkCount, documentCount: documentIds.size };
+    },
+
+    openIndexReader(collectionName: string): IndexReader {
+      return {
+        async listChunks() {
+          const chunks: IndexedChunk[] = [];
+          for (const [id, chunk] of collectionOf(collectionName).chunks) {
+            chunks.push({ id, metadata: chunk.metadata as IndexedChunk["metadata"] });
+          }
+          return chunks;
+        },
+        async count() {
+          return collectionOf(collectionName).chunks.size;
+        },
+        async getChunks(ids: string[]) {
+          const collection = collectionOf(collectionName);
+          const stored = new Map<string, StoredChunk>();
+          for (const id of ids) {
+            const chunk = collection.chunks.get(id);
+            if (!chunk) continue;
+            stored.set(id, { document: chunk.document, embedding: chunk.embedding });
+          }
+          return stored;
+        },
+      };
+    },
+
+    vectorStore(collectionName: string, embeddings: EmbeddingsInterface): VectorStore {
+      // Mirrors the Chroma class: the collection is created on first use when it does not exist yet.
+      return new MemoryVectorStore(embeddings, ensureCollection(collectionName));
+    },
+  };
+}
