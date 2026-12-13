@@ -380,7 +380,7 @@ Example error cases:
 
 Important note:
 
-- Before leaving collection readability to LangChain, the backend confirms it by asking Chroma itself in the `resolveReadableCollection` layer (`assertChromaCollectionReadable`). This removes the risk of accidentally creating an empty collection (zero-downtime).
+- Before leaving collection readability to LangChain, the backend confirms it by asking Chroma itself in the `resolveReadableCollection` layer (the vector store adapter's `assertReadable`). This removes the risk of accidentally creating an empty collection (zero-downtime).
 
 This endpoint is the main product endpoint of the repo. It is the most critical API surface for the goal of a Vanilla RAG backend.
 
@@ -489,9 +489,17 @@ Theoretical role:
 Implementation in the repo:
 
 - Retrieval is done over the Chroma vector store in [src/rag.ts](../src/rag.ts).
-- The `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel })` function creates the Chroma client through LangChain.
+- The vector store is RAGStation's own `ChromaVectorStore` on LangChain's `VectorStore` base class, talking to Chroma through the official `chromadb` client ([src/vectorStores/](../src/vectorStores/)); `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel })` returns it for the collection's embedding. What LangChain's `VectorStore` does not offer (collection lifecycle, chunk reads by id and `chunkIndex`, stored vectors, readability, heartbeat) sits behind the `VectorStoreAdapter` interface ([src/vectorStores/types.ts](../src/vectorStores/types.ts)), one implementation per database: Chroma's in [src/vectorStores/chroma.ts](../src/vectorStores/chroma.ts) (the only file that imports `chromadb`), an in-memory one for tests. See [why our own class](#why-our-own-chroma-vectorstore-class).
 - The retrieval step is a similarity search, optionally merged with a keyword search ([hybrid search](#hybrid-search)), with an optional rerank of its top passages.
 - `/retrieve` and `/query` optionally add the chunks around each passage found, in the same file, as `context` (what the chat model gets in `/query`; the terms are in [Neighbouring passages](./user_api_endpoints.md#terms)); the passages found, their order and scores do not change; each gains `contextChunkStart`/`contextChunkEnd` when it was merged.
+
+#### Why our own Chroma `VectorStore` class
+
+- **`@langchain/community` is sunset** and its `Chroma` class is on its way out ([#44](https://github.com/kmkarakaya/ragstation/issues/44)); the project rules say to add no new uses of it ([CONTRIBUTING.md](../CONTRIBUTING.md#design-principles)).
+- **LangChain's base class already carries the contract**: `VectorStore` defines writing (`addVectors`/`addDocuments`) and searching (`similaritySearchVectorWithScore`); `ChromaVectorStore` implements them over the official `chromadb` client. The community class wrapped its own client setup; our class uses the official client directly, which is what the design principles ask for (provider-SDK calls stay in the provider's one adapter file).
+- **Nothing changes for users**: the wire format is the one the community class wrote (a chunk's `loc.lines` stored as the flat `locFrom`/`locTo`, `loc` restored on read; the same `query`/`upsert` calls), so indexes written before the switch are read without a re-index — an integration test compares the raw stored metadata of both classes byte for byte.
+- **One score scale**: every adapter returns distances on the scale `canonicalDistance` defines (a distance, lower is better: `l2` squared Euclidean, `cosine` 1 − cos, `ip` 1 − dot), so the per-collection distance threshold and `distanceScore` mean the same on every database; Chroma's own distances already are these (verified against Chroma 1.5.9).
+- **A new database only has to pass the conformance suite** ([test/helpers/vectorStoreConformance.ts](../test/helpers/vectorStoreConformance.ts)): it runs the same checks against the in-memory adapter and against live Chroma.
 
 What this means:
 
@@ -647,7 +655,7 @@ When a client calls `POST /v1/rag/collections/:collectionId/query`, this chain o
 8. If the collection is visible but not authorized, `403 COLLECTION_FORBIDDEN`; if it does not exist at all, `404 COLLECTION_NOT_FOUND` is returned.
 9. If the tenant's chat LLM is not chosen, the request ends here with `503 CHAT_NOT_CONFIGURED` (after the body validation and the collection resolution).
 10. `answerQuestion(question, { collectionName, retrievalK, embeddingProvider, embeddingModel, ... })` is called with the collection's active embedding pair.
-11. `assertChromaCollectionReadable`, the question embedding (`embedQuery`) and `similaritySearchVectorWithScore(queryVector, k)` run under timeout/abort protection. Embedding errors are classified as `EMBEDDING_PROVIDER_NOT_CONFIGURED` / `EMBEDDING_PROVIDER_UNREACHABLE` / `EMBEDDING_PROVIDER_ERROR` / `EMBEDDING_DIMENSION_MISMATCH`. When the collection has hybrid search, the keyword search runs here too and the two rankings are merged before the next step ([how](#hybrid-search)).
+11. The adapter's readability check (`assertReadable`), the question embedding (`embedQuery`) and `similaritySearchVectorWithScore(queryVector, k)` run under timeout/abort protection. Embedding errors are classified as `EMBEDDING_PROVIDER_NOT_CONFIGURED` / `EMBEDDING_PROVIDER_UNREACHABLE` / `EMBEDDING_PROVIDER_ERROR` / `EMBEDDING_DIMENSION_MISMATCH`. When the collection has hybrid search, the keyword search runs here too and the two rankings are merged before the next step ([how](#hybrid-search)).
 12. The chunks are sorted by the `distanceScore` field (with hybrid search: in fused order) and the ones above the collection threshold are removed.
 13. If no chunk is left, a `422 NO_RELEVANT_CONTEXT` error is returned.
 14. When the collection has neighbouring passages on, the chunks around each chunk kept are loaded from the vector store and joined into the context, nearest first, while the budget allows ([how](#neighbouring-passages)); `sources` in the response stays the chunks found and `context` carries the joined passages. `/retrieve` does the same after its own step 12.
