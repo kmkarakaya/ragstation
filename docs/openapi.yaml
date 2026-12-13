@@ -287,8 +287,9 @@ paths:
             EMBEDDING_PROVIDER_NOT_CONFIGURED (the collection uses the openai-compatible provider but
             its embedding service no longer exists), EMBEDDING_PROVIDER_UNREACHABLE (the embedding service cannot be
             reached, or the built-in model cannot be downloaded or loaded), MODEL_BACKPRESSURE (overload, embedding
-            queue timeout, or an interrupted step: details.cause is step_timeout when the step took longer than the
-            step timeout setting, provider_timeout when the model's service cut it off), COLLECTION_INDEXING (a queued or running index job is building
+            queue timeout, an interrupted step: details.cause is step_timeout when the step took longer than the
+            step timeout setting, provider_timeout when the model's service cut it off, or the vector store could not
+            be reached — no Retry-After header and no details in that case), COLLECTION_INDEXING (a queued or running index job is building
             the first version; details { collectionId, jobStatus: queued | running, queuePosition }), or
             COLLECTION_STORAGE_INCONSISTENT.
             A request that waited longer than the queue wait setting (queueTimeoutMs, Settings > Load) in the embedding model's queue (a first
@@ -412,9 +413,10 @@ paths:
             CHAT_PROVIDER_UNREACHABLE (the chat LLM API cannot be reached), EMBEDDING_PROVIDER_NOT_CONFIGURED
             (the collection uses the openai-compatible embedding provider but its embedding service no longer exists),
             EMBEDDING_PROVIDER_UNREACHABLE (the embedding service cannot be reached, or the built-in model cannot
-            be downloaded or loaded), MODEL_BACKPRESSURE (overload, generation/embedding queue timeout, or an
+            be downloaded or loaded), MODEL_BACKPRESSURE (overload, generation/embedding queue timeout, an
             interrupted step: details.cause is step_timeout when the step took longer than the step timeout setting,
-            provider_timeout when the model's service cut it off), COLLECTION_INDEXING (details { collectionId,
+            provider_timeout when the model's service cut it off, or the vector store could not be reached — no
+            Retry-After header and no details in that case), COLLECTION_INDEXING (details { collectionId,
             jobStatus, queuePosition }), or COLLECTION_STORAGE_INCONSISTENT.
             A request that waited longer than the queue wait setting (queueTimeoutMs, Settings > Load) in the embedding model's queue (a first
             built-in model load does not count) or for its chat service (more requests than its
