@@ -63,6 +63,7 @@ import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
 import { assertEmbeddingAvailable } from "./modelAvailability.js";
 import { chromaVectorStoreAdapter } from "../vectorStores/chroma.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import {
   MAX_FILES_PER_UPLOAD,
   UPLOAD_TEMP_PREFIX,
@@ -210,14 +211,15 @@ function serializeJob(
 
 /**
  * Removes every chunk of one source file from a physical collection: the default behind the
- * `documentIndex.deleteSourceChunks` seam (AppDependencies), over the vector store adapter.
+ * `documentIndex.deleteSourceChunks` seam (AppDependencies), on the vector store adapter the caller passes (the
+ * app's own instance, never one built from the config here).
  */
 export async function deleteSourceChunks(input: {
   name: string;
   sourcePath: string;
-  runtimeConfig: ResolvedConfig;
+  vectorStoreAdapter: VectorStoreAdapter;
 }): Promise<{ chunkCount: number; documentCount: number }> {
-  return chromaVectorStoreAdapter(input.runtimeConfig).deleteSourceChunks({
+  return input.vectorStoreAdapter.deleteSourceChunks({
     collectionName: input.name,
     sourcePath: input.sourcePath,
   });
@@ -225,6 +227,9 @@ export async function deleteSourceChunks(input: {
 
 export function createAdminRouter(deps: AppDependencies, runtimeConfig: ResolvedConfig = deps.runtimeConfig ?? config) {
   const router = express.Router({ caseSensitive: true });
+  // The app's one vector store adapter (createApp fills it in from the server's); the config-built one is only a
+  // fallback for a router built without app.locals.dependencies.
+  const vectorStoreAdapter = deps.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
 
   /** Server-side progress of a queued or running job (from its events); finished jobs have none. */
   async function loadActiveJobProgress(context: RequestContext, job: IndexJob): Promise<IndexJobProgressSummary | undefined> {
@@ -1481,7 +1486,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           removed = await (deps.documentIndex?.deleteSourceChunks ?? deleteSourceChunks)({
             name: collection.activePhysicalCollection,
             sourcePath: filePath,
-            runtimeConfig,
+            vectorStoreAdapter,
           });
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);

@@ -6,6 +6,7 @@ import type { CollectionRegistry } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { createIndexJobRunner, type IndexJobRunner } from "./indexing/jobRunner.js";
 import { chromaVectorStoreAdapter } from "./vectorStores/chroma.js";
+import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import { createFolderScanCycle } from "./indexing/folderScan.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "./indexing/cleanup.js";
 import { STALE_JOB_THRESHOLD_MS } from "./indexing/jobs.js";
@@ -62,6 +63,8 @@ export async function runStartupMaintenance(input: {
   /** The keyword index (hybrid search): retired indexes lose their table, tables without a live index are dropped. */
   keywordIndex?: KeywordIndex;
   cleanupRetiredPhysicalCollectionsFn?: typeof cleanupRetiredPhysicalCollections;
+  /** The server's one vector store adapter (retired collections are dropped through it). */
+  vectorStoreAdapter?: VectorStoreAdapter;
 }): Promise<void> {
   // Running jobs send a heartbeat; one without it for this long was interrupted (stop or crash).
   const staleThresholdMs = input.staleThresholdMs ?? STALE_JOB_THRESHOLD_MS;
@@ -88,6 +91,7 @@ export async function runStartupMaintenance(input: {
       log: (message) => log.log(message),
       logEvent: input.logEvent,
       keywordIndex: input.keywordIndex,
+      vectorStoreAdapter: input.vectorStoreAdapter,
     });
     if (count > 0) {
       log.log(`Cleaned up ${count} retired physical collections on startup.`);
@@ -120,6 +124,8 @@ export function createMaintenanceCycle(input: {
   now?: () => number;
   cleanupLimit?: number;
   cleanupRetiredPhysicalCollectionsFn?: typeof cleanupRetiredPhysicalCollections;
+  /** The server's one vector store adapter (retired collections are dropped through it). */
+  vectorStoreAdapter?: VectorStoreAdapter;
 }): () => Promise<void> {
   const { registry, jobRunner, runtimeConfig } = input;
   const log = input.log ?? console;
@@ -147,6 +153,7 @@ export function createMaintenanceCycle(input: {
         log: (message) => log.log(message),
         logEvent: input.logEvent,
         keywordIndex: input.keywordIndex,
+        vectorStoreAdapter: input.vectorStoreAdapter,
       }).catch((error) => log.error("Cleaning up retired physical collections failed:", error));
       if (runtimeConfig.logRetentionDays && now() - lastLogPruneAt >= LOG_RETENTION_CHECK_INTERVAL_MS) {
         lastLogPruneAt = now();
@@ -273,7 +280,7 @@ export async function startServer(input: {
   // Maintenance first (fails stale running jobs), then the jobs still queued from before the restart are queued
   // again (in their order), then the first-run sample collection. None of it blocks serving.
   const startupMaintenancePromise = Promise.resolve()
-    .then(() => startupMaintenance({ registry, runtimeConfig, log, logEvent, keywordIndex }))
+    .then(() => startupMaintenance({ registry, runtimeConfig, log, logEvent, keywordIndex, vectorStoreAdapter }))
     .catch((error) => {
       log.error("Startup maintenance crashed unexpectedly:", error);
     })
@@ -290,7 +297,7 @@ export async function startServer(input: {
   // crashed) are failed within minutes, queued jobs nobody holds are queued here, retired physical collections are
   // deleted once their retention has passed, and old operational log entries are pruned daily.
   const staleJobCheckIntervalMs = input.staleJobCheckIntervalMs ?? 60_000;
-  const maintenanceCycle = createMaintenanceCycle({ registry, jobRunner, runtimeConfig, log, logEvent, keywordIndex });
+  const maintenanceCycle = createMaintenanceCycle({ registry, jobRunner, runtimeConfig, log, logEvent, keywordIndex, vectorStoreAdapter });
   // Collections that read a server folder: checked on the same tick, at most every folderScanIntervalMinutes.
   const folderScanCycle = createFolderScanCycle({ registry, jobRunner, runtimeConfig, log, logEvent });
   // Ticks wait until the startup maintenance has finished, so the two never work on the same collections at once.

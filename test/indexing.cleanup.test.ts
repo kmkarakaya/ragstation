@@ -20,6 +20,7 @@ import type {
 import { startServer, runStartupMaintenance } from "../src/server.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 let tempDir: string;
 let dbPath: string;
@@ -194,6 +195,32 @@ describe("retention cleanup", () => {
     assert.equal(event.physicalCollection, name);
     assert.equal(event.details?.idempotentStorageMissing, false);
     assert.equal(typeof event.latencyMs, "number");
+  });
+
+  it("drops a retired collection on the vector store adapter it was given", async () => {
+    const name = await seedPhysicalRecord({
+      version: "20260604t110500_000z",
+      status: "delete_pending",
+      deleteAfter: "2026-06-04T11:00:00.000Z",
+    });
+    const deletedNames: string[] = [];
+
+    const count = await cleanupRetiredPhysicalCollections({
+      registry,
+      runtimeConfig: createRuntimeConfig(),
+      now: new Date("2026-06-04T12:00:00.000Z"),
+      vectorStoreAdapter: {
+        ...fakeVectorStoreAdapter(),
+        deleteCollection: async ({ name: recordName }) => {
+          deletedNames.push(recordName);
+        },
+      },
+    });
+
+    const record = await registry.getPhysicalCollection(name);
+    assert.equal(count, 1);
+    assert.deepEqual(deletedNames, [name]);
+    assert.equal(record?.status, "deleted");
   });
 
   it("marks cleanup failures as cleanup_failed and stores the error", async () => {

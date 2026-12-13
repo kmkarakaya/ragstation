@@ -16,6 +16,7 @@ import { seedAdminUsers, TEST_PASSWORD } from "./helpers/authSession.js";
 import { checkUploadName } from "../src/documents/collectionFiles.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { buildKeywordQuery, SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const stubEmbeddingTarget = async () => ({
   provider: "builtin" as const,
@@ -221,6 +222,46 @@ describe("collection files API", () => {
     const unknown = await registry.getVisibleCollection(context, id);
     assert.equal(unknown?.indexedFileCount, undefined);
     assert.equal(unknown?.chunkCount, 0);
+  });
+
+  it("deletes a document's chunks on the vector store adapter the app was given", async () => {
+    const calls: Array<{ collectionName: string; sourcePath: string }> = [];
+    await start({}, undefined, {
+      vectorStoreAdapter: {
+        ...fakeVectorStoreAdapter(),
+        deleteSourceChunks: async (input) => {
+          calls.push(input);
+          return { chunkCount: 1, documentCount: 1 };
+        },
+      },
+    });
+    const context = { tenantId: "default", userId: "local-dev", requestId: "r" };
+    const id = await createCollection();
+    const folder = path.join(projectRoot, "data", "collections", id);
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
+    const queued = await registry.beginIndexJob(context, id);
+    const running = await registry.markIndexJobRunning(queued.id);
+    await registry.createPhysicalCollectionRecord({
+      name: running.targetPhysicalCollection,
+      tenantId: context.tenantId,
+      collectionId: id,
+      version: running.targetVersion,
+      chromaConfiguration: running.targetChromaConfiguration,
+    });
+    await registry.completeIndexJob(running.id, {
+      activePhysicalCollection: running.targetPhysicalCollection,
+      activeVersion: running.targetVersion,
+      indexedFileCount: 1,
+      documentCount: 1,
+      chunkCount: 1,
+      retentionMs: 1000,
+    });
+
+    assert.equal((await fetch(`${baseUrl}/v1/admin/collections/${id}/files/a.md`, { method: "DELETE" })).status, 204);
+    assert.deepEqual(calls, [{
+      collectionName: running.targetPhysicalCollection,
+      sourcePath: path.join(folder, "a.md"),
+    }]);
   });
 
   it("removes a deleted document's chunks from the keyword index too (same source path as the vector index)", async () => {
