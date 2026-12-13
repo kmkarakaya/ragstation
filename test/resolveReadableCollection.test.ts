@@ -3,8 +3,10 @@ import type { Request } from "express";
 import { describe, it } from "node:test";
 import { resolveReadableCollection } from "../src/collections/resolveReadableCollection.js";
 import type { CollectionRegistry, IndexJob, RagCollection } from "../src/collections/types.js";
-import { HttpError } from "../src/http/errors.js";
+import { buildErrorReply, HttpError } from "../src/http/errors.js";
 import { config } from "../src/config.js";
+import { OperationAbortError, OperationTimeoutError } from "../src/observability/timeout.js";
+import { CollectionNotFoundError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const context = { tenantId: "default", userId: "u", requestId: "r" };
@@ -69,5 +71,62 @@ describe("resolveReadableCollection without an active index", () => {
 
   it("lets a registry error through instead of telling the client to re-index", async () => {
     await assert.rejects(outcome(registry([{ status: "indexing" }], new Error("SQLITE_BUSY"))), /SQLITE_BUSY/);
+  });
+});
+
+describe("resolveReadableCollection and the readability check's own failures", () => {
+  /** The API reply a failing readability check produces, through the central error handler. */
+  async function replyOf(assertReadable: VectorStoreAdapter["assertReadable"]) {
+    const adapter = fakeVectorStoreAdapter({ count: 1 });
+    try {
+      await resolveReadableCollection(
+        request("c1"),
+        { registry: registry([{ status: "ready", activePhysicalCollection: "phys_1" }], null) },
+        config,
+        { vectorStoreAdapter: { ...adapter, assertReadable } },
+      );
+      return { readable: true } as const;
+    } catch (error) {
+      return buildErrorReply(error);
+    }
+  }
+
+  it("answers a timed-out readability check with 503 COLLECTION_STORAGE_INCONSISTENT, not 500", async () => {
+    const reply = await replyOf(async () => {
+      throw new OperationTimeoutError("Chroma getCollection phys_1 timed out after 5000ms.");
+    });
+    assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "COLLECTION_STORAGE_INCONSISTENT");
+    assert.deepEqual(reply.body.details, { physicalCollection: "phys_1" });
+  });
+
+  it("answers an aborted readability check the same way", async () => {
+    const reply = await replyOf(async () => {
+      throw new OperationAbortError("Chroma count phys_1 aborted.");
+    });
+    assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "COLLECTION_STORAGE_INCONSISTENT");
+    assert.deepEqual(reply.body.details, { physicalCollection: "phys_1" });
+  });
+
+  it("answers a collection missing in the store with 503 COLLECTION_STORAGE_INCONSISTENT", async () => {
+    const reply = await replyOf(async () => {
+      throw new CollectionNotFoundError("phys_1");
+    });
+    assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "COLLECTION_STORAGE_INCONSISTENT");
+    assert.deepEqual(reply.body.details, { collectionId: "c1", physicalCollection: "phys_1" });
+  });
+
+  it("lets any other store error through (the error handler answers it)", async () => {
+    const reply = await replyOf(async () => {
+      throw new Error("connect ECONNREFUSED 127.0.0.1:8000");
+    });
+    assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
   });
 });

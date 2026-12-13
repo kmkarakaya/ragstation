@@ -13,6 +13,8 @@ import { collectionFolder } from "../src/documents/collectionFiles.js";
 import { documentEmbeddingBatchSize } from "../src/embeddings/index.js";
 import type { IndexJobEvent } from "../src/collections/types.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
+import { OperationTimeoutError } from "../src/observability/timeout.js";
+import { RagQueryError } from "../src/rag.js";
 
 /** Embeddings that need no model: one one-dimensional vector per text. */
 const fakeEmbeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0]) } as any;
@@ -315,6 +317,62 @@ describe("buildPhysicalCollection", () => {
     assert.ok(assertReadableCall);
     assert.equal(assertReadableCall.timeoutMs, 12345);
     assert.equal(assertReadableCall.abortSignal, controller.signal);
+  });
+
+  it("fails the job with the readability check's own error when the check times out", async () => {
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: {
+          id: "col-1",
+          tenantId: "t1",
+          hybridSearch: false, keywordWeight: null,
+          neighbourPassages: false, neighbourWindow: null,
+          displayName: "Test",
+          status: "indexing",
+          documentsChanged: false, sourceFolder: null,
+          embeddingProvider: "builtin" as const,
+          embeddingModel: "m1",
+          distanceMetric: "l2",
+          chromaCollectionConfiguration: {},
+          chunkSize: 100,
+          chunkOverlap: 0,
+          retrievalK: 5,
+          retrievalDistanceThreshold: 0.5,
+          createdBy: "u1",
+          createdAt: "2026-06-04T00:00:00.000Z",
+          updatedAt: "2026-06-04T00:00:00.000Z",
+        },
+        targetPhysicalCollection: "rag_t1_col-1_v1",
+        targetVersion: "v1",
+        runtimeConfig: config,
+        log: () => {},
+        deps: {
+          analyzeIndexingSource: async () => ({
+            sourcePath: "data",
+            sourceFiles: [],
+            fileCount: 1,
+            loadedDocumentCount: 1,
+            unsupportedFiles: [],
+            fileWarnings: [],
+            documents: [new Document({ pageContent: "content", metadata: { documentId: "doc-1" } })],
+          }),
+          splitDocuments: async (documents) => documents,
+          createCollection: async () => {},
+          createVectorStore: () => ({ addVectors: async () => [] } as any),
+          getEmbeddings: () => fakeEmbeddings,
+          assertReadable: async () => {
+            throw new OperationTimeoutError("Chroma getCollection rag_t1_col-1_v1 timed out after 5000ms.");
+          },
+        },
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RagQueryError, `expected a RagQueryError, got ${String(error)}`);
+        assert.equal(error.code, "COLLECTION_STORAGE_INCONSISTENT");
+        assert.equal(error.statusCode, 503);
+        assert.deepEqual(error.details, { physicalCollection: "rag_t1_col-1_v1" });
+        return true;
+      },
+    );
   });
 
   it("does not mask the original build failure when best-effort target cleanup also fails", async () => {

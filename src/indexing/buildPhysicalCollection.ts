@@ -4,7 +4,7 @@ import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from ".
 import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHost.js";
 import { chromaVectorStoreAdapter, distanceMetricOf } from "../vectorStores/chroma.js";
 import type { IndexReader, StoredChunk, VectorStoreAdapter } from "../vectorStores/types.js";
-import { createVectorStore } from "../rag.js";
+import { assertCollectionReadable, createVectorStore } from "../rag.js";
 import type {
   CreateIndexJobEventInput,
   FullReindexReason,
@@ -756,7 +756,7 @@ export async function buildPhysicalCollection(input: {
         phaseCount: JOB_PHASE_COUNT,
       },
     });
-    await assertReadable({
+    await assertCollectionReadable(assertReadable, {
       name: targetPhysicalCollection,
       abortSignal: signal,
       timeoutMs: runtimeConfig.readyTimeoutMs,

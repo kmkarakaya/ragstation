@@ -561,17 +561,23 @@ export function clearConcurrencyLimits(): void {
   generationSemaphores.clear();
 }
 
+export type ReadableCheckInput = { name: string; timeoutMs?: number; abortSignal?: AbortSignal };
+
 /**
  * The readability check of one physical collection, answered as the API has always answered it: a missing
  * collection is COLLECTION_NOT_FOUND (404), a timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503).
  * The adapter raises the store-independent `CollectionNotFoundError`; the codes stay the Chroma-shaped ones.
+ *
+ * This is the one home of that mapping: every caller of `VectorStoreAdapter.assertReadable` runs the check through
+ * it (with the check itself as `readable`, so an injected fake goes through the same mapping), because a raw
+ * timeout error escaping the adapter would answer a /v1/rag request 500 INTERNAL_ERROR instead of the 503 it always was.
  */
-async function assertCollectionReadable(
-  adapter: VectorStoreAdapter,
-  input: { name: string; timeoutMs?: number; abortSignal?: AbortSignal },
+export async function assertCollectionReadable(
+  readable: (input: ReadableCheckInput) => Promise<{ count: number }>,
+  input: ReadableCheckInput,
 ): Promise<{ count: number }> {
   try {
-    return await adapter.assertReadable(input);
+    return await readable(input);
   } catch (error) {
     if (isCollectionNotFoundError(error)) {
       throw new RagQueryError("COLLECTION_NOT_FOUND", `Chroma collection not found: ${input.name}`, 404);
@@ -604,7 +610,7 @@ export async function checkChromaHealth(
 
     if (options?.collectionName) {
       try {
-        const { count } = await assertCollectionReadable(adapter, {
+        const { count } = await assertCollectionReadable((checkInput) => adapter.assertReadable(checkInput), {
           name: options.collectionName,
           timeoutMs: runtimeConfig.readyTimeoutMs,
         });
@@ -1021,7 +1027,7 @@ export async function retrieveSources(
   try {
     const adapter = options.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
     if (!options.collectionVerified) {
-      await assertCollectionReadable(adapter, {
+      await assertCollectionReadable((checkInput) => adapter.assertReadable(checkInput), {
         name: options.collectionName,
         timeoutMs: runtimeConfig.ragTimeoutMs,
       });
