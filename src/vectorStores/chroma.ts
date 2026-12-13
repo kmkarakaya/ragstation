@@ -92,8 +92,9 @@ function toCollectionNotFoundError(error: unknown, collectionName: string): unkn
  *   distances guard of the old class, and returns `[Document, distance]` pairs.
  * - Distances are Chroma's own, which for `l2` (squared Euclidean), `cosine` (1 − cos) and `ip` (1 − dot) are
  *   already the scale `canonicalDistance` defines (verified against Chroma 1.5.9); no conversion happens here.
- * - The collection is opened with `getOrCreateCollection`, as before: the indexing job creates it with the
- *   distance metric first (`createCollection` below), so in the normal flow this only finds it.
+ * - The collection is only opened, never created: `createCollection` below is the one place that makes a physical
+ *   collection, with its distance metric. A search or a write that reaches a collection which is gone reports
+ *   `CollectionNotFoundError` instead of recreating it with Chroma's default metric.
  *
  * The class itself has no database operations beyond writing and searching; everything else (creating and
  * dropping collections, reads by id and metadata, stored vectors) is the `VectorStoreAdapter` below.
@@ -102,7 +103,7 @@ export class ChromaVectorStore extends VectorStore {
   private readonly collectionName: string;
   private readonly clientParams: Omit<ChromaClientArgs, "path">;
   private client: ChromaClient | null = null;
-  private collection: Awaited<ReturnType<ChromaClient["getOrCreateCollection"]>> | null = null;
+  private collection: Awaited<ReturnType<ChromaClient["getCollection"]>> | null = null;
   private numDimensions: number | undefined;
 
   _vectorstoreType(): string {
@@ -120,12 +121,19 @@ export class ChromaVectorStore extends VectorStore {
     return this.client;
   }
 
-  /** The collection, opened on first use and created with the store's defaults when it does not exist yet. */
+  /**
+   * The collection, opened on first use. It is never created here: only `VectorStoreAdapter.createCollection` makes
+   * a physical collection, with the collection's own distance metric. A store that opens one that is gone (dropped
+   * by the cleanup between the readability check and the search, say) reports it instead of silently recreating it
+   * with Chroma's default metric.
+   */
   async ensureCollection() {
-    this.collection ??= await this.chromaClient().getOrCreateCollection({
-      name: this.collectionName,
-      embeddingFunction: null,
-    });
+    if (this.collection) return this.collection;
+    try {
+      this.collection = await this.chromaClient().getCollection({ name: this.collectionName });
+    } catch (error) {
+      throw toCollectionNotFoundError(error, this.collectionName);
+    }
     return this.collection;
   }
 
@@ -197,8 +205,9 @@ export class ChromaVectorStore extends VectorStore {
       const distance = firstDistances[i];
       if (typeof distance !== "number") continue;
       let metadata = (firstMetadatas[i] ?? {}) as Record<string, unknown>;
-      // The stored flat locFrom/locTo become metadata.loc.lines again, as the old class returned them.
-      if (metadata.locFrom !== undefined && metadata.locTo !== undefined) {
+      // The stored flat locFrom/locTo become metadata.loc.lines again, exactly on the old class's condition
+      // (`metadata.locFrom && metadata.locTo`), so what a search returns does not change.
+      if (metadata.locFrom && metadata.locTo) {
         metadata = {
           ...metadata,
           loc: { lines: { from: metadata.locFrom, to: metadata.locTo } },

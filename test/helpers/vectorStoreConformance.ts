@@ -52,6 +52,20 @@ export function runVectorStoreConformance(name: string, makeAdapter: () => Vecto
       );
     });
 
+    it("searching a collection that does not exist reports it and does not create it", async () => {
+      // Only `createCollection` makes a physical collection: a store that created one on first use would leave an
+      // empty collection behind with the database's default metric, and the search would look readable afterwards.
+      const adapter = await makeAdapter();
+      const name = collectionName("missing-search");
+      await assert.rejects(async () => {
+        await adapter.vectorStore(name, dummyEmbeddings).similaritySearchVectorWithScore([0], 1);
+      }, (error: unknown) => isCollectionNotFoundError(error));
+      await assert.rejects(
+        () => adapter.assertReadable({ name }),
+        (error: unknown) => error instanceof CollectionNotFoundError,
+      );
+    });
+
     for (const metric of ["l2", "cosine", "ip"] as DistanceMetric[]) {
       it(`${metric}: search distances equal canonicalDistance, best first`, async () => {
         const adapter = await makeAdapter();

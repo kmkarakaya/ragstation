@@ -194,8 +194,9 @@ export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
     },
 
     vectorStore(collectionName: string, embeddings: EmbeddingsInterface): VectorStore {
-      // Mirrors the Chroma class: the collection is created on first use when it does not exist yet.
-      return new MemoryVectorStore(embeddings, ensureCollection(collectionName));
+      // Mirrors the Chroma class: the collection must already exist (`createCollection` is the only way to make one),
+      // so searching or writing a missing one reports the not-found error instead of creating it.
+      return new MemoryVectorStore(embeddings, collectionOf(collectionName));
     },
   };
 }
