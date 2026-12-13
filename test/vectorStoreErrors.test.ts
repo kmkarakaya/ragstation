@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { describe, it, mock } from "node:test";
+import type { VectorStore } from "@langchain/core/vectorstores";
+import { config, type ResolvedConfig } from "../src/config.js";
+import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
+import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { buildErrorReply } from "../src/http/errors.js";
+import { OperationTimeoutError } from "../src/observability/timeout.js";
+import { RagQueryError, addNeighbouringPassages, assertCollectionReadable, checkChromaHealth, retrieveSources } from "../src/rag.js";
+import { CollectionNotFoundError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
+
+// Query embedding is stubbed: these tests never download the built-in model.
+mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
+
+const runtimeConfig: ResolvedConfig = { ...config, ragTimeoutMs: 10_000 };
+const PHYSICAL = "rag_default_errors_v1";
+const EMBEDDING = { embeddingProvider: "builtin" as const, embeddingModel: "onnx-community/embeddinggemma-2-ONNX" };
+
+const hit = (id: string, distance: number) =>
+  [{ metadata: { documentId: id, chunkIndex: 0, sourcePath: `data/${id}.md` }, pageContent: `text of ${id}` }, distance];
+const vectorHits = () => [hit("a", 0.1), hit("b", 0.2), hit("c", 0.3)];
+
+/** The API reply a failed search produces, through the central error handler. */
+async function replyOfSearch(searchFailure: (vectorStore: VectorStore) => VectorStore) {
+  const adapter = { ...fakeVectorStoreAdapter({ count: 3, search: vectorHits() as any }) };
+  adapter.vectorStore = () => searchFailure({} as VectorStore);
+  const error = await retrieveSources("alpha?", {
+    collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+    context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+  }).then(() => undefined, (thrown: unknown) => thrown);
+  assert.ok(error instanceof Error, "the search was expected to fail");
+  return { reply: buildErrorReply(error), error };
+}
+
+describe("a vector store error becomes the API answer it always was", () => {
+  it("a collection dropped between the readability check and the search is 503 COLLECTION_STORAGE_INCONSISTENT", async () => {
+    const { reply } = await replyOfSearch(() => ({
+      async similaritySearchVectorWithScore() {
+        throw new CollectionNotFoundError(PHYSICAL);
+      },
+    }) as unknown as VectorStore);
+    // The one intended change for users: on `main` the community class silently created an empty collection and
+    // answered 200 with no sources; before this fix the typed error escaped as 500 INTERNAL_ERROR.
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "COLLECTION_STORAGE_INCONSISTENT");
+    assert.deepEqual(reply.body.details, { physicalCollection: PHYSICAL });
+  });
+
+  it("the check before the request keeps its own answer: a missing collection is COLLECTION_NOT_FOUND 404", async () => {
+    await assert.rejects(
+      assertCollectionReadable(async () => { throw new CollectionNotFoundError(PHYSICAL); }, { name: PHYSICAL }),
+      (error: unknown) => error instanceof RagQueryError && error.code === "COLLECTION_NOT_FOUND" && error.statusCode === 404,
+    );
+  });
+
+  it("the check before the request keeps its own answer: a timed-out check is 503 COLLECTION_STORAGE_INCONSISTENT", async () => {
+    await assert.rejects(
+      assertCollectionReadable(async () => { throw new OperationTimeoutError(`Chroma getCollection ${PHYSICAL} timed out after 10000ms.`); }, { name: PHYSICAL }),
+      (error: unknown) => error instanceof RagQueryError && error.code === "COLLECTION_STORAGE_INCONSISTENT" && error.statusCode === 503,
+    );
+  });
+
+  it("the health check reports a collection the store has lost as unreadable", async () => {
+    const adapter = { ...fakeVectorStoreAdapter({ count: 1, missing: true }) };
+    const health = await checkChromaHealth(runtimeConfig, { collectionName: PHYSICAL, vectorStoreAdapter: adapter });
+    assert.equal(health.ok, false);
+    assert.equal(health.details?.reachable, true);
+    assert.equal(health.details?.collectionReadable, false);
+  });
+});
+
+describe("the fallbacks of main survive a store error", () => {
+  it("keyword-only distances of a lost collection leave the search on vectors alone", async () => {
+    const adapter: VectorStoreAdapter = {
+      ...fakeVectorStoreAdapter({ count: 3, search: vectorHits() as any }),
+      async distancesByIds() { throw new CollectionNotFoundError(PHYSICAL); },
+    };
+    const index = new SqliteKeywordIndex(":memory:");
+    index.addChunks(PHYSICAL, [{ id: "d:0", sourcePath: "data/d.md", title: "", text: "the product code ZX77 is the spare part" }]);
+    const result = await retrieveSources("ZX77", {
+      collectionName: PHYSICAL, k: 4, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+      hybrid: { weight: 5 }, keywordIndex: index, vectorStoreAdapter: adapter,
+    });
+    assert.deepEqual(result.keyword, { applied: false, reason: "failed", matches: 0, weight: 5 });
+    assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
+  });
+
+  it("neighbouring passages of a lost collection leave the sources as they were", async () => {
+    const adapter: VectorStoreAdapter = {
+      ...fakeVectorStoreAdapter({ count: 1, search: [hit("a", 0.1)] as any }),
+      async chunksByIndexes() { throw new CollectionNotFoundError(PHYSICAL); },
+    };
+    const result = await retrieveSources("alpha?", {
+      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+      neighbours: { window: 2 }, vectorStoreAdapter: adapter,
+    });
+    assert.deepEqual(result.neighbours, { applied: false, window: 2, added: 0, reason: "fetch_failed" });
+    assert.deepEqual(result.sources.map((source) => source.documentId), ["a"]);
+  });
+
+  it("the chunk loader behind addNeighbouringPassages reports the store error to its own caller", async () => {
+    const adapter: VectorStoreAdapter = {
+      ...fakeVectorStoreAdapter({ count: 1, search: [hit("a", 0.1)] as any }),
+      async chunksByIndexes() { throw new CollectionNotFoundError(PHYSICAL); },
+    };
+    const outcome = await addNeighbouringPassages({
+      sources: [{ documentId: "a", chunkIndex: 0, sourcePath: "data/a.md", content: "text of a" }] as any,
+      window: 2, collectionName: PHYSICAL, runtimeConfig, remainingChars: null, vectorStoreAdapter: adapter,
+    });
+    assert.equal(outcome.info.reason, "fetch_failed");
+  });
+});
+
+describe("what the conversion must not catch", () => {
+  it("a dimension mismatch stays 409 EMBEDDING_DIMENSION_MISMATCH", async () => {
+    const { reply } = await replyOfSearch(() => ({
+      async similaritySearchVectorWithScore() {
+        throw new Error("Collection expecting embedding with dimension of 768, got 3072");
+      },
+    }) as unknown as VectorStore);
+    assert.equal(reply.statusCode, 409);
+    assert.equal(reply.body.code, "EMBEDDING_DIMENSION_MISMATCH");
+  });
+
+  it("a network error stays 503 MODEL_BACKPRESSURE", async () => {
+    const { reply } = await replyOfSearch(() => ({
+      async similaritySearchVectorWithScore() {
+        throw new Error("fetch failed");
+      },
+    }) as unknown as VectorStore);
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+  });
+
+  it("an abort by the client stays CLIENT_CLOSED_REQUEST", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const adapter = fakeVectorStoreAdapter({ count: 3, search: vectorHits() as any });
+    const error = await retrieveSources("alpha?", {
+      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true, abortSignal: controller.signal,
+      context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+    }).then(() => undefined, (thrown: unknown) => thrown);
+    assert.ok(error instanceof RagQueryError);
+    assert.equal(error.code, "CLIENT_CLOSED_REQUEST");
+    assert.equal(error.statusCode, 499);
+  });
+});
