@@ -121,13 +121,15 @@ describe("resolveReadableCollection and the readability check's own failures", (
     assert.deepEqual(reply.body.details, { collectionId: "c1", physicalCollection: "phys_1" });
   });
 
-  it("lets any other store error through (the error handler answers it)", async () => {
-    // A store that cannot be reached: the adapter's typed error, which this check does not map.
+  it("answers a store that cannot be reached 503 MODEL_BACKPRESSURE, in our words", async () => {
+    // The adapter's typed error for a database that is not there: mapped in the one place every store error goes
+    // through (src/rag.ts), with a message of ours and none of the database's.
     const reply = await replyOf(async () => {
       throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8000") });
     });
     assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
-    assert.equal(reply.statusCode, 500);
-    assert.equal(reply.body.code, "INTERNAL_ERROR");
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assert.equal(reply.body.message, "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.");
   });
 });

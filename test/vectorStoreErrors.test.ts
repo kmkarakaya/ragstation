@@ -4,7 +4,7 @@ import type { VectorStore } from "@langchain/core/vectorstores";
 import { config, type ResolvedConfig } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
-import { buildErrorReply } from "../src/http/errors.js";
+import { buildErrorReply, type ApiErrorReply } from "../src/http/errors.js";
 import { OperationTimeoutError } from "../src/observability/timeout.js";
 import { RagQueryError, addNeighbouringPassages, assertCollectionReadable, checkChromaHealth, retrieveSources } from "../src/rag.js";
 import { CollectionNotFoundError, EmbeddingDimensionMismatchError, VectorStoreUnreachableError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
@@ -32,6 +32,21 @@ async function replyOfSearch(searchFailure: (vectorStore: VectorStore) => Vector
   }).then(() => undefined, (thrown: unknown) => thrown);
   assert.ok(error instanceof Error, "the search was expected to fail");
   return { reply: buildErrorReply(error), error };
+}
+
+/**
+ * An unreachable store's answer is ours from end to end: the database's words are in the log and nowhere in the
+ * reply (body, headers or `details`), and nothing here promises a retry time — the documented `Retry-After` and
+ * `details` of MODEL_BACKPRESSURE belong to a queue timeout and to a step that was cut off.
+ */
+function assertDatabaseWordsStayOut(reply: ApiErrorReply, databaseWords: string): void {
+  const body = JSON.stringify(reply.body);
+  assert.ok(databaseWords.length > 0, "the adapter was expected to say something");
+  assert.equal(body.includes(databaseWords), false, "the database's own message is in the reply");
+  // The Chroma client's connection error names its database ("Failed to connect to chromadb. …"); none of it is here.
+  assert.equal(/chromadb|failed to connect/i.test(body), false, body);
+  assert.equal(reply.body.details, undefined);
+  assert.deepEqual(reply.headers, {});
 }
 
 describe("a vector store error becomes the API answer it always was", () => {
@@ -115,46 +130,49 @@ describe("the fallbacks of main survive a store error", () => {
 
 describe("the store cannot be reached", () => {
   // These run the **real** Chroma adapter against a port nothing listens on, so what they pin is what an
-  // unreachable Chroma does to the API today (measured on the base branch, 2026-12-13), not what a fake was told
-  // to do. A change in how an unreachable store is recognised has to keep every one of these answers.
+  // unreachable Chroma does to the API, not what a fake was told to do. Round 5 measured 500 INTERNAL_ERROR with
+  // the database's own words here; the user's decision for round 6 is the 503 MODEL_BACKPRESSURE the API contract
+  // has always promised, with a message of ours, so the answers below are the ones after that change.
 
-  it("the check before the request answers 500 INTERNAL_ERROR, with the store's own words", async () => {
+  /** The reply of an unreachable store's answer, and what the database itself said (checked never to leak). */
+  async function unreachableReply(check: (adapter: VectorStoreAdapter) => Promise<unknown>) {
     const adapter = await unreachableChromaAdapter();
-    const direct = await adapter.assertReadable({ name: PHYSICAL }).then(() => undefined, (error: unknown) => error as Error);
-    assert.ok(direct instanceof Error, "the adapter was expected to fail");
-    const checked = await assertCollectionReadable(
-      (checkInput) => adapter.assertReadable(checkInput),
-      { name: PHYSICAL },
-    ).then(() => undefined, (error: unknown) => error);
-    const reply = buildErrorReply(checked);
-    assert.equal(reply.statusCode, 500);
-    assert.equal(reply.body.code, "INTERNAL_ERROR");
-    // The client is told the store's words, not one of ours: no code of ours is answered here.
-    assert.equal(reply.body.message, direct.message);
+    const databaseWords = await adapter.heartbeat().then(() => undefined, (error: unknown) => (error as Error).message);
+    assert.equal(typeof databaseWords, "string", "the adapter was expected to fail");
+    const reply = buildErrorReply(await check(adapter));
+    return { reply, databaseWords: databaseWords as string };
+  }
+
+  it("the check before the request answers 503 MODEL_BACKPRESSURE, and none of the database's words", async () => {
+    const { reply, databaseWords } = await unreachableReply((adapter) =>
+      assertCollectionReadable((checkInput) => adapter.assertReadable(checkInput), { name: PHYSICAL })
+        .then(() => undefined, (error: unknown) => error));
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assert.equal(reply.body.message, "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.");
+    assertDatabaseWordsStayOut(reply, databaseWords);
   });
 
-  it("the search after the check answers the same 500 when the store went away in between", async () => {
-    const adapter = await unreachableChromaAdapter();
-    const error = await retrieveSources("alpha?", {
-      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true,
-      context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
-    }).then(() => undefined, (thrown: unknown) => thrown);
-    assert.ok(error instanceof Error, "the search was expected to fail");
-    const reply = buildErrorReply(error);
-    assert.equal(reply.statusCode, 500);
-    assert.equal(reply.body.code, "INTERNAL_ERROR");
-    assert.equal(reply.body.message, error.message);
+  it("the search after the check answers the same 503 when the store went away in between", async () => {
+    const { reply, databaseWords } = await unreachableReply((adapter) =>
+      retrieveSources("alpha?", {
+        collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+        context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+      }).then(() => undefined, (thrown: unknown) => thrown));
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assertDatabaseWordsStayOut(reply, databaseWords);
   });
 
-  it("the check the search runs itself answers the same 500", async () => {
-    const adapter = await unreachableChromaAdapter();
-    const error = await retrieveSources("alpha?", {
-      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig,
-      context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
-    }).then(() => undefined, (thrown: unknown) => thrown);
-    const reply = buildErrorReply(error);
-    assert.equal(reply.statusCode, 500);
-    assert.equal(reply.body.code, "INTERNAL_ERROR");
+  it("the check the search runs itself answers the same 503", async () => {
+    const { reply, databaseWords } = await unreachableReply((adapter) =>
+      retrieveSources("alpha?", {
+        collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig,
+        context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+      }).then(() => undefined, (thrown: unknown) => thrown));
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assertDatabaseWordsStayOut(reply, databaseWords);
   });
 
   it("the health check reports the store as not reachable", async () => {
@@ -210,21 +228,43 @@ describe("what the conversion must not catch", () => {
     });
   });
 
-  it("a store the search cannot reach is answered as it always was: the error itself", async () => {
-    // What an adapter raises for a database that is not there — the typed error, not a message. The search used to
-    // read the message for "fetch failed"/ECONNREFUSED and answer 503 MODEL_BACKPRESSURE, texts the client's own
-    // connection error does not carry: it wraps every connection failure in its own error (measured against the
-    // real adapter in the describe above, where an unreachable store answers 500 INTERNAL_ERROR).
+  it("the store the search cannot reach is 503 MODEL_BACKPRESSURE, decided by the type", async () => {
+    // What an adapter raises for a database that is not there — the typed error, not a message.
     const { reply } = await replyOfSearch(() => ({
       async similaritySearchVectorWithScore() {
         throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED") });
       },
     }) as unknown as VectorStore);
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assert.equal(reply.body.message, "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.");
+    assert.deepEqual(reply.headers, {}, "no Retry-After: the store gave no wait to honour");
+  });
+
+  it("the same words in a plain error are not a store error, and stay 500 INTERNAL_ERROR", async () => {
+    // The type decides, not the text: a store that says "cannot reach chromadb" in an ordinary error (a fake, a
+    // third-party adapter, the registry) is not a `VectorStoreUnreachableError`, so nothing maps it.
+    const reply = buildErrorReply(new Error("Failed to connect to chromadb. Make sure your server is running and try again."));
     assert.equal(reply.statusCode, 500);
     assert.equal(reply.body.code, "INTERNAL_ERROR");
-    assert.equal(reply.body.message, "Failed to connect to chromadb.");
-    // The error handler never had that 503 branch: it answered any other error 500 too, before and after.
-    assert.equal(buildErrorReply(new Error("fetch failed")).body.code, "INTERNAL_ERROR");
+    assert.equal(reply.body.message, "Failed to connect to chromadb. Make sure your server is running and try again.");
+  });
+
+  it("a store that is slow is a timeout, not an unreachable store, and keeps its own answer", async () => {
+    // The two answers are both 503 MODEL_BACKPRESSURE for a mid-request failure, and `details.cause` is what tells
+    // them apart; in the readability stage they are different codes altogether.
+    const { reply } = await replyOfSearch(() => ({
+      async similaritySearchVectorWithScore() {
+        throw new OperationTimeoutError(`Chroma vector search ${PHYSICAL} timed out after 10000ms.`);
+      },
+    }) as unknown as VectorStore);
+    assert.equal(reply.statusCode, 503);
+    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assert.equal((reply.body.details as { cause?: string }).cause, "step_timeout");
+    await assert.rejects(
+      assertCollectionReadable(async () => { throw new OperationTimeoutError(`Chroma getCollection ${PHYSICAL} timed out after 10000ms.`); }, { name: PHYSICAL }),
+      (error: unknown) => error instanceof RagQueryError && error.code === "COLLECTION_STORAGE_INCONSISTENT" && error.statusCode === 503,
+    );
   });
 
   it("a plain error whose message only sounds like a store error is not converted (the registry's own errors)", async () => {

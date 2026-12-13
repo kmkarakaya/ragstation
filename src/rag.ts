@@ -13,7 +13,7 @@ import {
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
 import { chromaVectorStoreAdapter } from "./vectorStores/chroma.js";
-import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, isVectorStoreUnreachableError, type VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -551,10 +551,10 @@ export type VectorStoreErrorStage = "readability" | "during-request";
 
 /**
  * The one home of "a vector store error becomes an API error". Adapters raise store-independent typed errors only
- * (`CollectionNotFoundError` from src/vectorStores/types.ts, the timeout and abort errors of
- * src/observability/timeout.ts), never their database's own, and this is the only place that turns them into a
- * `RagQueryError`. It returns undefined for everything else, so a conversion layer never catches too much: a
- * dimension mismatch, a network error and a client abort keep the answer their own caller gives them.
+ * (`CollectionNotFoundError` and `VectorStoreUnreachableError` from src/vectorStores/types.ts, the timeout and
+ * abort errors of src/observability/timeout.ts), never their database's own, and this is the only place that turns
+ * them into a `RagQueryError`. It returns undefined for everything else, so a conversion layer never catches too
+ * much: a dimension mismatch and a client abort keep the answer their own caller gives them.
  *
  * The two stages keep apart the two things a missing collection can mean:
  * - seen by the check before the request, it is answered as it always was: COLLECTION_NOT_FOUND (404), and a
@@ -562,6 +562,13 @@ export type VectorStoreErrorStage = "readability" | "during-request";
  * - seen while the request runs, the registry still names the physical collection active while the store has lost
  *   it — a storage inconsistency the client can retry, so COLLECTION_STORAGE_INCONSISTENT (503). It is never a
  *   silent create of an empty collection and never a 500.
+ *
+ * An unreachable store is the same in both stages, and its answer says so: 503 MODEL_BACKPRESSURE, the code
+ * [user_api_endpoints.md](../../docs/user_api_endpoints.md) promises for a connection error reaching the store.
+ * The message is ours and carries none of the database's words; no `details` and no `Retry-After` (the documented
+ * ones belong to a queue timeout and to a step that was cut off, neither of which happened here). A store that is
+ * **slow** is a different error and keeps its own: the caller's deadline raised it, and the search answers that
+ * 503 MODEL_BACKPRESSURE with `details.cause`.
  *
  * A timeout mid-request is not mapped here: the callers that have a deadline map it themselves (the vector search
  * answers 503 MODEL_BACKPRESSURE, or 499 when the client closed), and turning an abort into a storage error would
@@ -581,6 +588,15 @@ export function vectorStoreErrorToRagQueryError(
       `The physical collection ${name} is missing from the vector store, so this request could not read the index. Try again; if it keeps happening, re-index the collection.`,
       503,
       { physicalCollection: name },
+    );
+  }
+  if (isVectorStoreUnreachableError(error)) {
+    // No details and no Retry-After: those belong to a queue timeout and to a step that was cut off, and the
+    // store's own words stay in the log (the callers outside HTTP read them), not in a client's reply.
+    return new RagQueryError(
+      "MODEL_BACKPRESSURE",
+      "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.",
+      503,
     );
   }
   if (input.stage === "readability" && isTimeoutOrAbortError(error)) {
@@ -1124,8 +1140,8 @@ export async function retrieveSources(
         );
       }
       // What is left goes out as it is: a store that cannot be reached (`VectorStoreUnreachableError`, the typed
-      // error the adapter raises for it — no message is read here), a rate limit, a rejected key. The request is
-      // not at fault and the store gave no answer, so the central handler answers it, as it always has.
+      // error the adapter raises for it — no message is read here; the central handler answers it 503
+      // MODEL_BACKPRESSURE through `vectorStoreErrorToRagQueryError`), a rate limit, a rejected key.
       throw error;
     }
 

@@ -91,10 +91,10 @@ export class EmbeddingDimensionMismatchError extends Error {
  * caller's timeout first and rejects with the `OperationTimeoutError` of src/observability/timeout.ts. "Not
  * there" and "not answering in time" are different questions and carry different errors.
  *
- * The message is the database's own words, kept on purpose: an unreachable store is mapped to no API code (see
- * `vectorStoreErrorToRagQueryError` in src/rag.ts) — the request is not at fault and the store gave no answer — so
- * the error goes out as it is and the central handler answers it 500 INTERNAL_ERROR with these words. The **type**
- * is what a caller checks; the words are for that answer and for the log.
+ * The message is the database's own words, kept on purpose: the callers outside HTTP (index jobs, the cleanup, the
+ * health checks) record them, and they are what an operator reads in a log. No API answer carries them —
+ * `vectorStoreErrorToRagQueryError` in src/rag.ts answers an unreachable store 503 MODEL_BACKPRESSURE with a
+ * message of ours. The **type** is what a caller checks; the words are for the log.
  */
 export class VectorStoreUnreachableError extends Error {
   constructor(message: string, options: { cause?: unknown } = {}) {
