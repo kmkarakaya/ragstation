@@ -98,7 +98,7 @@ export function runVectorStoreConformance(
 
       const reader = adapter.openIndexReader(name);
       await assert.rejects(() => reader.listChunks(), notFound);
-      await assert.rejects(() => reader.count?.() as Promise<unknown>, notFound);
+      await assert.rejects(async () => { await reader.count?.(); }, notFound);
       await assert.rejects(() => reader.getChunks(["x"]), notFound);
 
       // The store's own operations too (building the store never touches the database).
@@ -111,10 +111,16 @@ export function runVectorStoreConformance(
       await adapter.deleteCollection({ name });
     });
 
-    it("every operation of a store that cannot be reached reports the typed unreachable error", async () => {
+    it("every operation of a store that cannot be reached reports the typed unreachable error", async (t) => {
       // The other half of the same promise: an adapter that lets its database's connection error through would make
       // every caller outside src/vectorStores/ recognise it by its text, which is what the typed error is for.
-      const adapter = await makeUnreachableAdapter!();
+      // A store that cannot be made unreachable in a test skips this one case rather than faking one; every other
+      // case runs either way (pinned by test/vectorStores.memory.test.ts, which runs the suite without the factory).
+      if (!makeUnreachableAdapter) {
+        t.skip("this store cannot be made unreachable in a test");
+        return;
+      }
+      const adapter = await makeUnreachableAdapter();
       const unreachable = (error: unknown) => {
         assert.ok(
           isVectorStoreUnreachableError(error),
@@ -141,7 +147,7 @@ export function runVectorStoreConformance(
 
       const reader = adapter.openIndexReader(collectionName("unreachable"));
       await assert.rejects(() => reader.listChunks(), unreachable);
-      await assert.rejects(() => reader.count?.() as Promise<unknown>, unreachable);
+      await assert.rejects(async () => { await reader.count?.(); }, unreachable);
       await assert.rejects(() => reader.getChunks(["x"]), unreachable);
 
       const store = adapter.vectorStore(collectionName("unreachable"), dummyEmbeddings);
