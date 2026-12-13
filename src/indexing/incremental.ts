@@ -1,6 +1,6 @@
 import type { DistanceMetric } from "../config.js";
 import type { CollectionIndexSnapshot, FullReindexReason, IndexJobMode, IndexJobRequestedMode } from "../collections/types.js";
-import type { IndexedChunk } from "../collections/chromaCollections.js";
+import type { IndexedChunk } from "../vectorStores/types.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";

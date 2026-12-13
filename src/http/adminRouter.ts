@@ -62,7 +62,7 @@ import { registerAccessKeyRoutes } from "./accessKeyRoutes.js";
 import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
 import { assertEmbeddingAvailable } from "./modelAvailability.js";
-import { deleteSourceChunks } from "../collections/chromaCollections.js";
+import { chromaVectorStoreAdapter } from "../vectorStores/chroma.js";
 import {
   MAX_FILES_PER_UPLOAD,
   UPLOAD_TEMP_PREFIX,
@@ -206,6 +206,21 @@ function serializeJob(
     ? waitingForSlotMessage(queue.jobsAhead, queue.maxConcurrent)
     : progress.message;
   return { ...serialized, progress: { ...progress, message } };
+}
+
+/**
+ * Removes every chunk of one source file from a physical collection: the default behind the
+ * `documentIndex.deleteSourceChunks` seam (AppDependencies), over the vector store adapter.
+ */
+export async function deleteSourceChunks(input: {
+  name: string;
+  sourcePath: string;
+  runtimeConfig: ResolvedConfig;
+}): Promise<{ chunkCount: number; documentCount: number }> {
+  return chromaVectorStoreAdapter(input.runtimeConfig).deleteSourceChunks({
+    collectionName: input.name,
+    sourcePath: input.sourcePath,
+  });
 }
 
 export function createAdminRouter(deps: AppDependencies, runtimeConfig: ResolvedConfig = deps.runtimeConfig ?? config) {

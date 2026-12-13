@@ -2,15 +2,8 @@ import path from "node:path";
 import { analyzeIndexingSource, SUPPORTED_EXTENSIONS, type LoadedFile } from "../ingestion/pipeline.js";
 import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from "../documents/collectionFiles.js";
 import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHost.js";
-import {
-  createPhysicalChromaCollection,
-  assertChromaCollectionReadable,
-  deletePhysicalChromaCollection,
-  createChromaIndexReader,
-  distanceMetricOf,
-  type ActiveIndexReader,
-  type StoredChunk,
-} from "../collections/chromaCollections.js";
+import { chromaVectorStoreAdapter, distanceMetricOf } from "../vectorStores/chroma.js";
+import type { IndexReader, StoredChunk, VectorStoreAdapter } from "../vectorStores/types.js";
 import { createVectorStore } from "../rag.js";
 import type {
   CreateIndexJobEventInput,
@@ -125,6 +118,8 @@ export async function buildPhysicalCollection(input: {
   onEvent?: (event: CreateIndexJobEventInput) => Promise<void> | void;
   /** "auto" (default): copy unchanged files from the active index when possible; "full": rebuild everything. */
   mode?: IndexJobRequestedMode;
+  /** The vector store adapter (collection operations, the index reader, the search store); defaults to the Chroma one. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   /** Called when the mode is decided, and again with the reuse counts once chunking is done. */
   onPlan?: (plan: IndexJobPlan) => Promise<void> | void;
   /**
@@ -134,9 +129,12 @@ export async function buildPhysicalCollection(input: {
   onSourceSnapshot?: (snapshot: { fingerprint: string; files: SourceFileStamp[] }) => Promise<void> | void;
   deps?: {
     analyzeIndexingSource?: typeof analyzeIndexingSource;
-    createPhysicalChromaCollection?: typeof createPhysicalChromaCollection;
-    assertChromaCollectionReadable?: typeof assertChromaCollectionReadable;
-    deletePhysicalChromaCollection?: typeof deletePhysicalChromaCollection;
+    /** Replaces collection creation (tests); defaults to the adapter. */
+    createCollection?: VectorStoreAdapter["createCollection"];
+    /** Replaces the readability check (tests); defaults to the adapter. */
+    assertReadable?: VectorStoreAdapter["assertReadable"];
+    /** Replaces collection deletion (tests); defaults to the adapter. */
+    deleteCollection?: VectorStoreAdapter["deleteCollection"];
     createVectorStore?: typeof createVectorStore;
     /** The embeddings the build embeds chunks with (same target as the vector store). */
     getEmbeddings?: typeof getEmbeddings;
@@ -145,8 +143,8 @@ export async function buildPhysicalCollection(input: {
     /** Reads files and chunks documents; defaults to the shared parsing worker (tests may pass inProcessParser). */
     parser?: SourceParser;
     splitDocuments?: (documents: Document[], options: { chunkSize: number; chunkOverlap: number }) => Promise<Document[]>;
-    /** Reads the active index (incremental re-index); defaults to Chroma. */
-    openActiveIndex?: (input: { name: string; runtimeConfig: ResolvedConfig }) => ActiveIndexReader;
+    /** Reads the active index (incremental re-index); defaults to the adapter's index reader. */
+    openActiveIndex?: (name: string) => IndexReader;
     /**
      * The keyword index (hybrid search): every chunk written to the new index is written there too (copied chunks
      * as well), so an old index gains one by a re-index without re-embedding. Without one, nothing is written.
@@ -170,10 +168,11 @@ export async function buildPhysicalCollection(input: {
   const log = input.log ?? console.log;
   const deps = input.deps ?? {};
   const startedAt = Date.now();
+  const adapter = input.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
   const loadSource = deps.analyzeIndexingSource ?? analyzeIndexingSource;
-  const createCollection = deps.createPhysicalChromaCollection ?? createPhysicalChromaCollection;
-  const assertReadable = deps.assertChromaCollectionReadable ?? assertChromaCollectionReadable;
-  const deleteCollection = deps.deletePhysicalChromaCollection ?? deletePhysicalChromaCollection;
+  const createCollection = deps.createCollection ?? ((collectionInput: Parameters<VectorStoreAdapter["createCollection"]>[0]) => adapter.createCollection(collectionInput));
+  const assertReadable = deps.assertReadable ?? ((readableInput: Parameters<VectorStoreAdapter["assertReadable"]>[0]) => adapter.assertReadable(readableInput));
+  const deleteCollection = deps.deleteCollection ?? ((deleteInput: Parameters<VectorStoreAdapter["deleteCollection"]>[0]) => adapter.deleteCollection(deleteInput));
   const vectorStoreFactory = deps.createVectorStore ?? createVectorStore;
   const embeddingsFactory = deps.getEmbeddings ?? getEmbeddings;
   const now = deps.now ?? Date.now;
@@ -183,7 +182,7 @@ export async function buildPhysicalCollection(input: {
     parser.splitDocuments(documents, options)
   ));
   const onEvent = input.onEvent;
-  const openActiveIndex = deps.openActiveIndex ?? createChromaIndexReader;
+  const openActiveIndex = deps.openActiveIndex ?? ((name: string) => adapter.openIndexReader(name));
   // Read once: the snapshot of the new index records what was really used, even if the collection is edited meanwhile.
   const embeddingTarget: EmbeddingTarget = input.embeddingTarget
     ?? {
@@ -245,7 +244,6 @@ export async function buildPhysicalCollection(input: {
       name: targetPhysicalCollection,
       distanceMetric,
       chromaConfiguration,
-      runtimeConfig,
     });
     // An index without chunks still has a keyword index (the table exists from the start).
     deps.keywordIndex?.createTable(targetPhysicalCollection);
@@ -260,11 +258,11 @@ export async function buildPhysicalCollection(input: {
       target: input.embeddingTarget ?? { ...embeddingTarget, serviceId: collection.embeddingServiceId ?? null },
       ...indexSettings,
     });
-    let activeIndex: ActiveIndexReader | null = null;
+    let activeIndex: IndexReader | null = null;
     let reusableFiles = new Map<string, ReusableFile>();
     if (decision.mode === "incremental") {
       try {
-        activeIndex = openActiveIndex({ name: collection.activePhysicalCollection!, runtimeConfig });
+        activeIndex = openActiveIndex(collection.activePhysicalCollection!);
         const listed = await activeIndex.listChunks(signal);
         // A short listing (a page cut off by the server) would copy files with chunks missing: rebuild instead.
         const stored = activeIndex.count ? await activeIndex.count(signal) : listed.length;
@@ -540,6 +538,7 @@ export async function buildPhysicalCollection(input: {
       embeddingProvider: collection.embeddingProvider,
       embeddingModel: collection.embeddingModel,
       embeddingTarget: input.embeddingTarget,
+      vectorStoreAdapter: adapter,
     });
 
     // The build embeds the chunks itself (the same instance and target the vector store uses), so it can report
@@ -759,7 +758,6 @@ export async function buildPhysicalCollection(input: {
     });
     await assertReadable({
       name: targetPhysicalCollection,
-      runtimeConfig,
       abortSignal: signal,
       timeoutMs: runtimeConfig.readyTimeoutMs,
     });
@@ -817,7 +815,6 @@ export async function buildPhysicalCollection(input: {
     try {
       await deleteCollection({
         name: targetPhysicalCollection,
-        runtimeConfig,
       });
     } catch (deleteError) {
       const deleteMessage = deleteError instanceof Error ? deleteError.message : String(deleteError);

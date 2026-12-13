@@ -1,7 +1,8 @@
 import type { Request } from "express";
 import type { RequestContext } from "../http/requestContext.js";
 import type { CollectionRegistry, RagCollection } from "./types.js";
-import { assertChromaCollectionReadable } from "./chromaCollections.js";
+import { chromaVectorStoreAdapter } from "../vectorStores/chroma.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { HttpError } from "../http/errors.js";
 import { config, type ResolvedConfig } from "../config.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
@@ -34,7 +35,8 @@ export async function resolveReadableCollection(
   options?: {
     timeoutMs?: number;
     abortSignal?: AbortSignal;
-    assertChromaCollectionReadable?: typeof assertChromaCollectionReadable;
+    /** The vector store the readability check runs on (tests inject a fake); defaults to the Chroma adapter. */
+    vectorStoreAdapter?: VectorStoreAdapter;
     logEvent?: OperationalLogSink;
     /** The job runner's queue position of a job (1 = next), for the COLLECTION_INDEXING details. */
     jobQueuePosition?: (jobId: string) => number | null;
@@ -77,10 +79,9 @@ export async function resolveReadableCollection(
   const activePhysicalCollection = collection.activePhysicalCollection as string;
 
   try {
-    const assertFn = options?.assertChromaCollectionReadable ?? assertChromaCollectionReadable;
-    await assertFn({
+    const adapter = options?.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
+    await adapter.assertReadable({
       name: activePhysicalCollection,
-      runtimeConfig,
       timeoutMs: options?.timeoutMs,
       abortSignal: options?.abortSignal,
     });

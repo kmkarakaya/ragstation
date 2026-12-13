@@ -4,6 +4,7 @@ import { emitOperationalLog, type OperationalLogSink } from "../observability/lo
 import { JOB_HEARTBEAT_INTERVAL_MS, JobInterruptedError, runIndexJob } from "./jobs.js";
 import { isTimeoutOrAbortError } from "../observability/timeout.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 
 export type IndexJobRunnerStatus = {
   /** Jobs this process is running now. */
@@ -61,6 +62,8 @@ export function createIndexJobRunner(deps: {
   heartbeatIntervalMs?: number;
   /** The keyword index (hybrid search) every build writes to. */
   keywordIndex?: KeywordIndex;
+  /** The vector store adapter every build works on; defaults to the Chroma one built from runtimeConfig. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   /** Passed to runIndexJob (tests replace the physical build). */
   jobDeps?: Parameters<typeof runIndexJob>[0]["deps"];
 }): IndexJobRunner {
@@ -92,7 +95,7 @@ export function createIndexJobRunner(deps: {
     }
 
     try {
-      await runIndexJob({ registry, jobId, runtimeConfig, signal, log, logEvent, keywordIndex: deps.keywordIndex, deps: deps.jobDeps });
+      await runIndexJob({ registry, jobId, runtimeConfig, signal, log, logEvent, keywordIndex: deps.keywordIndex, vectorStoreAdapter: deps.vectorStoreAdapter, deps: deps.jobDeps });
     } catch (error) {
       if (!isTimeoutOrAbortError(error)) {
         const message = error instanceof Error ? error.message : String(error);

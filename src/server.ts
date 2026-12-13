@@ -5,6 +5,7 @@ import { isAdminUserStore } from "./admin/users.js";
 import type { CollectionRegistry } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { createIndexJobRunner, type IndexJobRunner } from "./indexing/jobRunner.js";
+import { chromaVectorStoreAdapter } from "./vectorStores/chroma.js";
 import { createFolderScanCycle } from "./indexing/folderScan.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "./indexing/cleanup.js";
 import { STALE_JOB_THRESHOLD_MS } from "./indexing/jobs.js";
@@ -218,12 +219,15 @@ export async function startServer(input: {
   await loadStoredSettings(registry, runtimeConfig, (message) => log.log(message));
   const rawLogEvent = input.logEvent ?? createConsoleLogSink();
   const logEvent = createPersistentOperationalLogSink(rawLogEvent, registry);
+  // One vector store adapter for the whole server (jobs, cleanup, the HTTP app): built from runtimeConfig.chromaUrl.
+  const vectorStoreAdapter = chromaVectorStoreAdapter(runtimeConfig);
   const jobRunner = input.jobRunner ?? createIndexJobRunner({
     registry,
     runtimeConfig,
     log: (message) => log.log(message),
     logEvent,
     keywordIndex,
+    vectorStoreAdapter,
   });
   const startupMaintenance = input.startupMaintenance ?? runStartupMaintenance;
   const startupSampleCollection = input.startupSampleCollection ?? ensureSampleCollection;
@@ -241,7 +245,7 @@ export async function startServer(input: {
   await localModels?.resumeInterrupted();
 
   const adminAuth = createAdminAuthService({ users: isAdminUserStore(registry) ? registry : NO_ADMIN_USERS });
-  const app = createApp({ registry, jobRunner, runtimeConfig, logEvent: rawLogEvent, adminAuth, localModels, keywordIndex });
+  const app = createApp({ registry, jobRunner, runtimeConfig, logEvent: rawLogEvent, adminAuth, localModels, keywordIndex, vectorStoreAdapter });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const startedServer = app.listen(runtimeConfig.port, () => {
       log.log(`RAGStation listening on http://localhost:${runtimeConfig.port}`);

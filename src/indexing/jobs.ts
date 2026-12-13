@@ -14,6 +14,7 @@ import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from ".
 import { diffSourceFiles } from "./sourceChanges.js";
 import type { EmbeddingTarget } from "../embeddings/index.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { resolveEmbeddingTarget, targetApiKey } from "../embeddings/services.js";
 import { redactSecret } from "../providers/openaiCompatible.js";
 
@@ -79,6 +80,8 @@ export async function runIndexJob(input: {
   logEvent?: OperationalLogSink;
   /** The keyword index (hybrid search) the build writes every chunk to; none = no keyword index is written. */
   keywordIndex?: KeywordIndex;
+  /** The vector store adapter the build works on; defaults to the Chroma one built from runtimeConfig. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   deps?: {
     /** Replaces the physical build (tests); the incremental fields of its result may be left out. */
     buildPhysicalCollection?: (input: Parameters<typeof buildPhysicalCollection>[0]) => Promise<
@@ -240,6 +243,7 @@ export async function runIndexJob(input: {
         },
         // The folder check compares this with the folder later (also after a failed job, so it does not retry in a loop).
         onSourceSnapshot: recordSource,
+        ...(input.vectorStoreAdapter ? { vectorStoreAdapter: input.vectorStoreAdapter } : {}),
         ...(input.keywordIndex ? { deps: { keywordIndex: input.keywordIndex } } : {}),
       });
 

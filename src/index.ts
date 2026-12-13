@@ -6,6 +6,7 @@ import type { IndexJobRequestedMode } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { loadLocalModels } from "./localModels/catalog.js";
 import { keywordIndexPath, SqliteKeywordIndex, type KeywordIndex } from "./keywordIndex/index.js";
+import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   createConsoleLogSink,
   createPersistentOperationalLogSink,
@@ -29,6 +30,8 @@ export async function runIndexing(
     logEvent?: OperationalLogSink;
     /** The keyword index (hybrid search); default: `keyword-index.sqlite` next to the registry file. */
     keywordIndex?: KeywordIndex;
+    /** The vector store adapter the index job works on; default: the Chroma one built from runtimeConfig. */
+    vectorStoreAdapter?: VectorStoreAdapter;
     deps?: {
       buildPhysicalCollection?: any;
     };
@@ -64,13 +67,14 @@ export async function runIndexing(
     const job = await startReindexJob({ registry, collectionId, context, runtimeConfig, mode });
     log(`Started job ${job.id}`);
     
-    const finishedJob = await runIndexJob({ 
-      registry, 
-      jobId: job.id, 
-      runtimeConfig, 
-      log, 
+    const finishedJob = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log,
       logEvent,
       keywordIndex,
+      vectorStoreAdapter: options.vectorStoreAdapter,
       deps: options.deps
     });
 

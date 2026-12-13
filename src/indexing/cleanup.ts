@@ -1,6 +1,7 @@
 import type { CollectionRegistry } from "../collections/types.js";
 import type { ResolvedConfig } from "../config.js";
-import { deletePhysicalChromaCollection, isChromaNotFoundError } from "../collections/chromaCollections.js";
+import { chromaVectorStoreAdapter } from "../vectorStores/chroma.js";
+import { isCollectionNotFoundError } from "../vectorStores/types.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
 
@@ -24,7 +25,9 @@ export async function cleanupRetiredPhysicalCollections(input: {
   const nowIso = (input.now ?? new Date()).toISOString();
   const limit = input.limit ?? 10;
   const log = input.log ?? console.log;
-  const deletePhysicalCollection = input.deletePhysicalCollection ?? deletePhysicalChromaCollection;
+  const deletePhysicalCollection = input.deletePhysicalCollection ?? (({ name, runtimeConfig: config }) => (
+    chromaVectorStoreAdapter(config).deleteCollection({ name })
+  ));
 
   // Never throws: a keyword index problem must not block the Chroma cleanup bookkeeping.
   const dropKeywordTable = (name: string) => {
@@ -156,5 +159,5 @@ export function nextCleanupAttempt(now: Date, retiredAt: string | undefined): st
 }
 
 function isPhysicalCollectionMissingError(error: unknown): boolean {
-  return isChromaNotFoundError(error);
+  return isCollectionNotFoundError(error);
 }

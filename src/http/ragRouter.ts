@@ -166,6 +166,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
       // Reads always use the embedding the active index was built with (and its service), never the default.
@@ -195,6 +196,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         ...collectionHybrid(collection),
         ...collectionNeighbours(collection),
         keywordIndex: deps.keywordIndex,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,
@@ -243,6 +245,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
       res.locals.collectionId = collection.id;
@@ -281,6 +284,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         ...collectionHybrid(collection),
         ...collectionNeighbours(collection),
         keywordIndex: deps.keywordIndex,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,
