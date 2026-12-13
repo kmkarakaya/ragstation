@@ -13,7 +13,7 @@ import {
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
 import { chromaVectorStoreAdapter } from "./vectorStores/chroma.js";
-import { CHUNK_DISTANCE_KEY, isCollectionNotFoundError, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, isCollectionNotFoundError, type VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -564,13 +564,63 @@ export function clearConcurrencyLimits(): void {
 export type ReadableCheckInput = { name: string; timeoutMs?: number; abortSignal?: AbortSignal };
 
 /**
- * The readability check of one physical collection, answered as the API has always answered it: a missing
- * collection is COLLECTION_NOT_FOUND (404), a timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503).
- * The adapter raises the store-independent `CollectionNotFoundError`; the codes stay the Chroma-shaped ones.
+ * When a store error was seen, which decides its answer:
+ * - `readability`: the check that runs before the request does its work (`assertCollectionReadable`);
+ * - `during-request`: anything that reaches the API after that check passed.
+ */
+export type VectorStoreErrorStage = "readability" | "during-request";
+
+/**
+ * The one home of "a vector store error becomes an API error". Adapters raise store-independent typed errors only
+ * (`CollectionNotFoundError` from src/vectorStores/types.ts, the timeout and abort errors of
+ * src/observability/timeout.ts), never their database's own, and this is the only place that turns them into a
+ * `RagQueryError`. It returns undefined for everything else, so a conversion layer never catches too much: a
+ * dimension mismatch, a network error and a client abort keep the answer their own caller gives them.
  *
- * This is the one home of that mapping: every caller of `VectorStoreAdapter.assertReadable` runs the check through
- * it (with the check itself as `readable`, so an injected fake goes through the same mapping), because a raw
- * timeout error escaping the adapter would answer a /v1/rag request 500 INTERNAL_ERROR instead of the 503 it always was.
+ * The two stages keep apart the two things a missing collection can mean:
+ * - seen by the check before the request, it is answered as it always was: COLLECTION_NOT_FOUND (404), and a
+ *   timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503);
+ * - seen while the request runs, the registry still names the physical collection active while the store has lost
+ *   it — a storage inconsistency the client can retry, so COLLECTION_STORAGE_INCONSISTENT (503). It is never a
+ *   silent create of an empty collection and never a 500.
+ *
+ * A timeout mid-request is not mapped here: the callers that have a deadline map it themselves (the vector search
+ * answers 503 MODEL_BACKPRESSURE, or 499 when the client closed), and turning an abort into a storage error would
+ * hide it. Callers outside HTTP (index jobs, the cleanup, the health checks) keep the typed error on purpose.
+ */
+export function vectorStoreErrorToRagQueryError(
+  error: unknown,
+  input: { stage: VectorStoreErrorStage; collectionName: string },
+): RagQueryError | undefined {
+  if (isCollectionNotFoundError(error)) {
+    const name = error instanceof CollectionNotFoundError ? error.collectionName : input.collectionName;
+    if (input.stage === "readability") {
+      return new RagQueryError("COLLECTION_NOT_FOUND", `Chroma collection not found: ${name}`, 404);
+    }
+    return new RagQueryError(
+      "COLLECTION_STORAGE_INCONSISTENT",
+      `The physical collection ${name} is missing from the vector store, so this request could not read the index. Try again; if it keeps happening, re-index the collection.`,
+      503,
+      { physicalCollection: name },
+    );
+  }
+  if (input.stage === "readability" && isTimeoutOrAbortError(error)) {
+    return new RagQueryError(
+      "COLLECTION_STORAGE_INCONSISTENT",
+      `Chroma collection readability check timed out or was aborted for ${input.collectionName}.`,
+      503,
+      { physicalCollection: input.collectionName },
+    );
+  }
+  return undefined;
+}
+
+/**
+ * The readability check of one physical collection, answered through the one home above: a missing collection is
+ * COLLECTION_NOT_FOUND (404), a timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503). Every caller of
+ * `VectorStoreAdapter.assertReadable` runs the check through it (with the check itself as `readable`, so an
+ * injected fake goes through the same mapping), because a raw error escaping the adapter would answer a /v1/rag
+ * request 500 INTERNAL_ERROR instead of the codes it always was.
  */
 export async function assertCollectionReadable(
   readable: (input: ReadableCheckInput) => Promise<{ count: number }>,
@@ -579,18 +629,7 @@ export async function assertCollectionReadable(
   try {
     return await readable(input);
   } catch (error) {
-    if (isCollectionNotFoundError(error)) {
-      throw new RagQueryError("COLLECTION_NOT_FOUND", `Chroma collection not found: ${input.name}`, 404);
-    }
-    if (isTimeoutOrAbortError(error)) {
-      throw new RagQueryError(
-        "COLLECTION_STORAGE_INCONSISTENT",
-        `Chroma collection readability check timed out or was aborted for ${input.name}.`,
-        503,
-        { physicalCollection: input.name },
-      );
-    }
-    throw error;
+    throw vectorStoreErrorToRagQueryError(error, { stage: "readability", collectionName: input.name }) ?? error;
   }
 }
 

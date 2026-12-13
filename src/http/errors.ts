@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { RequestContext } from "./requestContext.js";
-import { RagQueryError } from "../rag.js";
+import { RagQueryError, vectorStoreErrorToRagQueryError } from "../rag.js";
 
 export type ApiErrorCode =
   | "INVALID_REQUEST_BODY"
@@ -193,15 +193,21 @@ export function buildErrorReply(error: unknown, context?: RequestContext): ApiEr
     });
   }
 
-  if (error instanceof RagQueryError) {
+  // A vector store error that reaches the API unmapped — a physical collection the store lost while the request
+  // ran, say — is converted here, once: every answer (the central handler and the stream's `error` event) goes
+  // through this function, so a caller of a `VectorStoreAdapter` cannot forget to map it. See src/rag.ts.
+  const ragError = error instanceof RagQueryError
+    ? error
+    : vectorStoreErrorToRagQueryError(error, { stage: "during-request", collectionName: "" });
+  if (ragError) {
     return errorReply({
-      statusCode: error.statusCode,
+      statusCode: ragError.statusCode,
       error: "RAG query failed",
-      code: error.code as unknown as ApiErrorCode,
-      message: error.message,
-      details: error.details,
+      code: ragError.code as unknown as ApiErrorCode,
+      message: ragError.message,
+      details: ragError.details,
       context,
-      retryAfterSeconds: error.retryAfterSeconds,
+      retryAfterSeconds: ragError.retryAfterSeconds,
     });
   }
 
