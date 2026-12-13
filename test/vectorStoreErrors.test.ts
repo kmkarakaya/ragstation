@@ -212,9 +212,9 @@ describe("what the conversion must not catch", () => {
 
   it("a store the search cannot reach is answered as it always was: the error itself", async () => {
     // What an adapter raises for a database that is not there — the typed error, not a message. The search used to
-    // read the message for "fetch failed"/ECONNREFUSED and answer 503 MODEL_BACKPRESSURE, which no real Chroma
-    // error ever matched: the client wraps every connection failure in its own error (measured against the real
-    // adapter in the describe above, where an unreachable store answers 500 INTERNAL_ERROR).
+    // read the message for "fetch failed"/ECONNREFUSED and answer 503 MODEL_BACKPRESSURE, texts the client's own
+    // connection error does not carry: it wraps every connection failure in its own error (measured against the
+    // real adapter in the describe above, where an unreachable store answers 500 INTERNAL_ERROR).
     const { reply } = await replyOfSearch(() => ({
       async similaritySearchVectorWithScore() {
         throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED") });
