@@ -113,7 +113,10 @@ describe("the fallbacks of main survive a store error", () => {
 });
 
 describe("what the conversion must not catch", () => {
-  it("a dimension mismatch stays 409 EMBEDDING_DIMENSION_MISMATCH", async () => {
+  it("a dimension mismatch raised by the adapter answers 409 EMBEDDING_DIMENSION_MISMATCH with both dimensions", async () => {
+    // Pinned before the carrier changes: today the adapter lets Chroma's message through and src/rag.ts parses it
+    // (parseDimensionMismatch). Round 4 moves the parsing into the Chroma adapter and raises a typed error; this test
+    // then raises that typed error and must still see exactly this answer.
     const { reply } = await replyOfSearch(() => ({
       async similaritySearchVectorWithScore() {
         throw new Error("Collection expecting embedding with dimension of 768, got 3072");
@@ -121,6 +124,14 @@ describe("what the conversion must not catch", () => {
     }) as unknown as VectorStore);
     assert.equal(reply.statusCode, 409);
     assert.equal(reply.body.code, "EMBEDDING_DIMENSION_MISMATCH");
+    assert.equal(reply.body.message, "The collection was indexed with 768-dimensional vectors, but builtin/onnx-community/embeddinggemma-2-ONNX produces 3072. Re-index this collection.");
+    assert.deepEqual(reply.body.details, {
+      collectionName: PHYSICAL,
+      embeddingProvider: "builtin",
+      embeddingModel: EMBEDDING.embeddingModel,
+      expectedDimensions: 768,
+      gotDimensions: 3072,
+    });
   });
 
   it("a network error stays 503 MODEL_BACKPRESSURE", async () => {
@@ -131,6 +142,28 @@ describe("what the conversion must not catch", () => {
     }) as unknown as VectorStore);
     assert.equal(reply.statusCode, 503);
     assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+  });
+
+  it("a plain error whose message only sounds like a store error is not converted (the registry's own errors)", async () => {
+    // The registry throws `new Error("Collection not found: <id>")` (src/collections/sqliteRegistry.ts) for a
+    // collection id it does not know. It is not a vector store error, so the conversion must leave it alone: it is
+    // answered 500 INTERNAL_ERROR, as it was on main.
+    const reply = buildErrorReply(new Error("Collection not found: abc"));
+    assert.notEqual(reply.body.code, "COLLECTION_STORAGE_INCONSISTENT");
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
+    assert.equal(reply.body.message, "Collection not found: abc");
+
+    // The same for the other message shapes `isCollectionNotFoundError` used to match.
+    for (const message of [
+      "Collection [rag_default_x_v1] does not exist.",
+      "collection not found",
+      "The requested resource could not be found",
+    ]) {
+      const other = buildErrorReply(new Error(message));
+      assert.notEqual(other.body.code, "COLLECTION_STORAGE_INCONSISTENT", message);
+      assert.equal(other.statusCode, 500, message);
+    }
   });
 
   it("an abort by the client stays CLIENT_CLOSED_REQUEST", async () => {
