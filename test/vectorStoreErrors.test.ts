@@ -8,7 +8,8 @@ import { buildErrorReply } from "../src/http/errors.js";
 import { OperationTimeoutError } from "../src/observability/timeout.js";
 import { RagQueryError, addNeighbouringPassages, assertCollectionReadable, checkChromaHealth, retrieveSources } from "../src/rag.js";
 import { CollectionNotFoundError, EmbeddingDimensionMismatchError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
-import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
+import { fakeVectorStoreAdapter, fakeVectorStore } from "./helpers/fakeVectorStore.js";
+import { unreachableChromaAdapter } from "./helpers/unreachableStore.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
@@ -104,6 +105,82 @@ describe("the fallbacks of main survive a store error", () => {
       ...fakeVectorStoreAdapter({ count: 1, search: [hit("a", 0.1)] as any }),
       async chunksByIndexes() { throw new CollectionNotFoundError(PHYSICAL); },
     };
+    const outcome = await addNeighbouringPassages({
+      sources: [{ documentId: "a", chunkIndex: 0, sourcePath: "data/a.md", content: "text of a" }] as any,
+      window: 2, collectionName: PHYSICAL, runtimeConfig, remainingChars: null, vectorStoreAdapter: adapter,
+    });
+    assert.equal(outcome.info.reason, "fetch_failed");
+  });
+});
+
+describe("the store cannot be reached", () => {
+  // These run the **real** Chroma adapter against a port nothing listens on, so what they pin is what an
+  // unreachable Chroma does to the API today (measured on the base branch, 2026-12-13), not what a fake was told
+  // to do. A change in how an unreachable store is recognised has to keep every one of these answers.
+
+  it("the check before the request answers 500 INTERNAL_ERROR, with the store's own words", async () => {
+    const adapter = await unreachableChromaAdapter();
+    const direct = await adapter.assertReadable({ name: PHYSICAL }).then(() => undefined, (error: unknown) => error as Error);
+    assert.ok(direct instanceof Error, "the adapter was expected to fail");
+    const checked = await assertCollectionReadable(
+      (checkInput) => adapter.assertReadable(checkInput),
+      { name: PHYSICAL },
+    ).then(() => undefined, (error: unknown) => error);
+    const reply = buildErrorReply(checked);
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
+    // The client is told the store's words, not one of ours: no code of ours is answered here.
+    assert.equal(reply.body.message, direct.message);
+  });
+
+  it("the search after the check answers the same 500 when the store went away in between", async () => {
+    const adapter = await unreachableChromaAdapter();
+    const error = await retrieveSources("alpha?", {
+      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+      context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+    }).then(() => undefined, (thrown: unknown) => thrown);
+    assert.ok(error instanceof Error, "the search was expected to fail");
+    const reply = buildErrorReply(error);
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
+    assert.equal(reply.body.message, error.message);
+  });
+
+  it("the check the search runs itself answers the same 500", async () => {
+    const adapter = await unreachableChromaAdapter();
+    const error = await retrieveSources("alpha?", {
+      collectionName: PHYSICAL, k: 3, ...EMBEDDING, runtimeConfig,
+      context: { tenantId: "t", userId: "u", requestId: "r" }, vectorStoreAdapter: adapter,
+    }).then(() => undefined, (thrown: unknown) => thrown);
+    const reply = buildErrorReply(error);
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
+  });
+
+  it("the health check reports the store as not reachable", async () => {
+    const adapter = await unreachableChromaAdapter();
+    const health = await checkChromaHealth(runtimeConfig, { collectionName: PHYSICAL, vectorStoreAdapter: adapter });
+    assert.equal(health.ok, false);
+    assert.equal(health.details?.reachable, false);
+    assert.equal(typeof health.error, "string");
+    assert.ok((health.error as string).length > 0);
+  });
+
+  it("keyword-only distances of an unreachable store leave the search on vectors alone", async () => {
+    const adapter: VectorStoreAdapter = { ...(await unreachableChromaAdapter()) };
+    adapter.vectorStore = () => fakeVectorStore(vectorHits() as any);
+    const index = new SqliteKeywordIndex(":memory:");
+    index.addChunks(PHYSICAL, [{ id: "d:0", sourcePath: "data/d.md", title: "", text: "the product code ZX77 is the spare part" }]);
+    const result = await retrieveSources("ZX77", {
+      collectionName: PHYSICAL, k: 4, ...EMBEDDING, runtimeConfig, collectionVerified: true,
+      hybrid: { weight: 5 }, keywordIndex: index, vectorStoreAdapter: adapter,
+    });
+    assert.deepEqual(result.keyword, { applied: false, reason: "failed", matches: 0, weight: 5 });
+    assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
+  });
+
+  it("neighbouring passages of an unreachable store leave the sources as they were", async () => {
+    const adapter = await unreachableChromaAdapter();
     const outcome = await addNeighbouringPassages({
       sources: [{ documentId: "a", chunkIndex: 0, sourcePath: "data/a.md", content: "text of a" }] as any,
       window: 2, collectionName: PHYSICAL, runtimeConfig, remainingChars: null, vectorStoreAdapter: adapter,
