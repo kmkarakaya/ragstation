@@ -163,7 +163,9 @@ export class ChromaVectorStore extends VectorStore {
         ...(locFrom !== undefined ? { locFrom } : {}),
         ...(locTo !== undefined ? { locTo } : {}),
       };
-      if ("loc" in newMetadata) delete newMetadata.loc;
+      // The community class deleted `loc` only when it was truthy; the same condition keeps a falsy one stored
+      // exactly as that class stored it.
+      if (newMetadata.loc) delete newMetadata.loc;
       return newMetadata;
     });
     await collection.upsert({
@@ -237,7 +239,7 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     async createCollection(input) {
       const chromaConfiguration = normalizeChromaCollectionConfiguration({
         distanceMetric: input.distanceMetric,
-        chromaConfiguration: input.chromaConfiguration,
+        chromaConfiguration: input.storeConfiguration,
       });
       const req = buildCreateCollectionRequest({ name: input.name, chromaConfiguration });
       await client.createCollection(req);

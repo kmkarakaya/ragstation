@@ -30,8 +30,9 @@ export async function cleanupRetiredPhysicalCollections(input: {
   const nowIso = (input.now ?? new Date()).toISOString();
   const limit = input.limit ?? 10;
   const log = input.log ?? console.log;
-  const deletePhysicalCollection = input.deletePhysicalCollection ?? (({ name, runtimeConfig: config }) => (
-    (input.vectorStoreAdapter ?? chromaVectorStoreAdapter(config)).deleteCollection({ name })
+  // Named `target` so nothing here shadows the `runtimeConfig` the rest of the function reads.
+  const deletePhysicalCollection = input.deletePhysicalCollection ?? ((target) => (
+    (input.vectorStoreAdapter ?? chromaVectorStoreAdapter(target.runtimeConfig)).deleteCollection({ name: target.name })
   ));
 
   // Never throws: a keyword index problem must not block the Chroma cleanup bookkeeping.

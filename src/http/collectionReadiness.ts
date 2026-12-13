@@ -7,6 +7,7 @@ import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import { checkChromaHealth } from "../rag.js";
 import { describeChatReadiness, describeEmbeddingReadiness, recommendedActionFor, unique } from "../readiness.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 
 export type CollectionReadinessIssue = {
   code: string;
@@ -74,6 +75,11 @@ export async function buildCollectionReadinessPayload(
   collection: RagCollection,
   runtimeConfig: ResolvedConfig,
   healthChecks?: CollectionReadinessHealthChecks,
+  /**
+   * The app's one vector store adapter, so the readability check talks to the store the app was given; the
+   * config-built one is only a fallback for a caller that has none.
+   */
+  vectorStoreAdapter?: VectorStoreAdapter,
 ): Promise<CollectionReadinessPayload> {
   const activeJob = await registry.getActiveJobForCollection(context, collection.id);
   // Reads use the embedding the active index was built with (and its service), so that is what is checked here.
@@ -99,7 +105,7 @@ export async function buildCollectionReadinessPayload(
   if (collection.activePhysicalCollection) {
     const health = await (healthChecks?.checkChromaHealth ?? checkChromaHealth)(
       runtimeConfig,
-      { collectionName: collection.activePhysicalCollection },
+      { collectionName: collection.activePhysicalCollection, vectorStoreAdapter },
     );
     chromaReadable = health.details?.collectionReadable === true;
     if (chromaReadable) {

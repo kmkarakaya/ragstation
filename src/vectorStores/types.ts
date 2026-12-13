@@ -49,8 +49,8 @@ export function canonicalDistance(metric: DistanceMetric, a: number[], b: number
 
 /**
  * The collection does not exist: raised by adapters (and only adapters) when a store-independent operation names a
- * missing collection, replacing the old Chroma-only check. Adapters convert their database's own "not found" error
- * into this; callers check with `isCollectionNotFoundError`.
+ * missing collection. Adapters convert their database's own "not found" error into this; callers check with
+ * `isCollectionNotFoundError` and the API answers it in one place (`vectorStoreErrorToRagQueryError` in src/rag.ts).
  */
 export class CollectionNotFoundError extends Error {
   readonly collectionName: string;
@@ -112,11 +112,15 @@ export type IndexReader = {
  * stated otherwise (`deleteCollection` treats it as done).
  */
 export type VectorStoreAdapter = {
-  /** Creates a physical collection with the given distance metric (and the collection's own configuration, if any). */
+  /**
+   * Creates a physical collection with the given distance metric, and the collection's own database configuration
+   * when it has one: what the database needs beyond the metric (the settings of its distance index, for example).
+   * The shape belongs to the adapter that receives it; nothing here names a database.
+   */
   createCollection(input: {
     name: string;
     distanceMetric: DistanceMetric;
-    chromaConfiguration?: Record<string, unknown>;
+    storeConfiguration?: Record<string, unknown>;
   }): Promise<void>;
   /** Resolves with the chunk count when the collection can be read; rejects with `CollectionNotFoundError` when it does not exist. */
   assertReadable(input: { name: string; timeoutMs?: number; abortSignal?: AbortSignal }): Promise<{ count: number }>;

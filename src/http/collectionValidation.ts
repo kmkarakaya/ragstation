@@ -17,6 +17,7 @@ import { describeEmbeddingReadiness } from "../readiness.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import { recommendedActionFor, unique } from "../readiness.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { HttpError } from "./errors.js";
 
 export type CollectionValidationIssue = {
@@ -399,6 +400,11 @@ export async function validateCollectionDraft(
   registry?: CollectionRegistry,
   context?: RequestContext,
   healthChecks: CollectionValidationHealthChecks = {},
+  /**
+   * The app's one vector store adapter, so the reachability and readability checks talk to the store the app was
+   * given; the config-built one is only a fallback for a caller that has none.
+   */
+  vectorStoreAdapter?: VectorStoreAdapter,
 ): Promise<CollectionValidationResult> {
   const blockers: CollectionValidationIssue[] = [];
   const warnings: CollectionValidationIssue[] = [];
@@ -428,7 +434,7 @@ export async function validateCollectionDraft(
       }).then((target) => (healthChecks.checkEmbeddingTarget ?? checkEmbeddingTarget)(runtimeConfig, target))
       : Promise.resolve(null),
     requiresChromaChecks
-      ? (healthChecks.checkChromaHealth ?? checkChromaHealth)(runtimeConfig).catch((error) => ({
+      ? (healthChecks.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, { vectorStoreAdapter }).catch((error) => ({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
         details: {
@@ -439,6 +445,7 @@ export async function validateCollectionDraft(
     requiresChromaChecks && draft.activePhysicalCollection
       ? (healthChecks.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, {
         collectionName: draft.activePhysicalCollection,
+        vectorStoreAdapter,
       }).catch((error) => ({
         ok: false,
         error: error instanceof Error ? error.message : String(error),

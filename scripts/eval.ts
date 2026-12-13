@@ -32,7 +32,7 @@ import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistr
 import { loadLocalModels } from "../src/localModels/catalog.js";
 import { documentEmbeddingBatchSize } from "../src/embeddings/index.js";
 import { chunkTitle, splitDocumentsInProcess } from "../src/ingestion/chunking.js";
-import { CHUNK_DISTANCE_KEY } from "../src/vectorStores/types.js";
+import { canonicalDistance, CHUNK_DISTANCE_KEY } from "../src/vectorStores/types.js";
 import { fuseWithKeywords, KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN, SqliteKeywordIndex, SqliteKeywordRetriever, type KeywordOutcome } from "../src/keywordIndex/index.js";
 import { overFetchCount, removeOverlappingSources, sourceLocation } from "../src/rag.js";
 import { buildNeighbourContext } from "../src/neighbours.js";
@@ -105,14 +105,8 @@ function normalise(text: string): string {
   return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-function squaredL2(a: number[], b: number[]): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    const d = a[i] - b[i];
-    sum += d * d;
-  }
-  return sum;
-}
+/** The eval's own search runs on the one scale every adapter returns: `canonicalDistance("l2", …)`. */
+const squaredL2 = (a: number[], b: number[]): number => canonicalDistance("l2", a, b);
 
 function mean(values: number[]): number | null {
   return values.length === 0 ? null : values.reduce((s, v) => s + v, 0) / values.length;

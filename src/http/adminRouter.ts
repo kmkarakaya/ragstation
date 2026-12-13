@@ -1227,6 +1227,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStoreAdapter,
       );
       res.json(validation);
     } catch (error) {
@@ -1252,6 +1253,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStoreAdapter,
       );
       res.json(validation);
     } catch (error) {

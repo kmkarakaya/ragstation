@@ -123,6 +123,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         collection,
         runtimeConfig,
         deps.healthChecks,
+        deps.vectorStoreAdapter,
       );
 
       // An app with an access key gets what it needs to enable its buttons; the full report (models, service

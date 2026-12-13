@@ -153,13 +153,15 @@ export function createApp(deps: AppDependencies = {}): Express {
   const rateLimiter = deps.rateLimiter ?? createInMemoryRequestRateLimiter(rateLimitSettingsOf(runtimeConfig));
   // Admin sign-in is always on: users from the registry (none without one, so every admin route answers 401).
   const adminAuth = deps.adminAuth ?? createAdminAuthService({ users: isAdminUserStore(deps.registry) ? deps.registry : NO_ADMIN_USERS });
+  // The one adapter of this app: the health checks use it too, so an injected one is the store they talk to.
+  const vectorStoreAdapter = deps.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
   app.locals.dependencies = {
     ...deps,
     runtimeConfig,
     logEvent,
     rateLimiter,
     adminAuth,
-    vectorStoreAdapter: deps.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig),
+    vectorStoreAdapter,
   } satisfies AppDependencies;
   configureApp(app);
   return app;
@@ -291,6 +293,8 @@ function configureApp(app: Express): void {
   const logEvent = deps.logEvent ?? createConsoleLogSink();
   // createApp always sets it.
   const adminAuth = deps.adminAuth!;
+  // The app's one vector store adapter (createApp fills it in); the config-built one is only a fallback.
+  const vectorStoreAdapter = deps.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
   const adminShellPath = path.join(ADMIN_DIR, "index.html");
   // Which proxies' X-Forwarded-For names the client (RAG_TRUST_PROXY; off by default): audit log and login lockout.
   app.set("trust proxy", runtimeConfig.trustProxy ?? false);
@@ -397,7 +401,7 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
   const healthChecks = deps.healthChecks;
   const observedAt = new Date().toISOString();
   const [chroma, registryHealth] = await Promise.all([
-    (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig),
+    (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, { vectorStoreAdapter }),
     checkRegistryHealth(registry),
   ]);
   const chromaReachable = chroma.ok;

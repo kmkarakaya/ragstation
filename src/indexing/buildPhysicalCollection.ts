@@ -243,7 +243,8 @@ export async function buildPhysicalCollection(input: {
     await createCollection({
       name: targetPhysicalCollection,
       distanceMetric,
-      chromaConfiguration,
+      // The collection's own database configuration (its Chroma `hnsw` settings); the adapter knows its shape.
+      storeConfiguration: chromaConfiguration,
     });
     // An index without chunks still has a keyword index (the table exists from the start).
     deps.keywordIndex?.createTable(targetPhysicalCollection);

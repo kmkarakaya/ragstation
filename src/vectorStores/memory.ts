@@ -25,18 +25,26 @@ const DEFAULT_METRIC: DistanceMetric = "l2";
  * The in-memory `VectorStore`: brute force over the collection's chunks with `canonicalDistance`, best first.
  * It exists so unit tests of the retrieval code have a real (tiny) store; the adapter around it
  * (`createMemoryVectorStoreAdapter`) is what the conformance suite runs against.
+ *
+ * The collection is looked up on every operation, never when the store is built, so a store of a collection that
+ * does not exist reports `CollectionNotFoundError` on its first search or write — as `ChromaVectorStore` does.
  */
 export class MemoryVectorStore extends VectorStore {
-  /** The shared state of the adapter that made this store (its collection's chunks and metric). */
-  private readonly collection: MemoryCollection;
+  /** Finds the collection this store reads and writes; throws `CollectionNotFoundError` when it is gone. */
+  private readonly resolveCollection: () => MemoryCollection;
 
   _vectorstoreType(): string {
     return "memory";
   }
 
-  constructor(embeddings: EmbeddingsInterface, collection: MemoryCollection) {
+  constructor(embeddings: EmbeddingsInterface, resolveCollection: () => MemoryCollection) {
     super(embeddings, {});
-    this.collection = collection;
+    this.resolveCollection = resolveCollection;
+  }
+
+  /** The collection of this store, read fresh on every operation (a collection can be dropped in the meantime). */
+  private collection(): MemoryCollection {
+    return this.resolveCollection();
   }
 
   async addVectors(
@@ -47,8 +55,9 @@ export class MemoryVectorStore extends VectorStore {
     if (vectors.length === 0) return [];
     if (vectors.length !== documents.length) throw new Error("Vectors and documents must have the same length");
     const ids = options?.ids ?? vectors.map((_, index) => `memory-${index}-${Date.now()}`);
+    const collection = this.collection();
     vectors.forEach((vector, index) => {
-      this.collection.chunks.set(ids[index]!, {
+      collection.chunks.set(ids[index]!, {
         document: documents[index]!.pageContent,
         embedding: vector,
         metadata: { ...documents[index]!.metadata },
@@ -63,10 +72,11 @@ export class MemoryVectorStore extends VectorStore {
   }
 
   async similaritySearchVectorWithScore(query: number[], k: number): Promise<[Document, number][]> {
+    const collection = this.collection();
     const scored: Array<[Document, number]> = [];
-    for (const [id, chunk] of this.collection.chunks) {
+    for (const [id, chunk] of collection.chunks) {
       if (!chunk.embedding) continue;
-      const distance = canonicalDistance(this.collection.distanceMetric, query, chunk.embedding);
+      const distance = canonicalDistance(collection.distanceMetric, query, chunk.embedding);
       scored.push([new Document({
         id,
         pageContent: chunk.document ?? "",
@@ -78,14 +88,15 @@ export class MemoryVectorStore extends VectorStore {
   }
 
   async delete(params: { ids?: string[] }): Promise<void> {
-    for (const id of params.ids ?? []) this.collection.chunks.delete(id);
+    const collection = this.collection();
+    for (const id of params.ids ?? []) collection.chunks.delete(id);
   }
 }
 
 /**
  * The in-memory `VectorStoreAdapter`: every operation runs over a `Map` in this process, distances with
  * `canonicalDistance`. Used by the conformance suite (the store-independent half of it) and by unit tests that
- * need a real vector store without Chroma.
+ * need a real vector store without a database.
  */
 export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
   const collections = new Map<string, MemoryCollection>();
@@ -194,9 +205,10 @@ export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
     },
 
     vectorStore(collectionName: string, embeddings: EmbeddingsInterface): VectorStore {
-      // Mirrors the Chroma class: the collection must already exist (`createCollection` is the only way to make one),
-      // so searching or writing a missing one reports the not-found error instead of creating it.
-      return new MemoryVectorStore(embeddings, collectionOf(collectionName));
+      // Mirrors ChromaVectorStore: building the store never touches the database, and the collection must already
+      // exist (`createCollection` is the only way to make one). A search or a write of a missing one reports the
+      // not-found error at that moment instead of creating it, exactly as Chroma's client does.
+      return new MemoryVectorStore(embeddings, () => collectionOf(collectionName));
     },
   };
 }

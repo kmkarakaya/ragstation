@@ -52,14 +52,22 @@ export function runVectorStoreConformance(name: string, makeAdapter: () => Vecto
       );
     });
 
-    it("searching a collection that does not exist reports it and does not create it", async () => {
+    it("searching or writing a collection that does not exist reports it and does not create it", async () => {
       // Only `createCollection` makes a physical collection: a store that created one on first use would leave an
       // empty collection behind with the database's default metric, and the search would look readable afterwards.
       const adapter = await makeAdapter();
       const name = collectionName("missing-search");
-      await assert.rejects(async () => {
-        await adapter.vectorStore(name, dummyEmbeddings).similaritySearchVectorWithScore([0], 1);
-      }, (error: unknown) => isCollectionNotFoundError(error));
+      // Building the store must not touch the database: the not-found error comes from the first search or write,
+      // so a caller that holds the store and a caller that builds one later see the same thing.
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await assert.rejects(
+        () => store.similaritySearchVectorWithScore([0], 1),
+        (error: unknown) => isCollectionNotFoundError(error),
+      );
+      await assert.rejects(
+        () => store.addDocuments([new Document({ pageContent: "one", metadata: {} })]),
+        (error: unknown) => isCollectionNotFoundError(error),
+      );
       await assert.rejects(
         () => adapter.assertReadable({ name }),
         (error: unknown) => error instanceof CollectionNotFoundError,
