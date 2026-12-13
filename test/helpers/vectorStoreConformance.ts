@@ -8,6 +8,7 @@ import {
   canonicalDistance,
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
+  EmbeddingDimensionMismatchError,
   isCollectionNotFoundError,
   type VectorStoreAdapter,
 } from "../../src/vectorStores/types.js";
@@ -72,6 +73,67 @@ export function runVectorStoreConformance(name: string, makeAdapter: () => Vecto
         () => adapter.assertReadable({ name }),
         (error: unknown) => error instanceof CollectionNotFoundError,
       );
+    });
+
+    it("every operation of a collection that does not exist reports the typed not-found error", async () => {
+      // What keeps an unwrapped database call from slipping past the type checks outside src/vectorStores/: every
+      // method, not only the readability check and the store's search, must report a missing collection the same way.
+      const adapter = await makeAdapter();
+      const name = collectionName("every-method");
+      const notFound = (error: unknown) => {
+        assert.ok(error instanceof CollectionNotFoundError, `expected a CollectionNotFoundError, got ${String(error)}`);
+        assert.equal(error.collectionName, name);
+        return true;
+      };
+      await assert.rejects(() => adapter.distancesByIds({ collectionName: name, queryVector: [0], ids: ["x"] }), notFound);
+      await assert.rejects(() => adapter.chunksByIndexes({ collectionName: name, chunkIndexes: [0] }), notFound);
+      await assert.rejects(() => adapter.deleteSourceChunks({ collectionName: name, sourcePath: "/data/a.txt" }), notFound);
+
+      const reader = adapter.openIndexReader(name);
+      await assert.rejects(() => reader.listChunks(), notFound);
+      await assert.rejects(() => reader.count?.() as Promise<unknown>, notFound);
+      await assert.rejects(() => reader.getChunks(["x"]), notFound);
+
+      // The store's own operations too (building the store never touches the database).
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await assert.rejects(() => store.similaritySearchVectorWithScore([0], 1), notFound);
+      await assert.rejects(() => store.addVectors([[0]], [new Document({ pageContent: "one", metadata: {} })], { ids: ["x"] }), notFound);
+      await assert.rejects(() => store.delete({ ids: ["x"] }), notFound);
+
+      // `deleteCollection` is the exception the interface states: a collection that does not exist is not an error.
+      await adapter.deleteCollection({ name });
+    });
+
+    it("a vector that does not fit the collection's dimension is the typed dimension error", async () => {
+      const adapter = await makeAdapter();
+      const name = collectionName("dimension");
+      await adapter.createCollection({ name, distanceMetric: "l2" });
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors([[1, 0, 0]], [new Document({ id: "dim-1", pageContent: "three numbers", metadata: { chunkIndex: 0 } })], { ids: ["dim-1"] });
+
+      const mismatch = (expected: number, got: number) => (error: unknown) => {
+        assert.ok(
+          error instanceof EmbeddingDimensionMismatchError,
+          `expected an EmbeddingDimensionMismatchError, got ${String(error)}`,
+        );
+        assert.equal(error.expected, expected);
+        assert.equal(error.got, got);
+        return true;
+      };
+
+      // A search, a write and a load by id all refuse the vector, with both numbers on the typed error.
+      await assert.rejects(() => store.similaritySearchVectorWithScore([0, 0], 1), mismatch(3, 2));
+      await assert.rejects(
+        () => store.addVectors([[0, 0]], [new Document({ id: "dim-2", pageContent: "two", metadata: {} })], { ids: ["dim-2"] }),
+        mismatch(3, 2),
+      );
+      await assert.rejects(
+        () => adapter.distancesByIds({ collectionName: name, queryVector: [0, 0], ids: ["dim-1"] }),
+        mismatch(3, 2),
+      );
+      // The collection is still readable and its chunks untouched by the refusals.
+      assert.deepEqual(await adapter.assertReadable({ name }), { count: 1 });
+      await adapter.deleteCollection({ name });
     });
 
     for (const metric of ["l2", "cosine", "ip"] as DistanceMetric[]) {

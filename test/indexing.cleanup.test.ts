@@ -10,6 +10,7 @@ import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistr
 import { createPhysicalCollectionName } from "../src/collections/ids.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "../src/indexing/cleanup.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { CollectionNotFoundError } from "../src/vectorStores/types.js";
 import { config, type ResolvedConfig } from "../src/config.js";
 import type {
   CollectionRegistry,
@@ -291,8 +292,9 @@ describe("retention cleanup", () => {
       registry,
       runtimeConfig: createRuntimeConfig(),
       now: new Date("2026-06-04T12:00:00.000Z"),
-      deletePhysicalCollection: async () => {
-        throw new Error("collection not found");
+      deletePhysicalCollection: async ({ name: deleted }) => {
+        // The typed error the adapter raises for a collection the store has already lost.
+        throw new CollectionNotFoundError(deleted);
       },
     });
 
@@ -381,8 +383,9 @@ describe("keyword index lifecycle (hybrid search)", () => {
     try {
       keywordIndex.addChunks(missing, [chunk]);
       keywordIndex.addChunks(failing, [chunk]);
-      const notFound = new Error("The requested resource could not be found");
-      notFound.name = "ChromaNotFoundError";
+      // What the vector store adapter raises when Chroma says the collection is gone. The cleanup checks the type,
+      // so a raw Chroma error — which no adapter lets through any more — would be a failure and a retry.
+      const notFound = new CollectionNotFoundError(missing);
       await cleanupRetiredPhysicalCollections({
         registry,
         runtimeConfig: createRuntimeConfig(),

@@ -7,7 +7,7 @@ import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { buildErrorReply } from "../src/http/errors.js";
 import { OperationTimeoutError } from "../src/observability/timeout.js";
 import { RagQueryError, addNeighbouringPassages, assertCollectionReadable, checkChromaHealth, retrieveSources } from "../src/rag.js";
-import { CollectionNotFoundError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { CollectionNotFoundError, EmbeddingDimensionMismatchError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
@@ -114,12 +114,11 @@ describe("the fallbacks of main survive a store error", () => {
 
 describe("what the conversion must not catch", () => {
   it("a dimension mismatch raised by the adapter answers 409 EMBEDDING_DIMENSION_MISMATCH with both dimensions", async () => {
-    // Pinned before the carrier changes: today the adapter lets Chroma's message through and src/rag.ts parses it
-    // (parseDimensionMismatch). Round 4 moves the parsing into the Chroma adapter and raises a typed error; this test
-    // then raises that typed error and must still see exactly this answer.
+    // The adapter raises the typed error (Chroma's message is parsed inside src/vectorStores/chroma.ts); src/rag.ts
+    // checks the type and answers it. The answer is the one pinned before the carrier changed.
     const { reply } = await replyOfSearch(() => ({
       async similaritySearchVectorWithScore() {
-        throw new Error("Collection expecting embedding with dimension of 768, got 3072");
+        throw new EmbeddingDimensionMismatchError(768, 3072);
       },
     }) as unknown as VectorStore);
     assert.equal(reply.statusCode, 409);

@@ -24,6 +24,7 @@ import {
 import { getBuiltinEmbeddingModelSpec } from "../src/embeddings/models.js";
 import { clearProviderStatusCache } from "../src/providers/openaiCompatible.js";
 import { RagQueryError, retrieveSources } from "../src/rag.js";
+import { EmbeddingDimensionMismatchError } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const BUILTIN = DEFAULT_BUILTIN_EMBEDDING_MODEL;
@@ -260,11 +261,11 @@ describe("retrieval error mapping", () => {
 
   it("turns a Chroma dimension mismatch into 409 EMBEDDING_DIMENSION_MISMATCH instead of a 500", async (t) => {
     t.mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2]);
-    // The search itself fails with the store's dimension error.
+    // The search itself fails with the dimension error the adapter raises (Chroma's message is parsed there).
     const failing = fakeVectorStoreAdapter({
       count: 1,
       search: () => {
-        throw new Error("Bad request to http://localhost:8000/api/v2/.../query with status: Collection expecting embedding with dimension of 768, got 1024");
+        throw new EmbeddingDimensionMismatchError(768, 1024);
       },
     });
 

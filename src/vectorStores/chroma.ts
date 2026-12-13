@@ -9,7 +9,7 @@ import { isTimeoutOrAbortError, withTimeoutAndAbort } from "../observability/tim
 import {
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
-  isCollectionNotFoundError,
+  EmbeddingDimensionMismatchError,
   type IndexReader,
   type IndexedChunk,
   type StoredChunk,
@@ -63,22 +63,71 @@ export function distanceMetricOf(chromaConfiguration: Record<string, unknown> | 
 }
 
 /**
- * True only when the error says Chroma itself reports the collection as gone: its client's ChromaNotFoundError
- * (HTTP 404), or a message like "Collection [...] does not exist". The generic message matching lives in
- * `isCollectionNotFoundError` (types.ts); this adds the client's own error name. Never a bare "404" substring.
+ * True only when the error says Chroma itself reports the collection as gone. This file is the **only** place that
+ * reads a Chroma error, so this is the only place that knows its shapes (chromadb 3.5.0 against Chroma 1.5.9):
+ *
+ * - the client's `ChromaNotFoundError`, which it raises for every HTTP 404 ("The requested resource could not be
+ *   found", with no collection name in it);
+ * - a message that says so, for the versions and the endpoints that answer a missing collection with a 400 or a
+ *   422 instead — the client then raises a `ChromaClientError` whose message quotes the server ("Bad request to
+ *   … with status: Collection [x] does not exist"), so the text is all that is left to go on.
+ *
+ * Never a bare "404" substring: physical collection names contain digits, so an unrelated error that echoes the name
+ * must not count as "gone". Everything outside this file checks `error instanceof CollectionNotFoundError` instead.
  */
 export function isChromaCollectionMissingError(error: unknown): boolean {
   if (error instanceof Error && error.name === "ChromaNotFoundError") return true;
-  return isCollectionNotFoundError(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bcollection\b.*\b(does not exists?|not found)\b/i.test(message) || /requested resource could not be found/i.test(message);
 }
+
+/**
+ * Chroma on a vector that does not fit the collection's index: "Collection [x] expecting embedding with dimension of
+ * 768, got 1024", sent with a 422 (so the client raises a `ChromaClientError` quoting it). The one place this text
+ * is parsed; everywhere else the typed `EmbeddingDimensionMismatchError` carries the two numbers.
+ */
+const CHROMA_DIMENSION_MISMATCH = /expecting embedding with dimension of (\d+), got (\d+)/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Wraps a Chroma client error as the store-independent not-found error when it says the collection is gone. */
-function toCollectionNotFoundError(error: unknown, collectionName: string): unknown {
-  return isChromaCollectionMissingError(error) ? new CollectionNotFoundError(collectionName) : error;
+/**
+ * A Chroma error becomes the store-independent error of types.ts when this file recognises it, and stays as it is
+ * when it does not (a connection error, a rate limit, a timeout). Every call of this file goes through
+ * `chromaCall`, so no caller outside ever sees a Chroma error to recognise.
+ */
+function toStoreError(error: unknown, collectionName: string): unknown {
+  if (isChromaCollectionMissingError(error)) return new CollectionNotFoundError(collectionName);
+  const mismatch = CHROMA_DIMENSION_MISMATCH.exec(error instanceof Error ? error.message : String(error));
+  return mismatch ? new EmbeddingDimensionMismatchError(Number(mismatch[1]), Number(mismatch[2])) : error;
+}
+
+/**
+ * One Chroma call, with the caller's deadline when it has one, and with its error converted by `toStoreError`
+ * before it leaves this file. `label`/`timeoutMs`/`abortSignal` belong together: a call whose caller owns the
+ * deadline (the `VectorStore` methods, `createCollection`) passes none of them.
+ */
+async function chromaCall<T>(input: {
+  collectionName: string;
+  promise: Promise<T>;
+  timeoutMs?: number;
+  label?: string;
+  abortSignal?: AbortSignal;
+}): Promise<T> {
+  const call = input.timeoutMs === undefined
+    ? input.promise
+    : withTimeoutAndAbort({
+      promise: input.promise,
+      timeoutMs: input.timeoutMs,
+      label: input.label ?? `Chroma ${input.collectionName}`,
+      abortSignal: input.abortSignal,
+    });
+  try {
+    return await call;
+  } catch (error) {
+    throw toStoreError(error, input.collectionName);
+  }
 }
 
 /**
@@ -98,6 +147,10 @@ function toCollectionNotFoundError(error: unknown, collectionName: string): unkn
  *
  * The class itself has no database operations beyond writing and searching; everything else (creating and
  * dropping collections, reads by id and metadata, stored vectors) is the `VectorStoreAdapter` below.
+ *
+ * Every Chroma call of the class and of that adapter goes through `chromaCall`, which converts the errors this file
+ * recognises into the store-independent typed errors of `types.ts`; a caller outside `src/vectorStores/` checks
+ * types and never reads a message (issue #44).
  */
 export class ChromaVectorStore extends VectorStore {
   private readonly collectionName: string;
@@ -129,11 +182,10 @@ export class ChromaVectorStore extends VectorStore {
    */
   async ensureCollection() {
     if (this.collection) return this.collection;
-    try {
-      this.collection = await this.chromaClient().getCollection({ name: this.collectionName });
-    } catch (error) {
-      throw toCollectionNotFoundError(error, this.collectionName);
-    }
+    this.collection = await chromaCall({
+      collectionName: this.collectionName,
+      promise: this.chromaClient().getCollection({ name: this.collectionName }),
+    });
     return this.collection;
   }
 
@@ -146,8 +198,10 @@ export class ChromaVectorStore extends VectorStore {
     if (vectors.length === 0) return [];
     if (this.numDimensions === undefined) this.numDimensions = vectors[0]!.length;
     if (vectors.length !== documents.length) throw new Error("Vectors and metadatas must have the same length");
+    // The store's own check, before the round trip: the typed error, so a caller sees the same one Chroma's refusal
+    // of the same write would have become (this.numDimensions is the dimension of the vectors this store wrote first).
     if (vectors[0]!.length !== this.numDimensions) {
-      throw new Error(`Vectors must have the same length as the number of dimensions (${this.numDimensions})`);
+      throw new EmbeddingDimensionMismatchError(this.numDimensions, vectors[0]!.length);
     }
     // Indexing always passes explicit ids (`documentId:chunkIndex`); the generated ones only keep the old
     // class's behaviour for callers that pass none (it used uuid v1; a random id is as unique in practice).
@@ -168,20 +222,27 @@ export class ChromaVectorStore extends VectorStore {
       if (newMetadata.loc) delete newMetadata.loc;
       return newMetadata;
     });
-    await collection.upsert({
-      ids: documentIds,
-      embeddings: vectors,
-      metadatas: mappedMetadatas as any,
-      documents: documents.map(({ pageContent }) => pageContent),
+    await chromaCall({
+      collectionName: this.collectionName,
+      promise: collection.upsert({
+        ids: documentIds,
+        embeddings: vectors,
+        metadatas: mappedMetadatas as any,
+        documents: documents.map(({ pageContent }) => pageContent),
+      }),
     });
     return documentIds;
   }
 
   async delete(params: { ids?: string[]; filter?: Record<string, unknown> }): Promise<void> {
     const collection = await this.ensureCollection();
-    if (Array.isArray(params.ids)) await collection.delete({ ids: params.ids });
-    else if (params.filter) await collection.delete({ where: { ...params.filter } as any });
-    else throw new Error('You must provide one of "ids" or "filter".');
+    if (Array.isArray(params.ids)) {
+      await chromaCall({ collectionName: this.collectionName, promise: collection.delete({ ids: params.ids }) });
+    } else if (params.filter) {
+      await chromaCall({ collectionName: this.collectionName, promise: collection.delete({ where: { ...params.filter } as any }) });
+    } else {
+      throw new Error('You must provide one of "ids" or "filter".');
+    }
   }
 
   async similaritySearchVectorWithScore(
@@ -191,10 +252,13 @@ export class ChromaVectorStore extends VectorStore {
   ): Promise<[Document, number][]> {
     const where = filter === undefined ? undefined : { ...filter };
     const collection = await this.ensureCollection();
-    const { ids, distances, documents, metadatas } = await collection.query({
-      queryEmbeddings: [query],
-      nResults: k,
-      where: where as any,
+    const { ids, distances, documents, metadatas } = await chromaCall({
+      collectionName: this.collectionName,
+      promise: collection.query({
+        queryEmbeddings: [query],
+        nResults: k,
+        where: where as any,
+      }),
     });
     if (!ids || !distances || !documents || !metadatas) return [];
     const firstIds = ids[0] ?? [];
@@ -242,28 +306,26 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         chromaConfiguration: input.storeConfiguration,
       });
       const req = buildCreateCollectionRequest({ name: input.name, chromaConfiguration });
-      await client.createCollection(req);
+      await chromaCall({ collectionName: input.name, promise: client.createCollection(req) });
     },
 
     async assertReadable(input) {
       const timeoutMs = input.timeoutMs ?? runtimeConfig.readyTimeoutMs;
-      try {
-        const collection = await withTimeoutAndAbort({
-          promise: client.getCollection({ name: input.name }),
-          timeoutMs,
-          label: `Chroma getCollection ${input.name}`,
-          abortSignal: input.abortSignal,
-        });
-        const count = await withTimeoutAndAbort({
-          promise: collection.count(),
-          timeoutMs,
-          label: `Chroma count ${input.name}`,
-          abortSignal: input.abortSignal,
-        });
-        return { count };
-      } catch (error) {
-        throw toCollectionNotFoundError(error, input.name);
-      }
+      const collection = await chromaCall({
+        collectionName: input.name,
+        promise: client.getCollection({ name: input.name }),
+        timeoutMs,
+        label: `Chroma getCollection ${input.name}`,
+        abortSignal: input.abortSignal,
+      });
+      const count = await chromaCall({
+        collectionName: input.name,
+        promise: collection.count(),
+        timeoutMs,
+        label: `Chroma count ${input.name}`,
+        abortSignal: input.abortSignal,
+      });
+      return { count };
     },
 
     async deleteCollection(input) {
@@ -276,6 +338,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     },
 
     async heartbeat(input) {
+      // No collection and nothing to convert: a Chroma error here is a server that is not reachable, and the health
+      // check reports it as `{ ok: false, error }`.
       await withTimeoutAndAbort({
         promise: client.heartbeat(),
         timeoutMs: input?.timeoutMs ?? runtimeConfig.readyTimeoutMs,
@@ -286,13 +350,15 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     async distancesByIds(input) {
       if (input.ids.length === 0) return [];
       const timeoutMs = input.timeoutMs ?? runtimeConfig.ragTimeoutMs;
-      const collection = await withTimeoutAndAbort({
+      const collection = await chromaCall({
+        collectionName: input.collectionName,
         promise: client.getCollection({ name: input.collectionName }),
         timeoutMs,
         label: `Chroma getCollection ${input.collectionName}`,
         abortSignal: input.signal,
       });
-      const queryIds = (ids: string[]) => withTimeoutAndAbort({
+      const queryIds = (ids: string[]) => chromaCall({
+        collectionName: input.collectionName,
         promise: collection.query({
           queryEmbeddings: [input.queryVector],
           ids,
@@ -308,9 +374,11 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         result = await queryIds(input.ids);
       } catch (error) {
         // Chroma (1.5) refuses the whole query when one id is not in the collection ("Error finding id"), for example a
-        // keyword row of a file deleted a moment ago. Then ask which ids exist and query those once more.
+        // keyword row of a file deleted a moment ago. Then ask which ids exist and query those once more. `toStoreError`
+        // left this one alone (it is neither a missing collection nor a dimension mismatch), so its text is still here.
         if (isTimeoutOrAbortError(error) || !/finding id/i.test(error instanceof Error ? error.message : String(error))) throw error;
-        const existing = await withTimeoutAndAbort({
+        const existing = await chromaCall({
+          collectionName: input.collectionName,
           promise: collection.get({ ids: input.ids, include: [] as any }),
           timeoutMs,
           label: `Chroma get chunk ids in ${input.collectionName}`,
@@ -339,13 +407,15 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     async chunksByIndexes(input) {
       if (input.chunkIndexes.length === 0) return [];
       const timeoutMs = input.timeoutMs ?? runtimeConfig.ragTimeoutMs;
-      const collection = await withTimeoutAndAbort({
+      const collection = await chromaCall({
+        collectionName: input.collectionName,
         promise: client.getCollection({ name: input.collectionName }),
         timeoutMs,
         label: `Chroma getCollection ${input.collectionName}`,
         abortSignal: input.signal,
       });
-      const result = await withTimeoutAndAbort({
+      const result = await chromaCall({
+        collectionName: input.collectionName,
         promise: collection.get({
           where: { chunkIndex: { $in: input.chunkIndexes } } as any,
           include: ["documents", "metadatas"] as any,
@@ -363,12 +433,14 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
 
     async deleteSourceChunks(input) {
       const timeoutMs = input.timeoutMs ?? runtimeConfig.readyTimeoutMs;
-      const collection = await withTimeoutAndAbort({
+      const collection = await chromaCall({
+        collectionName: input.collectionName,
         promise: client.getCollection({ name: input.collectionName }),
         timeoutMs,
         label: `Chroma getCollection ${input.collectionName}`,
       });
-      const existing = await withTimeoutAndAbort({
+      const existing = await chromaCall({
+        collectionName: input.collectionName,
         promise: collection.get({ where: { sourcePath: input.sourcePath }, include: ["metadatas" as any] }),
         timeoutMs,
         label: `Chroma get chunks of ${input.sourcePath}`,
@@ -380,7 +452,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
           .map((metadata) => (metadata as Record<string, unknown> | null)?.documentId)
           .filter((documentId): documentId is string => typeof documentId === "string"),
       );
-      await withTimeoutAndAbort({
+      await chromaCall({
+        collectionName: input.collectionName,
         promise: collection.delete({ ids: existing.ids }),
         timeoutMs,
         label: `Chroma delete chunks of ${input.sourcePath}`,
@@ -393,7 +466,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       let collectionPromise: ReturnType<ChromaClient["getCollection"]> | null = null;
       const getCollection = (signal?: AbortSignal) => {
         collectionPromise ??= client.getCollection({ name: collectionName });
-        return withTimeoutAndAbort({
+        return chromaCall({
+          collectionName,
           promise: collectionPromise,
           timeoutMs,
           label: `Chroma getCollection ${collectionName}`,
@@ -406,7 +480,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
           const collection = await getCollection(signal);
           const chunks: IndexedChunk[] = [];
           for (let offset = 0; ; offset += INDEX_READ_PAGE_SIZE) {
-            const page = await withTimeoutAndAbort({
+            const page = await chromaCall({
+              collectionName,
               promise: collection.get({ include: ["metadatas" as any], limit: INDEX_READ_PAGE_SIZE, offset }),
               timeoutMs,
               label: `Chroma get chunks of ${collectionName}`,
@@ -420,7 +495,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         },
         async count(signal) {
           const collection = await getCollection(signal);
-          return withTimeoutAndAbort({
+          return chromaCall({
+            collectionName,
             promise: collection.count(),
             timeoutMs,
             label: `Chroma count of ${collectionName}`,
@@ -431,7 +507,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
           const stored = new Map<string, StoredChunk>();
           if (ids.length === 0) return stored;
           const collection = await getCollection(signal);
-          const page = await withTimeoutAndAbort({
+          const page = await chromaCall({
+            collectionName,
             promise: collection.get({ ids, include: ["documents" as any, "embeddings" as any] }),
             timeoutMs,
             label: `Chroma get chunks by id of ${collectionName}`,

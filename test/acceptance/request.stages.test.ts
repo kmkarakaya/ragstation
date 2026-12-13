@@ -12,6 +12,7 @@ import { EmbeddingScheduler } from "../../src/embeddings/scheduler.js";
 import { HttpError } from "../../src/http/errors.js";
 import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { answerQuestion, retrieveSources } from "../../src/rag.js";
+import { EmbeddingDimensionMismatchError } from "../../src/vectorStores/types.js";
 import { chooseTestChat } from "../helpers/chatChoice.js";
 import { fakeVectorStoreAdapter } from "../helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
@@ -199,7 +200,8 @@ describe("retrieve and query report their stages and timings", () => {
   });
 
   it("an error is the same envelope in both modes; the stream ends with it", async () => {
-    searchError = new Error("Collection expecting embedding with dimension of 768, got 1024");
+    // The dimension error the vector store adapter raises (its database's message never leaves src/vectorStores/).
+    searchError = new EmbeddingDimensionMismatchError(768, 1024);
     const jsonResponse = await post(main.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "q" });
     assert.equal(jsonResponse.status, 409);
     const jsonBody = await jsonResponse.json() as any;

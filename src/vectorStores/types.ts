@@ -63,15 +63,34 @@ export class CollectionNotFoundError extends Error {
 }
 
 /**
- * True when the error says the collection does not exist: a `CollectionNotFoundError`, or a database error whose
- * message says so ("Collection [...] does not exist" / "collection not found" / "the requested resource could not
- * be found"). Never a bare "404" substring: physical collection names contain digits, so an unrelated error that
- * echoes the name must not count as "gone".
+ * The vector of a query or a write does not fit the dimension the collection's index was built with. Raised by
+ * adapters (and only adapters): each one turns its database's own error for it into this, with both numbers, so no
+ * caller outside `src/vectorStores/` has to read a database's message text. `src/rag.ts` answers it
+ * 409 EMBEDDING_DIMENSION_MISMATCH.
+ */
+export class EmbeddingDimensionMismatchError extends Error {
+  /** The dimension the collection's index was built with. */
+  readonly expected: number;
+  /** The dimension of the vector that was sent. */
+  readonly got: number;
+
+  constructor(expected: number, got: number) {
+    super(`The collection's vectors have ${expected} dimensions, but got a ${got}-dimensional one.`);
+    this.name = "EmbeddingDimensionMismatchError";
+    this.expected = expected;
+    this.got = got;
+  }
+}
+
+/**
+ * True when an adapter reports that the collection does not exist. It checks the **type only**: an adapter converts
+ * its database's own "not found" error (Chroma's `ChromaNotFoundError`, its 400/422 messages) into a
+ * `CollectionNotFoundError` inside `src/vectorStores/`, and nothing outside that folder reads an error's message —
+ * a message is not a contract, and a plain error that merely says "Collection not found" (the registry throws one
+ * for an unknown collection id) is not a vector store error.
  */
 export function isCollectionNotFoundError(error: unknown): boolean {
-  if (error instanceof CollectionNotFoundError) return true;
-  const message = error instanceof Error ? error.message : String(error);
-  return /\bcollection\b.*\b(does not exists?|not found)\b/i.test(message) || /requested resource could not be found/i.test(message);
+  return error instanceof CollectionNotFoundError;
 }
 
 /** Key of the vector distance on the documents `distancesByIds` returns (never leaves the search). */
@@ -110,6 +129,11 @@ export type IndexReader = {
  * ready timeout, searches the RAG timeout); an adapter applies its database's own deadline when the caller names
  * none. Every method that names a collection rejects with `CollectionNotFoundError` when it does not exist, unless
  * stated otherwise (`deleteCollection` treats it as done).
+ *
+ * An adapter rejects with its database's errors nowhere: it converts what it recognises into the typed errors above
+ * (`CollectionNotFoundError`, `EmbeddingDimensionMismatchError`) and lets everything else through unchanged. A
+ * caller checks types, never messages — the conformance suite
+ * (`test/helpers/vectorStoreConformance.ts`) is what checks an adapter keeps that promise.
  */
 export type VectorStoreAdapter = {
   /**

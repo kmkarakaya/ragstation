@@ -6,6 +6,7 @@ import {
   canonicalDistance,
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
+  EmbeddingDimensionMismatchError,
   type IndexedChunk,
   type IndexReader,
   type StoredChunk,
@@ -15,11 +16,35 @@ import {
 /** One collection of the in-memory store: its distance metric and its chunks by id. */
 type MemoryCollection = {
   distanceMetric: DistanceMetric;
+  /** The dimension of the vectors it was written with; a database fixes it at the first write, so does this store. */
+  dimensions?: number;
   chunks: Map<string, StoredChunk & { metadata: Record<string, unknown> }>;
 };
 
 /** The distance metric the in-memory store uses for a collection that was never created explicitly. */
 const DEFAULT_METRIC: DistanceMetric = "l2";
+
+/**
+ * The dimension a write fixes for a collection, the way a database does: the first vector names it and every later
+ * one must have that length, or the write is refused with the same typed error every database raises
+ * (`EmbeddingDimensionMismatchError`).
+ */
+function rememberDimension(collection: MemoryCollection, vector: number[]): void {
+  if (collection.dimensions === undefined) collection.dimensions = vector.length;
+  else if (collection.dimensions !== vector.length) {
+    throw new EmbeddingDimensionMismatchError(collection.dimensions, vector.length);
+  }
+}
+
+/**
+ * A query vector must fit the dimension the collection was written with, or the query is refused with the typed
+ * error every database raises. An empty collection has no dimension yet and simply answers nothing.
+ */
+function assertQueryDimension(collection: MemoryCollection, query: number[]): void {
+  if (collection.dimensions !== undefined && collection.dimensions !== query.length) {
+    throw new EmbeddingDimensionMismatchError(collection.dimensions, query.length);
+  }
+}
 
 /**
  * The in-memory `VectorStore`: brute force over the collection's chunks with `canonicalDistance`, best first.
@@ -57,6 +82,7 @@ export class MemoryVectorStore extends VectorStore {
     const ids = options?.ids ?? vectors.map((_, index) => `memory-${index}-${Date.now()}`);
     const collection = this.collection();
     vectors.forEach((vector, index) => {
+      rememberDimension(collection, vector);
       collection.chunks.set(ids[index]!, {
         document: documents[index]!.pageContent,
         embedding: vector,
@@ -73,6 +99,7 @@ export class MemoryVectorStore extends VectorStore {
 
   async similaritySearchVectorWithScore(query: number[], k: number): Promise<[Document, number][]> {
     const collection = this.collection();
+    assertQueryDimension(collection, query);
     const scored: Array<[Document, number]> = [];
     for (const [id, chunk] of collection.chunks) {
       if (!chunk.embedding) continue;
@@ -135,6 +162,7 @@ export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
     async distancesByIds(input) {
       if (input.ids.length === 0) return [];
       const collection = collectionOf(input.collectionName);
+      assertQueryDimension(collection, input.queryVector);
       const docs: Document[] = [];
       for (const id of input.ids) {
         const chunk = collection.chunks.get(id);

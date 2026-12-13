@@ -13,7 +13,7 @@ import {
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
 import { chromaVectorStoreAdapter } from "./vectorStores/chroma.js";
-import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, isCollectionNotFoundError, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, type VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -906,12 +906,6 @@ export function stripNoAnswerSignal(value: string): string {
   return value.replace(NO_ANSWER_SIGNAL_PATTERN, "").trim();
 }
 
-/** Chroma: "Collection expecting embedding with dimension of 768, got 1024". */
-function parseDimensionMismatch(error: unknown): { expected: number; got: number } | null {
-  const match = /expecting embedding with dimension of (\d+), got (\d+)/i.exec(errorMessage(error));
-  return match ? { expected: Number(match[1]), got: Number(match[2]) } : null;
-}
-
 /** Maps a failed query embedding to a clear API error; API keys are never included. */
 function toEmbeddingError(
   error: unknown,
@@ -1141,13 +1135,13 @@ export async function retrieveSources(
       if (isTimeoutOrAbortError(error)) {
         throw interruptedError("Vector search", interruptionCause(error, options.abortSignal), runtimeConfig.ragTimeoutMs, embeddingDetails);
       }
-      const mismatch = parseDimensionMismatch(error);
-      if (mismatch) {
+      // The adapter raises the typed error (it is the file that knows its database's message); this only answers it.
+      if (error instanceof EmbeddingDimensionMismatchError) {
         throw new RagQueryError(
           "EMBEDDING_DIMENSION_MISMATCH",
-          `The collection was indexed with ${mismatch.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${mismatch.got}. Re-index this collection.`,
+          `The collection was indexed with ${error.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${error.got}. Re-index this collection.`,
           409,
-          { ...embeddingDetails, expectedDimensions: mismatch.expected, gotDimensions: mismatch.got },
+          { ...embeddingDetails, expectedDimensions: error.expected, gotDimensions: error.got },
         );
       }
       wrapNetworkError(error, "retrieval");

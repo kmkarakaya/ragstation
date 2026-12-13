@@ -4,7 +4,7 @@ import type { CollectionRegistry, RagCollection } from "./types.js";
 import { chromaVectorStoreAdapter } from "../vectorStores/chroma.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { HttpError } from "../http/errors.js";
-import { assertCollectionReadable } from "../rag.js";
+import { assertCollectionReadable, RagQueryError } from "../rag.js";
 import { config, type ResolvedConfig } from "../config.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 
@@ -88,8 +88,11 @@ export async function resolveReadableCollection(
       abortSignal: options?.abortSignal,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/not found|does not exist|404|could not be found/i.test(message)) {
+    // The check answered a collection the store has lost as COLLECTION_NOT_FOUND (the typed CollectionNotFoundError
+    // of the adapter, mapped in src/rag.ts). The registry's own "Collection not found" errors never come from here:
+    // they are raised before this `try`, by `requireVisibleRagCollection` and the reads above, and are answered as
+    // the registry's errors are. A check is a code test, never a message test: a message is not a contract.
+    if (error instanceof RagQueryError && error.code === "COLLECTION_NOT_FOUND") {
       emitOperationalLog(options?.logEvent, {
         tenantId: collection.tenantId,
         collectionId,
