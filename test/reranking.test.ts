@@ -138,7 +138,7 @@ describe("retrieveSources with a reranker", () => {
   const rerank = { model: DEFAULT_BUILTIN_RERANK_MODEL };
   const doc = (id: string) => ({ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: `text ${id}` });
 
-  /** The old Chroma prototype mocks (readable count + ten passages a..j in vector order), as one injected fake adapter. */
+  /** A vector store readable with ten chunks, returning the passages a..j in vector order. */
   function mockStore(asked?: { k?: number }) {
     return fakeVectorStoreAdapter({
       count: 20,

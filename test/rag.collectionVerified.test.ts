@@ -15,8 +15,8 @@ mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (_text: string, hoo
   hooks.onStart?.();
   return [0.1, 0.2, 0.3];
 });
-// The old Chroma/ChromaClient prototype mocks: the same readable count and search hit, injected; readableCalls
-// counts the readability checks like the old getCollection call counter did.
+// The vector store under test: readable with one chunk, one search hit. readableCalls counts the
+// readability checks, so a test can tell whether the check ran.
 const vectorStoreAdapter = fakeVectorStoreAdapter({
   count: 1,
   search: [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha." }, 0.2]] as any,

@@ -59,7 +59,6 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
   - Use a package LangChain maintains. `@langchain/community` is sunset: add no new uses of it.
   - When LangChain's ready-made class does not fit, write your own class on the same LangChain base class, and write the reason in `docs/architecture.md`.
   - When LangChain offers no operation at all (for example creating a collection in the vector database), the provider's own client may be used, but only inside that provider's one adapter file, never spread through the code.
-  - The vector store follows these rules: it is RAGStation's own `ChromaVectorStore` on LangChain's `VectorStore`, reaching Chroma through the official `chromadb` client inside one adapter file (`src/vectorStores/`); the sunset community `Chroma` class is not used, and every vector store adapter returns distances on one scale and must pass the conformance suite. Reason: [docs/architecture.md](docs/architecture.md#why-our-own-chroma-vectorstore-class).
 - **No provider lock-in.** Embedding and chat services are any OpenAI-compatible API that an admin adds in the panel. No code for one embedding or chat provider's own API (for example Ollama's). The built-in embedding model and reranker run inside RAGStation and need no outside service after their one-time download.
 
 ### Settings and setup

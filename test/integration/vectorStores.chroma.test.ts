@@ -14,8 +14,8 @@ describe("vectorStores.chroma", () => {
   runVectorStoreConformance("chroma", () => createChromaVectorStoreAdapter(config));
 
   it("lists an index larger than one page, page by page, and reads texts and vectors by id", async () => {
-    // The old createChromaIndexReader unit test (fake client): the reader pages through more chunks than one page
-    // holds, listing ids and metadata only, and getChunks reads the stored texts and vectors.
+    // The reader pages through more chunks than one page holds, listing ids and metadata only; getChunks reads
+    // the stored texts and vectors.
     const adapter = createChromaVectorStoreAdapter(config);
     const name = `rag_default_reader-${randomBytes(4).toString("hex")}`;
     await adapter.createCollection({ name, distanceMetric: "l2" });

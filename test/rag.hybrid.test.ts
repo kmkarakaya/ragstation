@@ -33,7 +33,7 @@ const fetched = (id: string, text: string, distance: number) => new Document({
   metadata: { documentId: id, chunkIndex: 0, sourcePath: `data/${id}.md`, __distance: distance },
 });
 
-/** The old Chroma prototype mocks (readable count + search hits), as one injected fake adapter. */
+/** A vector store readable with `hits.length` chunks, whose search returns `hits`. */
 function mockVector(hits: unknown[]) {
   return fakeVectorStoreAdapter({ count: hits.length, search: hits as any });
 }

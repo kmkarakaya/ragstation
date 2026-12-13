@@ -23,7 +23,7 @@ mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (_text: string, hoo
   hooks.onStart?.();
   return [0.1, 0.2, 0.3];
 });
-// The old Chroma.prototype mock (the one search hit every request uses), as one injected fake adapter.
+// The vector store every request searches: one hit.
 const vectorStoreAdapter = fakeVectorStoreAdapter({
   search: [
     [{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2],

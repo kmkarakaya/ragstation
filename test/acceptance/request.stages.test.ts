@@ -45,7 +45,7 @@ const operationalLogs: OperationalLogEvent[] = [];
 let registry: CollectionRegistry;
 
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (text: string, hooks: QueryEmbeddingHooks = {}) => embedQuery(text, hooks));
-// The old Chroma/ChromaClient prototype mocks (readable count + the one search hit), as one injected fake adapter.
+// The vector store the retrieval code searches: readable with two chunks, one search hit.
 const vectorStoreAdapter = fakeVectorStoreAdapter({
   count: 2,
   search: () => {

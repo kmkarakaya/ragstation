@@ -8,8 +8,8 @@ export type FakeSearchResults =
   | ((query: number[], k: number) => [Document, number][] | Promise<[Document, number][]>);
 
 /**
- * A `VectorStore` whose search returns what the test says (the old `Chroma.prototype.similaritySearchVectorWithScore`
- * mock, now an injected dependency instead of a prototype patch). Records the (query, k) calls for assertions.
+ * A `VectorStore` whose search returns what the test says, fixed pairs or built from (query, k). Records the
+ * (query, k) calls for assertions.
  */
 export function fakeVectorStore(search: FakeSearchResults): VectorStore & { calls: Array<{ query: number[]; k: number }> } {
   const calls: Array<{ query: number[]; k: number }> = [];
@@ -24,15 +24,15 @@ export function fakeVectorStore(search: FakeSearchResults): VectorStore & { call
 }
 
 /**
- * The fake `VectorStoreAdapter` the unit tests inject (the old `ChromaClient.prototype` / `Chroma.prototype` mocks,
- * now a dependency): readable with `count` chunks, and a vector store whose search returns `search`. Everything the
- * retrieval code does not touch stays a harmless default. `readableCalls` counts `assertReadable` calls and
- * `vectorStoreCalls` the vector store requests, for tests that assert the readability check happened (or not).
+ * The `VectorStoreAdapter` the unit tests inject: readable with `count` chunks, and a vector store whose search
+ * returns `search`. Everything the retrieval code does not touch stays a harmless default. `readableCalls` counts
+ * `assertReadable` calls and `vectorStoreCalls` the vector store requests, for tests that assert the readability
+ * check happened (or not).
  */
 export function fakeVectorStoreAdapter(spec: {
-  /** The chunk count `assertReadable` reports (the old getCollection→count mock). */
+  /** The chunk count `assertReadable` reports. */
   count?: number;
-  /** The search results of the vector store (the old similaritySearchVectorWithScore mock). */
+  /** The search results of the vector store. */
   search?: FakeSearchResults;
   /** `assertReadable` fails with the not-found error instead (the collection is gone in Chroma). */
   missing?: boolean;

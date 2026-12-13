@@ -44,7 +44,7 @@ describe("rag core", () => {
       retrievalDistanceThreshold: 0.5,
     };
 
-    // The old ChromaClient/Chroma prototype mocks: the same readable count and search results, injected.
+    // The vector store under test: readable with one chunk, the search results of this test.
     const vectorStoreAdapter = fakeVectorStoreAdapter({
       count: 1,
       search: (_vector: number[], k: number) => {
@@ -154,7 +154,7 @@ describe("passages the distance threshold left out", () => {
   const found = (id: string, distance: number, text = `text ${id}`) =>
     [{ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: text }, distance];
 
-  /** The old prototype mocks (readable count + search hits), as one injected fake adapter. */
+  /** A vector store readable with `hits.length` chunks, whose search returns `hits`. */
   function hitsAdapter(hits: unknown[]) {
     return fakeVectorStoreAdapter({ count: hits.length, search: hits as FakeSearchResults });
   }
@@ -262,7 +262,7 @@ describe("source locations", () => {
 });
 
 describe("answer generation with the optional chat LLM", () => {
-  /** The old prototype mocks (readable count + one search hit), as one injected fake adapter. */
+  /** A vector store readable with one chunk, whose search returns one hit. */
   function mockRetrieval() {
     return fakeVectorStoreAdapter({
       count: 1,
@@ -413,7 +413,7 @@ describe("generation context and prompt", () => {
   });
 
   describe("why an answer stopped (logged as details.cause)", () => {
-    /** The old prototype mocks plus the chat call: returns the fake adapter to inject. */
+    /** A vector store (readable with one chunk, one search hit) and a chat call that fails. */
     const failing = (t: any, invoke: (options: any) => Promise<unknown>) => {
       const vectorStoreAdapter = fakeVectorStoreAdapter({
         count: 1,

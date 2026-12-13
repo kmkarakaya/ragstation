@@ -35,7 +35,7 @@ const NEIGHBOUR_TEXT = "20 working days, prorated by start year";
 
 const base = {
   collectionName: PHYSICAL, ...EMBEDDING, collectionVerified: true,
-  // The old Chroma prototype mocks (readable count + the one search hit every test uses), injected once.
+  // The vector store every test searches: readable with one chunk, one hit.
   vectorStoreAdapter: fakeVectorStoreAdapter({
     count: 1,
     search: [hit("a", 41, 0.1, FOUND_TEXT)] as any,

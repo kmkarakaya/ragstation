@@ -253,14 +253,14 @@ describe("openai-compatible embeddings", () => {
 });
 
 describe("retrieval error mapping", () => {
-  /** The old ChromaClient prototype mock (a stored collection with one chunk), as an injected fake adapter. */
+  /** A vector store that is readable with one chunk. */
   function mockStoredCollection() {
     return fakeVectorStoreAdapter({ count: 1 });
   }
 
   it("turns a Chroma dimension mismatch into 409 EMBEDDING_DIMENSION_MISMATCH instead of a 500", async (t) => {
     t.mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2]);
-    // The search itself fails with the store's dimension error (the old Chroma.prototype mock).
+    // The search itself fails with the store's dimension error.
     const failing = fakeVectorStoreAdapter({
       count: 1,
       search: () => {

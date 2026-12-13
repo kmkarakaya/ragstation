@@ -489,17 +489,33 @@ Theoretical role:
 Implementation in the repo:
 
 - Retrieval is done over the Chroma vector store in [src/rag.ts](../src/rag.ts).
-- The vector store is RAGStation's own `ChromaVectorStore` on LangChain's `VectorStore` base class, talking to Chroma through the official `chromadb` client ([src/vectorStores/](../src/vectorStores/)); `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel })` returns it for the collection's embedding. What LangChain's `VectorStore` does not offer (collection lifecycle, chunk reads by id and `chunkIndex`, stored vectors, readability, heartbeat) sits behind the `VectorStoreAdapter` interface ([src/vectorStores/types.ts](../src/vectorStores/types.ts)), one implementation per database: Chroma's in [src/vectorStores/chroma.ts](../src/vectorStores/chroma.ts) (the only file that imports `chromadb`), an in-memory one for tests. See [why our own class](#why-our-own-chroma-vectorstore-class).
+- The vector store is RAGStation's own `ChromaVectorStore` on LangChain's `VectorStore` base class plus a `VectorStoreAdapter` per database ([src/vectorStores/](../src/vectorStores/)); `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel })` returns it for the collection's embedding. See [Vector store adapter](#vector-store-adapter).
 - The retrieval step is a similarity search, optionally merged with a keyword search ([hybrid search](#hybrid-search)), with an optional rerank of its top passages.
 - `/retrieve` and `/query` optionally add the chunks around each passage found, in the same file, as `context` (what the chat model gets in `/query`; the terms are in [Neighbouring passages](./user_api_endpoints.md#terms)); the passages found, their order and scores do not change; each gains `contextChunkStart`/`contextChunkEnd` when it was merged.
 
-#### Why our own Chroma `VectorStore` class
+#### Vector store adapter
 
-- **`@langchain/community` is sunset** and its `Chroma` class is on its way out ([#44](https://github.com/kmkarakaya/ragstation/issues/44)); the project rules say to add no new uses of it ([CONTRIBUTING.md](../CONTRIBUTING.md#design-principles)).
-- **LangChain's base class already carries the contract**: `VectorStore` defines writing (`addVectors`/`addDocuments`) and searching (`similaritySearchVectorWithScore`); `ChromaVectorStore` implements them over the official `chromadb` client. The community class wrapped its own client setup; our class uses the official client directly, which is what the design principles ask for (provider-SDK calls stay in the provider's one adapter file).
-- **Nothing changes for users**: the wire format is the one the community class wrote (a chunk's `loc.lines` stored as the flat `locFrom`/`locTo`, `loc` restored on read; the same `query`/`upsert` calls), so indexes written before the switch are read without a re-index — an integration test compares the raw stored metadata of both classes byte for byte.
-- **One score scale**: every adapter returns distances on the scale `canonicalDistance` defines (a distance, lower is better: `l2` squared Euclidean, `cosine` 1 − cos, `ip` 1 − dot), so the per-collection distance threshold and `distanceScore` mean the same on every database; Chroma's own distances already are these (verified against Chroma 1.5.9).
-- **A new database only has to pass the conformance suite** ([test/helpers/vectorStoreConformance.ts](../test/helpers/vectorStoreConformance.ts)): it runs the same checks against the in-memory adapter and against live Chroma.
+This section is the home of the vector store design; everywhere else that mentions it gives one sentence and links here. Two pieces, in [src/vectorStores/](../src/vectorStores/): a `VectorStore` class per database (writing and searching) and a `VectorStoreAdapter` interface for the rest.
+
+**Why our own `VectorStore` class.** LangChain's `VectorStore` is an abstract base class: it fixes the contract (`addVectors`/`addDocuments` to write, `similaritySearchVectorWithScore` to search) and leaves the database to the subclass, so a class of our own costs one file and keeps every LangChain tool that expects a `VectorStore`. The one that existed for Chroma came from `@langchain/community`, which is sunset ([#44](https://github.com/kmkarakaya/ragstation/issues/44)); the design principles ([CONTRIBUTING.md](../CONTRIBUTING.md#design-principles)) ask for a class of our own extending the base class, with the provider's own SDK confined to that database's single file — `src/vectorStores/chroma.ts` is the only file in `src/` that imports `chromadb`. It writes and reads exactly as the community class did (a chunk's `loc.lines` stored as the flat `locFrom`/`locTo`, `loc` restored on read under the same condition, the same `upsert`/`query` calls), so an index written before the switch is read without a re-index; an integration test compares the raw stored metadata and the search results of both classes.
+
+**Why a separate adapter interface.** A `VectorStore` is a search handle, and retrieval needs more than that: creating and dropping physical collections with a chosen distance metric, checking that the active one is readable (and how many chunks it holds), reading chunks by id or by `chunkIndex` (hybrid search, neighbouring passages, incremental re-index), reading stored vectors, deleting one file's chunks, and telling whether the database is alive. Those are not on LangChain's base class and no LangChain package adds them, so they live behind `VectorStoreAdapter` ([src/vectorStores/types.ts](../src/vectorStores/types.ts)) — one implementation per database, injected as one instance per app (the server, the job runner and the HTTP routers all share it). The store class and the adapter are two faces of the same file, so a database's own quirks stay in one place.
+
+**One score scale.** Every adapter returns distances on the scale `canonicalDistance` defines — lower is better, one formula per metric:
+
+| metric | distance |
+|---|---|
+| `l2` | squared Euclidean Σ(aᵢ − bᵢ)² |
+| `cosine` | 1 − cos(a, b) |
+| `ip` | 1 − a·b |
+
+The per-collection threshold `retrievalDistanceThreshold` and the API field `distanceScore` are distances on this scale, so they mean the same on every database. A database that returns something else (a similarity, a scaled distance) is converted to this scale **in its own adapter file**; Chroma needs no conversion, its distances already being these (verified against Chroma 1.5.9).
+
+**Adding another database.** Three steps, no change in the retrieval code:
+
+1. Use LangChain's own package for that database when it has one (a `@langchain/<provider>` vector store); when it does not, write our own class extending `VectorStore` as `ChromaVectorStore` does, and keep the provider SDK in that one file.
+2. Write the file that implements `VectorStoreAdapter` for it (create/drop collection, `assertReadable`, reads by id and `chunkIndex`, stored vectors, the index reader, the store class), converting distances to the scale above.
+3. Make it pass the conformance suite ([test/helpers/vectorStoreConformance.ts](../test/helpers/vectorStoreConformance.ts)), which runs against the in-memory adapter (`test/vectorStores.memory.test.ts`) and against live Chroma (`test/integration/vectorStores.chroma.test.ts`): the lifecycle, the not-found contract, distances equal to `canonicalDistance` for each metric, the metadata round trip, the reads and the heartbeat. Then inject the instance the way `chromaVectorStoreAdapter` is injected.
 
 What this means:
 
