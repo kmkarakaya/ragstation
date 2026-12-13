@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
-import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config, type ResolvedConfig } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import path from "node:path";
+import { fakeVectorStoreAdapter, type FakeSearchResults } from "./helpers/fakeVectorStore.js";
 import {
   answerQuestion,
   buildSystemPrompt,
@@ -45,22 +44,22 @@ describe("rag core", () => {
       retrievalDistanceThreshold: 0.5,
     };
 
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({
-      count: async () => 1,
-    }) as any);
+    // The old ChromaClient/Chroma prototype mocks: the same readable count and search results, injected.
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 1,
+      search: (_vector: number[], k: number) => {
+        assert.equal(k, overFetchCount(2), "more than k, so near-copies can be replaced");
 
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
-      assert.equal(k, overFetchCount(2), "more than k, so near-copies can be replaced");
-
-      return [[
-        {
-          metadata: {
-            documentId: "doc-1",
+        return [[
+          {
+            metadata: {
+              documentId: "doc-1",
+            },
+            pageContent: "irrelevant chunk",
           },
-          pageContent: "irrelevant chunk",
-        },
-        0.9,
-      ]] as any;
+          0.9,
+        ]] as any;
+      },
     });
 
     await assert.rejects(
@@ -68,6 +67,7 @@ describe("rag core", () => {
         collectionName: "test-core-collection", ...EMBEDDING, ...CHAT,
         runtimeConfig,
         retrievalK: 2,
+        vectorStoreAdapter,
       }),
       (error) => {
         assert.ok(error instanceof RagQueryError);
@@ -101,21 +101,21 @@ describe("stripNoAnswerSignal", () => {
 });
 
 describe("retrieveSources", () => {
-  it("returns source paths relative to the project root or the server folders root, never absolute", async (t) => {
+  it("returns source paths relative to the project root or the server folders root, never absolute", async () => {
     const projectRoot = path.resolve("project-root");
     const sourceFoldersDir = path.resolve("server-folders");
     const runtimeConfig = { ...config, projectRoot, sourceFoldersDir, retrievalDistanceThreshold: 1 };
 
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({
-      count: async () => 2,
-    }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
-      [{ metadata: { documentId: "a", sourcePath: path.join(projectRoot, "data", "docs", "a.txt") }, pageContent: "a" }, 0.1],
-      [{ metadata: { documentId: "b", sourcePath: path.resolve("elsewhere", "b.txt") }, pageContent: "b" }, 0.2],
-      [{ metadata: { documentId: "c", sourcePath: path.join(sourceFoldersDir, "hr", "c.txt") }, pageContent: "c" }, 0.3],
-    ] as any);
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 2,
+      search: [
+        [{ metadata: { documentId: "a", sourcePath: path.join(projectRoot, "data", "docs", "a.txt") }, pageContent: "a" }, 0.1],
+        [{ metadata: { documentId: "b", sourcePath: path.resolve("elsewhere", "b.txt") }, pageContent: "b" }, 0.2],
+        [{ metadata: { documentId: "c", sourcePath: path.join(sourceFoldersDir, "hr", "c.txt") }, pageContent: "c" }, 0.3],
+      ] as any,
+    });
 
-    const result = await retrieveSources("question", { collectionName: "test-core-collection", ...EMBEDDING, runtimeConfig });
+    const result = await retrieveSources("question", { collectionName: "test-core-collection", ...EMBEDDING, runtimeConfig, vectorStoreAdapter });
 
     assert.deepEqual(result.sources.map((source) => source.sourcePath), [
       "data/docs/a.txt",
@@ -124,17 +124,19 @@ describe("retrieveSources", () => {
     ]);
   });
 
-  it("returns the location fields a chunk carries, only when valid, and labels them for the LLM", async (t) => {
+  it("returns the location fields a chunk carries, only when valid, and labels them for the LLM", async () => {
     const runtimeConfig = { ...config, retrievalDistanceThreshold: 1 };
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 3 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
-      [{ metadata: { documentId: "p", sourcePath: "data/h.pdf", sourceType: "pdf", pageNumber: 2, pageEnd: 3 }, pageContent: "pdf" }, 0.1],
-      [{ metadata: { documentId: "x", sourcePath: "data/o.xlsx", sourceType: "xlsx", sheet: "Offices", rowStart: 2, rowEnd: 21, section: "  " }, pageContent: "xlsx" }, 0.2],
-      // Invalid values (a page 0, an end page before the start, text pages) are dropped, not passed through.
-      [{ metadata: { documentId: "t", sourcePath: "data/n.txt", sourceType: "text", pageNumber: 0, pageEnd: "4", slideNumber: 1.5 }, pageContent: "txt" }, 0.3],
-    ] as any);
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 3,
+      search: [
+        [{ metadata: { documentId: "p", sourcePath: "data/h.pdf", sourceType: "pdf", pageNumber: 2, pageEnd: 3 }, pageContent: "pdf" }, 0.1],
+        [{ metadata: { documentId: "x", sourcePath: "data/o.xlsx", sourceType: "xlsx", sheet: "Offices", rowStart: 2, rowEnd: 21, section: "  " }, pageContent: "xlsx" }, 0.2],
+        // Invalid values (a page 0, an end page before the start, text pages) are dropped, not passed through.
+        [{ metadata: { documentId: "t", sourcePath: "data/n.txt", sourceType: "text", pageNumber: 0, pageEnd: "4", slideNumber: 1.5 }, pageContent: "txt" }, 0.3],
+      ] as any,
+    });
 
-    const result = await retrieveSources("question", { collectionName: "c", ...EMBEDDING, runtimeConfig });
+    const result = await retrieveSources("question", { collectionName: "c", ...EMBEDDING, runtimeConfig, vectorStoreAdapter });
     const [pdf, xlsx, txt] = result.sources;
     assert.equal(pdf.pageNumber, 2);
     assert.equal(pdf.pageEnd, 3);
@@ -152,26 +154,26 @@ describe("passages the distance threshold left out", () => {
   const found = (id: string, distance: number, text = `text ${id}`) =>
     [{ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: text }, distance];
 
-  function mockHits(t: any, hits: unknown[]) {
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
+  /** The old prototype mocks (readable count + search hits), as one injected fake adapter. */
+  function hitsAdapter(hits: unknown[]) {
+    return fakeVectorStoreAdapter({ count: hits.length, search: hits as FakeSearchResults });
   }
 
-  it("is 0, with no nearestLeftOutDistance, when the threshold removed nothing", async (t) => {
-    mockHits(t, [found("a", 0.1), found("b", 0.2)]);
+  it("is 0, with no nearestLeftOutDistance, when the threshold removed nothing", async () => {
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.5 }, k: 3,
+      vectorStoreAdapter: hitsAdapter([found("a", 0.1), found("b", 0.2)]),
     });
     assert.equal(result.thresholdLeftOut, 0);
     assert.equal("nearestLeftOutDistance" in result, false);
     assert.equal(result.sources.length, 2);
   });
 
-  it("counts the passages within the first k that were farther than the threshold", async (t) => {
-    mockHits(t, [found("e", 0.9), found("a", 0.2), found("c", 0.5), found("b", 0.7), found("d", 0.6)]);
+  it("counts the passages within the first k that were farther than the threshold", async () => {
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.3 }, k: 3, audit,
+      vectorStoreAdapter: hitsAdapter([found("e", 0.9), found("a", 0.2), found("c", 0.5), found("b", 0.7), found("d", 0.6)]),
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a"]);
     assert.equal(result.thresholdLeftOut, 2, "k is 3: one within the threshold, the next two left out");
@@ -179,24 +181,25 @@ describe("passages the distance threshold left out", () => {
     assert.equal(audit.thresholdLeftOut, 2);
   });
 
-  it("counts a repeated text once", async (t) => {
-    mockHits(t, [
-      found("a", 0.1),
-      found("b", 0.5, "the same words, twice"),
-      found("c", 0.6, "the same words, twice"),
-      found("d", 0.8),
-    ]);
+  it("counts a repeated text once", async () => {
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.3 }, k: 3,
+      vectorStoreAdapter: hitsAdapter([
+        found("a", 0.1),
+        found("b", 0.5, "the same words, twice"),
+        found("c", 0.6, "the same words, twice"),
+        found("d", 0.8),
+      ]),
     });
     assert.equal(result.thresholdLeftOut, 2, "b and d; c repeats b");
     assert.equal(result.nearestLeftOutDistance, 0.5);
   });
 
-  it("counts up to the reranker's candidates instead of k", async (t) => {
-    mockHits(t, ["a", "b", "c", "d", "e", "f", "g"].map((id, index) => found(id, (index + 1) / 10)));
+  it("counts up to the reranker's candidates instead of k", async () => {
+    const hits = hitsAdapter(["a", "b", "c", "d", "e", "f", "g"].map((id, index) => found(id, (index + 1) / 10)));
     const options = {
       collectionName: "c", ...EMBEDDING, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.25 }, k: 2,
+      vectorStoreAdapter: hits,
     };
     const plain = await retrieveSources("q", options);
     assert.equal(plain.thresholdLeftOut, 0, "k is 2 and both fit under the threshold");
@@ -221,20 +224,22 @@ describe("repeated passages in search results", () => {
     assert.deepEqual(removeOverlappingSources(sources).map((source) => source.distanceScore), [0.1, 0.2]);
   });
 
-  it("retrieve: over-fetches, drops repeats and passages beyond the threshold, then returns exactly k, best first", async (t) => {
+  it("retrieve: over-fetches, drops repeats and passages beyond the threshold, then returns exactly k, best first", async () => {
     const runtimeConfig = { ...config, retrievalDistanceThreshold: 0.5 };
     let asked = 0;
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 8 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
-      asked = k;
-      const doc = (id: string, text: string) => ({ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: text });
-      // Unsorted on purpose; "a" and "a-copy" have the same text; "far" is beyond the threshold.
-      return [
-        [doc("c", "C"), 0.3], [doc("a", "A"), 0.1], [doc("a-copy", "A"), 0.15], [doc("far", "F"), 0.9],
-        [doc("b", "B"), 0.2], [doc("d", "D"), 0.4], [doc("e", "E"), 0.45],
-      ] as any;
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 8,
+      search: (_vector: number[], k: number) => {
+        asked = k;
+        const doc = (id: string, text: string) => ({ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: text });
+        // Unsorted on purpose; "a" and "a-copy" have the same text; "far" is beyond the threshold.
+        return [
+          [doc("c", "C"), 0.3], [doc("a", "A"), 0.1], [doc("a-copy", "A"), 0.15], [doc("far", "F"), 0.9],
+          [doc("b", "B"), 0.2], [doc("d", "D"), 0.4], [doc("e", "E"), 0.45],
+        ] as any;
+      },
     });
-    const result = await retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3 });
+    const result = await retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3, vectorStoreAdapter });
     assert.equal(asked, overFetchCount(3));
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
   });
@@ -257,11 +262,14 @@ describe("source locations", () => {
 });
 
 describe("answer generation with the optional chat LLM", () => {
-  function mockRetrieval(t: { mock: { method: (...args: any[]) => unknown } }) {
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
-      [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "Murat Karakaya is a professor." }, 0.1],
-    ] as any);
+  /** The old prototype mocks (readable count + one search hit), as one injected fake adapter. */
+  function mockRetrieval() {
+    return fakeVectorStoreAdapter({
+      count: 1,
+      search: [
+        [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "Murat Karakaya is a professor." }, 0.1],
+      ] as any,
+    });
   }
 
   it("rejects /query with CHAT_NOT_CONFIGURED when no chat LLM is configured", async () => {
@@ -277,13 +285,13 @@ describe("answer generation with the optional chat LLM", () => {
   });
 
   it("fills the request's audit row: counts, best distance, chat model, timings, tokens and answered", async (t) => {
-    mockRetrieval(t);
+    const vectorStoreAdapter = mockRetrieval();
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({
       content: "He is a professor.",
       usage_metadata: { input_tokens: 120, output_tokens: 8, total_tokens: 128 },
     }) as any);
     const audit: Record<string, unknown> = {};
-    await answerQuestion("Who is he?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit });
+    await answerQuestion("Who is he?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit, vectorStoreAdapter });
     assert.deepEqual(
       [audit.answered, audit.retrievedCount, audit.sourceCount, audit.topDistance, audit.chatServiceId, audit.chatModel],
       [true, 1, 1, 0.1, "llm-1", "test-model"],
@@ -295,17 +303,17 @@ describe("answer generation with the optional chat LLM", () => {
   });
 
   it("a model without usage reports no tokens; a no-answer is answered: false and still counts its tokens", async (t) => {
-    mockRetrieval(t);
+    const vectorStoreAdapter = mockRetrieval();
     let reply: any = { content: "He is a professor." };
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => reply);
     const plain: Record<string, unknown> = {};
-    await answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit: plain });
+    await answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit: plain, vectorStoreAdapter });
     assert.equal("tokens" in plain, false);
 
     reply = { content: "__NO_ANSWER_FROM_CONTEXT__", usage_metadata: { input_tokens: 50, output_tokens: 5 } };
     const noAnswer: Record<string, unknown> = {};
     await assert.rejects(
-      answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit: noAnswer }),
+      answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, audit: noAnswer, vectorStoreAdapter }),
       (error) => error instanceof RagQueryError && error.code === "ANSWER_NOT_IN_RETRIEVED_CONTEXT",
     );
     assert.equal(noAnswer.answered, false);
@@ -313,40 +321,41 @@ describe("answer generation with the optional chat LLM", () => {
   });
 
   it("returns the generated answer and the global chat model", async (t) => {
-    mockRetrieval(t);
+    const vectorStoreAdapter = mockRetrieval();
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "He is a professor." }) as any);
 
-    const result = await answerQuestion("Who is Murat Karakaya?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig });
+    const result = await answerQuestion("Who is Murat Karakaya?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, vectorStoreAdapter });
     assert.equal(result.answer, "He is a professor.");
     assert.equal(result.chatModel, "test-model");
     assert.equal(result.sources.length, 1);
   });
 
   it("sends the collection's system prompt first, then the retrieved context; the built-in one by default", async (t) => {
-    mockRetrieval(t);
+    const vectorStoreAdapter = mockRetrieval();
     const invoke = t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "Arr, he is a professor." }) as any);
 
     await answerQuestion("Who is Murat Karakaya?", {
       collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig,
       systemPrompt: "You are a pirate. Always answer like one.",
+      vectorStoreAdapter,
     });
     const custom = (invoke.mock.calls[0]!.arguments[0] as Array<{ constructor: { name: string }; content: string }>)[0]!;
     assert.equal(custom.constructor.name, "SystemMessage");
     assert.ok(custom.content.startsWith("You are a pirate. Always answer like one."));
     assert.match(custom.content, /# Retrieved context\n[\s\S]*Murat Karakaya is a professor\./);
 
-    await answerQuestion("Who is Murat Karakaya?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig });
+    await answerQuestion("Who is Murat Karakaya?", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, vectorStoreAdapter });
     const builtin = (invoke.mock.calls[1]!.arguments[0] as Array<{ content: string }>)[0]!;
     assert.ok(builtin.content.startsWith(BUILTIN_SYSTEM_PROMPT));
   });
 
   it("maps provider and connection failures to clear errors without leaking the API key", async (t) => {
-    mockRetrieval(t);
+    const vectorStoreAdapter = mockRetrieval();
     const invoke = t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => {
       throw Object.assign(new Error("Incorrect API key provided: secret-key-123"), { status: 401 });
     });
 
-    await assert.rejects(answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig }), (error) => {
+    await assert.rejects(answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, vectorStoreAdapter }), (error) => {
       assert.ok(error instanceof RagQueryError);
       assert.equal(error.code, "CHAT_PROVIDER_ERROR");
       assert.equal(error.statusCode, 502);
@@ -358,7 +367,7 @@ describe("answer generation with the optional chat LLM", () => {
     invoke.mock.mockImplementation(async () => {
       throw Object.assign(new Error("Connection error."), { name: "APIConnectionError" });
     });
-    await assert.rejects(answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig }), (error) => {
+    await assert.rejects(answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, vectorStoreAdapter }), (error) => {
       assert.ok(error instanceof RagQueryError);
       assert.equal(error.code, "CHAT_PROVIDER_UNREACHABLE");
       assert.equal(error.statusCode, 503);
@@ -404,24 +413,28 @@ describe("generation context and prompt", () => {
   });
 
   describe("why an answer stopped (logged as details.cause)", () => {
+    /** The old prototype mocks plus the chat call: returns the fake adapter to inject. */
     const failing = (t: any, invoke: (options: any) => Promise<unknown>) => {
-      t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);
-      t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => [
-        [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "A passage." }, 0.1],
-      ] as any);
+      const vectorStoreAdapter = fakeVectorStoreAdapter({
+        count: 1,
+        search: [
+          [{ metadata: { documentId: "doc-1", sourcePath: "data/a.txt" }, pageContent: "A passage." }, 0.1],
+        ] as any,
+      });
       t.mock.method(ChatOpenAICompletions.prototype, "invoke", async (_messages: unknown, options: any) => invoke(options));
+      return vectorStoreAdapter;
     };
     const waitForAbort = (options: any) => new Promise((_resolve, reject) => {
       options.signal.addEventListener("abort", () => reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" })), { once: true });
     });
 
     it("the client closed the connection: CLIENT_CLOSED_REQUEST, not a timeout", async (t) => {
-      failing(t, waitForAbort);
+      const vectorStoreAdapter = failing(t, waitForAbort);
       const client = new AbortController();
       setTimeout(() => client.abort(), 30);
       const audit: Record<string, unknown> = {};
       await assert.rejects(
-        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, abortSignal: client.signal, audit }),
+        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, abortSignal: client.signal, audit, vectorStoreAdapter }),
         (error) => error instanceof RagQueryError && error.code === "CLIENT_CLOSED_REQUEST" && error.statusCode === 499 && error.details?.cause === "client_closed",
       );
       assert.equal(audit.cause, "client_closed", "the audit row says who stopped it");
@@ -430,18 +443,18 @@ describe("generation context and prompt", () => {
     });
 
     it("RAGStation's step timeout: says so and names the setting", async (t) => {
-      failing(t, waitForAbort);
+      const vectorStoreAdapter = failing(t, waitForAbort);
       await assert.rejects(
-        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: { ...chatEnabledConfig, ragTimeoutMs: 40 } }),
+        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: { ...chatEnabledConfig, ragTimeoutMs: 40 }, vectorStoreAdapter }),
         (error) => error instanceof RagQueryError && error.code === "MODEL_BACKPRESSURE" && error.details?.cause === "step_timeout"
           && /step timeout .*Settings > Load > Step timeout/.test(error.message),
       );
     });
 
     it("the model's service stopped it: provider_timeout", async (t) => {
-      failing(t, async () => { throw Object.assign(new Error("Request timed out."), { name: "TimeoutError" }); });
+      const vectorStoreAdapter = failing(t, async () => { throw Object.assign(new Error("Request timed out."), { name: "TimeoutError" }); });
       await assert.rejects(
-        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig }),
+        answerQuestion("q", { collectionName: "c", ...EMBEDDING, ...CHAT, runtimeConfig: chatEnabledConfig, vectorStoreAdapter }),
         (error) => error instanceof RagQueryError && error.code === "MODEL_BACKPRESSURE" && error.details?.cause === "provider_timeout"
           && /cut off by the model's service/.test(error.message),
       );

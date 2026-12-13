@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createSqliteCollectionRegistry } from "../../src/collections/sqliteRegistry.js";
-import { deletePhysicalChromaCollection } from "../../src/collections/chromaCollections.js";
+import { createChromaVectorStoreAdapter } from "../../src/vectorStores/chroma.js";
 import { config } from "../../src/config.js";
 import { collectionFolder } from "../../src/documents/collectionFiles.js";
 import { defaultEmbeddingTarget } from "../../src/embeddings/index.js";
@@ -30,7 +30,7 @@ describe("hybrid search end to end (Chroma + built-in model + keyword index)", (
   });
 
   after(async () => {
-    for (const name of physicalCollections) await deletePhysicalChromaCollection({ name, runtimeConfig });
+    for (const name of physicalCollections) await createChromaVectorStoreAdapter(runtimeConfig).deleteCollection({ name });
     registry.close?.();
     await rm(dir, { recursive: true, force: true });
   });

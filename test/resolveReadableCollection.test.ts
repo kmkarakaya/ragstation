@@ -5,6 +5,7 @@ import { resolveReadableCollection } from "../src/collections/resolveReadableCol
 import type { CollectionRegistry, IndexJob, RagCollection } from "../src/collections/types.js";
 import { HttpError } from "../src/http/errors.js";
 import { config } from "../src/config.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const context = { tenantId: "default", userId: "u", requestId: "r" };
 
@@ -32,7 +33,8 @@ function registry(reads: Array<Partial<RagCollection>>, job: Partial<IndexJob> |
 async function outcome(reg: CollectionRegistry): Promise<{ status: number; code: string; details?: any } | "readable"> {
   try {
     await resolveReadableCollection(request("c1"), { registry: reg }, config, {
-      assertChromaCollectionReadable: async () => ({ count: 1 }),
+      // The old assertChromaCollectionReadable seam: the adapter's readable check, always fine here.
+      vectorStoreAdapter: fakeVectorStoreAdapter({ count: 1 }),
       jobQueuePosition: () => 3,
     });
     return "readable";

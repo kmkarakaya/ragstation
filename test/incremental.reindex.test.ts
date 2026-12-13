@@ -11,7 +11,7 @@ import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint } from 
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../src/ingestion/chunking.js";
 import { config } from "../src/config.js";
-import { createChromaIndexReader, type ActiveIndexReader, type IndexedChunk } from "../src/collections/chromaCollections.js";
+import { type IndexReader, type IndexedChunk } from "../src/vectorStores/types.js";
 import type { CollectionIndexSnapshot, CreateIndexJobEventInput, IndexJobPlan, RagCollection } from "../src/collections/types.js";
 
 const snapshot: CollectionIndexSnapshot = {
@@ -163,7 +163,7 @@ function storedMetadata(metadata: Record<string, any>): Record<string, unknown> 
 /** An in-memory physical collection; also the active index reader of the next build. */
 function memoryStore(records: StoredRecord[] = []) {
   const reads = { lists: 0, chunkIds: 0, largestRead: 0 };
-  const reader: ActiveIndexReader = {
+  const reader: IndexReader = {
     async listChunks() {
       reads.lists += 1;
       // Id and metadata only, as Chroma lists them for an incremental re-index.
@@ -246,9 +246,9 @@ async function runBuild(input: {
     },
     deps: {
       parser: inProcessParser,
-      createPhysicalChromaCollection: async () => {},
-      deletePhysicalChromaCollection: async ({ name }: { name: string }) => { deleted.push(name); },
-      assertChromaCollectionReadable: async () => ({ count: target.records.length }),
+      createCollection: async () => {},
+      deleteCollection: async ({ name }: { name: string }) => { deleted.push(name); },
+      assertReadable: async () => ({ count: target.records.length }),
       keywordIndex: input.keywordIndex,
       createVectorStore: () => ({
         addVectors: async (vectors: number[][], documents: Document[], options: { ids: string[] }) => {
@@ -663,47 +663,6 @@ describe("incremental re-index: more cases", () => {
     assert.ok(copying.length > 0, "copy progress is reported");
     assert.match(copying[0]!.message, /^Copying unchanged chunks \(\d+ of \d+\)\.$/);
     assert.equal(typeof copying[0]!.details?.chunksCopied, "number");
-  });
-});
-
-describe("createChromaIndexReader", () => {
-  it("lists ids and metadata only, page by page, and reads texts and vectors by id", async () => {
-    const all = Array.from({ length: 2500 }, (_, index) => ({ id: `c${index}`, metadata: { chunkIndex: index } }));
-    const calls: Array<{ ids?: string[]; include?: string[]; limit?: number; offset?: number }> = [];
-    const collection = {
-      async get(query: { ids?: string[]; include?: string[]; limit?: number; offset?: number }) {
-        calls.push(query);
-        if (query.ids) {
-          return {
-            ids: query.ids,
-            documents: query.ids.map((id) => `text of ${id}`),
-            embeddings: query.ids.map(() => new Float32Array([0.5, 0.25])),
-            metadatas: [],
-          };
-        }
-        const page = all.slice(query.offset ?? 0, (query.offset ?? 0) + (query.limit ?? all.length));
-        return { ids: page.map((chunk) => chunk.id), metadatas: page.map((chunk) => chunk.metadata) };
-      },
-      async count() {
-        return all.length;
-      },
-    };
-    const reader = createChromaIndexReader({
-      name: "rag_test",
-      runtimeConfig: config,
-      client: { getCollection: async () => collection } as any,
-    });
-
-    const listed = await reader.listChunks();
-    assert.equal(listed.length, 2500);
-    assert.deepEqual(listed[1234], { id: "c1234", metadata: { chunkIndex: 1234 } });
-    const listCalls = calls.filter((call) => !call.ids);
-    assert.deepEqual(listCalls.map((call) => call.offset), [0, 1000, 2000]);
-    assert.ok(listCalls.every((call) => JSON.stringify(call.include) === JSON.stringify(["metadatas"])), "no texts or vectors in the listing");
-    assert.equal(await reader.count!(), 2500);
-
-    const stored = await reader.getChunks(["c1", "c2"]);
-    assert.deepEqual(stored.get("c2"), { document: "text of c2", embedding: [0.5, 0.25] });
   });
 });
 

@@ -74,7 +74,7 @@ describe("buildPhysicalCollection", () => {
           ],
         }),
         splitDocuments: async (documents) => documents,
-        createPhysicalChromaCollection: async (input) => {
+        createCollection: async (input) => {
           createCalls.push(input as unknown as Record<string, unknown>);
         },
         createVectorStore: (input) => {
@@ -87,8 +87,8 @@ describe("buildPhysicalCollection", () => {
           embeddingTargets.push(target as unknown as Record<string, unknown>);
           return fakeEmbeddings;
         },
-        assertChromaCollectionReadable: async () => ({ count: 1 }),
-        deletePhysicalChromaCollection: async () => {},
+        assertReadable: async () => ({ count: 1 }),
+        deleteCollection: async () => {},
       },
     });
 
@@ -171,11 +171,11 @@ describe("buildPhysicalCollection", () => {
           documents: [page("data/cv.pdf", 1), page("data/cv.pdf", 2), page("data/bio.docx", 1)],
         }),
         splitDocuments: async (documents) => documents,
-        createPhysicalChromaCollection: async () => {},
+        createCollection: async () => {},
         createVectorStore: () => ({ addVectors: async () => [] }) as any,
         getEmbeddings: () => fakeEmbeddings,
-        assertChromaCollectionReadable: async () => ({ count: 3 }),
-        deletePhysicalChromaCollection: async () => {},
+        assertReadable: async () => ({ count: 3 }),
+        deleteCollection: async () => {},
       },
     });
 
@@ -232,11 +232,11 @@ describe("buildPhysicalCollection", () => {
           documents: [new Document({ pageContent: "ok", metadata: { documentId: "d", sourcePath: path.join(folder, "ok.txt") } })],
         }),
         splitDocuments: async (documents) => documents,
-        createPhysicalChromaCollection: async () => {},
+        createCollection: async () => {},
         createVectorStore: () => ({ addVectors: async () => [] }) as any,
         getEmbeddings: () => fakeEmbeddings,
-        assertChromaCollectionReadable: async () => ({ count: 1 }),
-        deletePhysicalChromaCollection: async () => {},
+        assertReadable: async () => ({ count: 1 }),
+        deleteCollection: async () => {},
       },
     });
 
@@ -300,12 +300,12 @@ describe("buildPhysicalCollection", () => {
           ],
         }),
         splitDocuments: async (documents) => documents,
-        createPhysicalChromaCollection: async () => {},
+        createCollection: async () => {},
         createVectorStore: () => ({
           addVectors: async () => [],
         } as any),
         getEmbeddings: () => fakeEmbeddings,
-        assertChromaCollectionReadable: async (input) => {
+        assertReadable: async (input) => {
           assertReadableCall = input;
           return { count: 0 };
         },
@@ -353,11 +353,11 @@ describe("buildPhysicalCollection", () => {
           messages.push(message);
         },
         deps: {
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           analyzeIndexingSource: async () => {
             throw new Error("source load failed");
           },
-          deletePhysicalChromaCollection: async () => {
+          deleteCollection: async () => {
             throw new Error("delete cleanup failed");
           },
         },
@@ -398,12 +398,12 @@ describe("buildPhysicalCollection", () => {
         targetVersion: "v1",
         runtimeConfig: config,
         deps: {
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           analyzeIndexingSource: async () => ({
             documents: [],
             loadedDocumentCount: 0,
           } as any),
-          deletePhysicalChromaCollection: async ({ name }) => {
+          deleteCollection: async ({ name }) => {
             deleteCalledWith = name;
           },
         },
@@ -423,12 +423,12 @@ describe("buildPhysicalCollection", () => {
         targetVersion: "v1",
         runtimeConfig: config,
         deps: {
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           analyzeIndexingSource: async ({ sourcePath }) => {
             scanned = sourcePath;
             throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${sourcePath}'`), { code: "ENOENT", path: sourcePath });
           },
-          deletePhysicalChromaCollection: async () => {},
+          deleteCollection: async () => {},
         },
       }),
       (error: Error) => error.message === NO_DOCUMENTS_MESSAGE,
@@ -444,11 +444,11 @@ describe("buildPhysicalCollection", () => {
         targetVersion: "v2",
         runtimeConfig: config,
         deps: {
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           analyzeIndexingSource: async () => {
             throw Object.assign(new Error(`ENOENT: no such file or directory, open '${elsewhere}'`), { code: "ENOENT", path: elsewhere });
           },
-          deletePhysicalChromaCollection: async () => {},
+          deleteCollection: async () => {},
         },
       }),
       /gone.pdf/,
@@ -485,13 +485,13 @@ describe("buildPhysicalCollection", () => {
         targetVersion: "v1",
         runtimeConfig: config,
         deps: {
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           analyzeIndexingSource: async () => ({
             documents: [new Document({ pageContent: "content", metadata: { documentId: "doc-1" } })],
             loadedDocumentCount: 1,
           } as any),
           splitDocuments: async () => [], // Simulating zero chunks
-          deletePhysicalChromaCollection: async ({ name }) => {
+          deleteCollection: async ({ name }) => {
             deleteCalledWith = name;
           },
         },
@@ -573,7 +573,7 @@ describe("buildPhysicalCollection", () => {
             documents,
           }),
           splitDocuments: async (docs: Document[]) => docs,
-          createPhysicalChromaCollection: async () => {},
+          createCollection: async () => {},
           now: () => clock.t,
           getEmbeddings: () => ({
             embedDocuments: async (texts: string[]) => {
@@ -594,8 +594,8 @@ describe("buildPhysicalCollection", () => {
               return addOptions.ids;
             },
           }) as any,
-          assertChromaCollectionReadable: async () => ({ count: documents.length }),
-          deletePhysicalChromaCollection: async () => {},
+          assertReadable: async () => ({ count: documents.length }),
+          deleteCollection: async () => {},
         },
       };
     }
@@ -852,7 +852,7 @@ describe("buildPhysicalCollection: server folder collections", () => {
   }
 
   const fakeChroma = (indexed: string[]) => ({
-    createPhysicalChromaCollection: async () => {},
+    createCollection: async () => {},
     createVectorStore: () => ({
       addVectors: async (_vectors: number[][], chunks: Document[]) => {
         for (const chunk of chunks) indexed.push(String(chunk.metadata.sourcePath));
@@ -860,8 +860,8 @@ describe("buildPhysicalCollection: server folder collections", () => {
       },
     }) as any,
     getEmbeddings: () => fakeEmbeddings,
-    assertChromaCollectionReadable: async () => ({ count: 3 }),
-    deletePhysicalChromaCollection: async () => {},
+    assertReadable: async () => ({ count: 3 }),
+    deleteCollection: async () => {},
     parser: inProcessParser,
   });
 
@@ -943,7 +943,7 @@ describe("buildPhysicalCollection: server folder collections", () => {
           targetVersion: "v2",
           runtimeConfig,
           log: () => {},
-          deps: { ...fakeChroma([]), deletePhysicalChromaCollection: async ({ name }) => void deleted.push(name) },
+          deps: { ...fakeChroma([]), deleteCollection: async ({ name }) => void deleted.push(name) },
         }),
         (error: Error) => {
           assert.equal(error.message, NO_FOLDER_DOCUMENTS_MESSAGE);

@@ -32,7 +32,7 @@ import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistr
 import { loadLocalModels } from "../src/localModels/catalog.js";
 import { documentEmbeddingBatchSize } from "../src/embeddings/index.js";
 import { chunkTitle, splitDocumentsInProcess } from "../src/ingestion/chunking.js";
-import { CHUNK_DISTANCE_KEY } from "../src/collections/chromaCollections.js";
+import { CHUNK_DISTANCE_KEY } from "../src/vectorStores/types.js";
 import { fuseWithKeywords, KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN, SqliteKeywordIndex, SqliteKeywordRetriever, type KeywordOutcome } from "../src/keywordIndex/index.js";
 import { overFetchCount, removeOverlappingSources, sourceLocation } from "../src/rag.js";
 import { buildNeighbourContext } from "../src/neighbours.js";

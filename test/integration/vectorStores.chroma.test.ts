@@ -13,6 +13,42 @@ import { runVectorStoreConformance } from "../helpers/vectorStoreConformance.js"
 describe("vectorStores.chroma", () => {
   runVectorStoreConformance("chroma", () => createChromaVectorStoreAdapter(config));
 
+  it("lists an index larger than one page, page by page, and reads texts and vectors by id", async () => {
+    // The old createChromaIndexReader unit test (fake client): the reader pages through more chunks than one page
+    // holds, listing ids and metadata only, and getChunks reads the stored texts and vectors.
+    const adapter = createChromaVectorStoreAdapter(config);
+    const name = `rag_default_reader-${randomBytes(4).toString("hex")}`;
+    await adapter.createCollection({ name, distanceMetric: "l2" });
+    const CHUNK_COUNT = 1_005; // one more than the reader's page size
+    const store = adapter.vectorStore(name, {
+      embedDocuments: async (texts: string[]) => texts.map(() => [0.5, 0.25]),
+      embedQuery: async () => [0.5, 0.25],
+    } as unknown as EmbeddingsInterface);
+    try {
+      await store.addVectors(
+        Array.from({ length: CHUNK_COUNT }, () => [0.5, 0.25]),
+        Array.from({ length: CHUNK_COUNT }, (_unused, index) => new Document({
+          id: `c${index}`,
+          pageContent: `text of c${index}`,
+          metadata: { documentId: "doc-r", sourcePath: "/data/r.txt", chunkIndex: index },
+        })),
+        { ids: Array.from({ length: CHUNK_COUNT }, (_unused, index) => `c${index}`) },
+      );
+
+      const reader = adapter.openIndexReader(name);
+      const listed = await reader.listChunks();
+      assert.equal(listed.length, CHUNK_COUNT);
+      assert.deepEqual(listed[999], { id: "c999", metadata: { documentId: "doc-r", sourcePath: "/data/r.txt", chunkIndex: 999 } });
+      assert.equal(await reader.count?.(), CHUNK_COUNT);
+
+      const stored = await reader.getChunks(["c1", "c2", "missing"]);
+      assert.deepEqual([...stored.keys()], ["c1", "c2"]);
+      assert.deepEqual(stored.get("c2"), { document: "text of c2", embedding: [0.5, 0.25] });
+    } finally {
+      await adapter.deleteCollection({ name });
+    }
+  });
+
   it("writes the metadata shape the @langchain/community Chroma class wrote, byte for byte", async () => {
     // The trap of the change: indexes written by today's code must be read without a re-index, so what lands in
     // Chroma must not change. The community class (node_modules/@langchain/community/dist/vectorstores/chroma.js,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isChromaNotFoundError } from "../src/collections/chromaCollections.js";
+import { isCollectionNotFoundError } from "../src/vectorStores/types.js";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { config, MIN_CLEANUP_RETENTION_MS } from "../src/config.js";
 import { applySettings, effectiveSettings, validateSettingsChange } from "../src/settings.js";
@@ -8,14 +8,14 @@ import { CLEANUP_RETRY_MAX_MS, CLEANUP_RETRY_MIN_MS, nextCleanupAttempt } from "
 import { createMaintenanceCycle } from "../src/server.js";
 
 describe("cleanup hardening", () => {
-  it("counts only a real 'does not exist' from Chroma as already deleted, never a stray 404 in a name", () => {
+  it("counts only a real 'does not exist' from the store as already deleted, never a stray 404 in a name", () => {
     const notFound = new Error("The requested resource could not be found");
     notFound.name = "ChromaNotFoundError";
-    assert.equal(isChromaNotFoundError(notFound), true);
-    assert.equal(isChromaNotFoundError(new Error("Collection [kmk_v1] does not exist.")), true);
-    assert.equal(isChromaNotFoundError(new Error("collection not found")), true);
-    assert.equal(isChromaNotFoundError(new Error("Timeout deleting kmk_20261121t140412_404a")), false);
-    assert.equal(isChromaNotFoundError(new Error("connect ECONNREFUSED 127.0.0.1:8000 (status 404)")), false);
+    assert.equal(isCollectionNotFoundError(notFound), true);
+    assert.equal(isCollectionNotFoundError(new Error("Collection [kmk_v1] does not exist.")), true);
+    assert.equal(isCollectionNotFoundError(new Error("collection not found")), true);
+    assert.equal(isCollectionNotFoundError(new Error("Timeout deleting kmk_20261121t140412_404a")), false);
+    assert.equal(isCollectionNotFoundError(new Error("connect ECONNREFUSED 127.0.0.1:8000 (status 404)")), false);
   });
 
   it("postpones the next cleanup attempt after a failure: at least 10 minutes, growing with age, at most 6 hours", () => {
