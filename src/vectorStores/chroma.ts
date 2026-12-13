@@ -10,6 +10,7 @@ import {
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
+  VectorStoreUnreachableError,
   type IndexReader,
   type IndexedChunk,
   type StoredChunk,
@@ -88,18 +89,46 @@ export function isChromaCollectionMissingError(error: unknown): boolean {
  */
 const CHROMA_DIMENSION_MISMATCH = /expecting embedding with dimension of (\d+), got (\d+)/i;
 
+/**
+ * The client's connection error: chromadb 3.5.0 turns every failure to reach the server — refused, reset, an
+ * address that does not resolve — into a `ChromaConnectionError` with one fixed message and no cause, so its name
+ * is the only thing there is to go on (probed against Chroma 1.5.9; `chromaFetch` in the client bundle wraps the
+ * `fetch` rejection before anything else can see it). A store that is **slow** never reaches it: the client sets
+ * no deadline of its own, so `chromaCall` stops the call first and the caller gets an `OperationTimeoutError`.
+ */
+function isChromaConnectionError(error: unknown): boolean {
+  return error instanceof Error && error.name === "ChromaConnectionError";
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The message of an error, whatever it is; the words a typed error of this file carries over unchanged. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The error of a call that names no collection (the heartbeat): only "the server is not there" is typed, because
+ * there is no collection to say anything about.
+ */
+function toConnectionError(error: unknown): unknown {
+  return isChromaConnectionError(error)
+    ? new VectorStoreUnreachableError(errorText(error), { cause: error })
+    : error;
+}
+
 /**
  * A Chroma error becomes the store-independent error of types.ts when this file recognises it, and stays as it is
- * when it does not (a connection error, a rate limit, a timeout). Every call of this file goes through
- * `chromaCall`, so no caller outside ever sees a Chroma error to recognise.
+ * when it does not (a rate limit, an authentication failure, a timeout). Every call of this file goes through
+ * `chromaCall` or `toConnectionError`, so no caller outside ever sees a Chroma error to recognise.
  */
 function toStoreError(error: unknown, collectionName: string): unknown {
+  const unreachable = toConnectionError(error);
+  if (unreachable !== error) return unreachable;
   if (isChromaCollectionMissingError(error)) return new CollectionNotFoundError(collectionName);
-  const mismatch = CHROMA_DIMENSION_MISMATCH.exec(error instanceof Error ? error.message : String(error));
+  const mismatch = CHROMA_DIMENSION_MISMATCH.exec(errorText(error));
   return mismatch ? new EmbeddingDimensionMismatchError(Number(mismatch[1]), Number(mismatch[2])) : error;
 }
 
@@ -332,19 +361,25 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       try {
         await client.deleteCollection({ name: input.name });
       } catch (error) {
-        // A collection that does not exist is not an error (the cleanup path relies on it).
-        if (!isChromaCollectionMissingError(error)) throw error;
+        // A collection that does not exist is not an error (the cleanup path relies on it); what is left is
+        // converted like every other Chroma error.
+        if (isChromaCollectionMissingError(error)) return;
+        throw toStoreError(error, input.name);
       }
     },
 
     async heartbeat(input) {
-      // No collection and nothing to convert: a Chroma error here is a server that is not reachable, and the health
-      // check reports it as `{ ok: false, error }`.
-      await withTimeoutAndAbort({
-        promise: client.heartbeat(),
-        timeoutMs: input?.timeoutMs ?? runtimeConfig.readyTimeoutMs,
-        label: "Chroma heartbeat",
-      });
+      // No collection to name, so only "the server is not there" is converted (into the typed error, which the
+      // health check reports as `{ ok: false, error }`); a timeout here is the caller's deadline, not a shape.
+      try {
+        await withTimeoutAndAbort({
+          promise: client.heartbeat(),
+          timeoutMs: input?.timeoutMs ?? runtimeConfig.readyTimeoutMs,
+          label: "Chroma heartbeat",
+        });
+      } catch (error) {
+        throw toConnectionError(error);
+      }
     },
 
     async distancesByIds(input) {

@@ -6,7 +6,7 @@ import type { CollectionRegistry, IndexJob, RagCollection } from "../src/collect
 import { buildErrorReply, HttpError } from "../src/http/errors.js";
 import { config } from "../src/config.js";
 import { OperationAbortError, OperationTimeoutError } from "../src/observability/timeout.js";
-import { CollectionNotFoundError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { CollectionNotFoundError, VectorStoreUnreachableError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const context = { tenantId: "default", userId: "u", requestId: "r" };
@@ -122,8 +122,9 @@ describe("resolveReadableCollection and the readability check's own failures", (
   });
 
   it("lets any other store error through (the error handler answers it)", async () => {
+    // A store that cannot be reached: the adapter's typed error, which this check does not map.
     const reply = await replyOf(async () => {
-      throw new Error("connect ECONNREFUSED 127.0.0.1:8000");
+      throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8000") });
     });
     assert.ok(!("readable" in reply), "expected an error reply, not a readable collection");
     assert.equal(reply.statusCode, 500);

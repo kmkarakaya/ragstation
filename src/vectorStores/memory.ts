@@ -7,6 +7,7 @@ import {
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
+  VectorStoreUnreachableError,
   type IndexedChunk,
   type IndexReader,
   type StoredChunk,
@@ -124,10 +125,18 @@ export class MemoryVectorStore extends VectorStore {
  * The in-memory `VectorStoreAdapter`: every operation runs over a `Map` in this process, distances with
  * `canonicalDistance`. Used by the conformance suite (the store-independent half of it) and by unit tests that
  * need a real vector store without a database.
+ *
+ * `unreachable` makes every operation refuse the way a database that is not running does, with the typed
+ * `VectorStoreUnreachableError`: a store in this process has no connection to fail, so a test that needs one says
+ * so, and what the callers then do is the same as with any other database.
  */
-export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
+export function createMemoryVectorStoreAdapter(input: { unreachable?: boolean } = {}): VectorStoreAdapter {
   const collections = new Map<string, MemoryCollection>();
+  const refuse = (): void => {
+    if (input.unreachable === true) throw new VectorStoreUnreachableError("The vector store is not reachable.");
+  };
   const collectionOf = (name: string): MemoryCollection => {
+    refuse();
     const collection = collections.get(name);
     if (!collection) throw new CollectionNotFoundError(name);
     return collection;
@@ -143,6 +152,7 @@ export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
 
   return {
     async createCollection(input) {
+      refuse();
       ensureCollection(input.name, input.distanceMetric);
     },
 
@@ -151,11 +161,13 @@ export function createMemoryVectorStoreAdapter(): VectorStoreAdapter {
     },
 
     async deleteCollection(input) {
+      refuse();
       // A collection that does not exist is not an error (the cleanup path relies on it).
       collections.delete(input.name);
     },
 
     async heartbeat() {
+      refuse();
       // Always alive.
     },
 

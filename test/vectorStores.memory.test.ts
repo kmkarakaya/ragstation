@@ -7,7 +7,12 @@ import { runVectorStoreConformance } from "./helpers/vectorStoreConformance.js";
 // The conformance suite (test/helpers/vectorStoreConformance.ts) against the in-memory adapter: the
 // store-independent half of the contract every adapter must pass (issue #44).
 describe("vectorStores.memory", () => {
-  runVectorStoreConformance("memory", () => createMemoryVectorStoreAdapter());
+  runVectorStoreConformance(
+    "memory",
+    () => createMemoryVectorStoreAdapter(),
+    // The store in this process has no connection to fail, so the test says the database is not there.
+    () => createMemoryVectorStoreAdapter({ unreachable: true }),
+  );
 
   it("canonicalDistance is the scale the adapters return", () => {
     const a = [1, 2, 3];

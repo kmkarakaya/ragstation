@@ -83,6 +83,27 @@ export class EmbeddingDimensionMismatchError extends Error {
 }
 
 /**
+ * The store cannot be reached: its database refused the connection, is not running, or its address does not
+ * resolve. Raised by adapters (and only adapters), which turn their client's own connection error into this, so no
+ * caller outside `src/vectorStores/` has to recognise a connection failure by its text.
+ *
+ * A store that is **slow** is not this: the client sets no deadline of its own, so a slow store is stopped by the
+ * caller's timeout first and rejects with the `OperationTimeoutError` of src/observability/timeout.ts. "Not
+ * there" and "not answering in time" are different questions and carry different errors.
+ *
+ * The message is the database's own words, kept on purpose: an unreachable store is mapped to no API code (see
+ * `vectorStoreErrorToRagQueryError` in src/rag.ts) — the request is not at fault and the store gave no answer — so
+ * the error goes out as it is and the central handler answers it 500 INTERNAL_ERROR with these words. The **type**
+ * is what a caller checks; the words are for that answer and for the log.
+ */
+export class VectorStoreUnreachableError extends Error {
+  constructor(message: string, options: { cause?: unknown } = {}) {
+    super(message, options);
+    this.name = "VectorStoreUnreachableError";
+  }
+}
+
+/**
  * True when an adapter reports that the collection does not exist. It checks the **type only**: an adapter converts
  * its database's own "not found" error (Chroma's `ChromaNotFoundError`, its 400/422 messages) into a
  * `CollectionNotFoundError` inside `src/vectorStores/`, and nothing outside that folder reads an error's message —
@@ -91,6 +112,11 @@ export class EmbeddingDimensionMismatchError extends Error {
  */
 export function isCollectionNotFoundError(error: unknown): boolean {
   return error instanceof CollectionNotFoundError;
+}
+
+/** True when an adapter reports that its database cannot be reached. It checks the **type only**, as above. */
+export function isVectorStoreUnreachableError(error: unknown): error is VectorStoreUnreachableError {
+  return error instanceof VectorStoreUnreachableError;
 }
 
 /** Key of the vector distance on the documents `distancesByIds` returns (never leaves the search). */
@@ -131,8 +157,8 @@ export type IndexReader = {
  * stated otherwise (`deleteCollection` treats it as done).
  *
  * An adapter rejects with its database's errors nowhere: it converts what it recognises into the typed errors above
- * (`CollectionNotFoundError`, `EmbeddingDimensionMismatchError`) and lets everything else through unchanged. A
- * caller checks types, never messages — the conformance suite
+ * (`CollectionNotFoundError`, `EmbeddingDimensionMismatchError`, `VectorStoreUnreachableError`) and lets everything
+ * else through unchanged. A caller checks types, never messages — the conformance suite
  * (`test/helpers/vectorStoreConformance.ts`) is what checks an adapter keeps that promise.
  */
 export type VectorStoreAdapter = {

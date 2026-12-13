@@ -481,27 +481,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isNetworkError(error: unknown): boolean {
-  const message = errorMessage(error);
-  return (
-    message.includes("fetch failed") ||
-    message.includes("ECONNREFUSED") ||
-    message.includes("ETIMEDOUT") ||
-    message.includes("ENOTFOUND")
-  );
-}
-
-function wrapNetworkError(error: unknown, context: string): never {
-  if (isNetworkError(error)) {
-    throw new RagQueryError(
-      "MODEL_BACKPRESSURE",
-      `Network error during ${context}: ${errorMessage(error)}`,
-      503,
-    );
-  }
-  throw error;
-}
-
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string, abortSignal?: AbortSignal): Promise<T> {
   return withTimeoutAndAbort({ promise, timeoutMs, label, abortSignal });
 }
@@ -1144,7 +1123,10 @@ export async function retrieveSources(
           { ...embeddingDetails, expectedDimensions: error.expected, gotDimensions: error.got },
         );
       }
-      wrapNetworkError(error, "retrieval");
+      // What is left goes out as it is: a store that cannot be reached (`VectorStoreUnreachableError`, the typed
+      // error the adapter raises for it — no message is read here), a rate limit, a rejected key. The request is
+      // not at fault and the store gave no answer, so the central handler answers it, as it always has.
+      throw error;
     }
 
     const toSource = (doc: Document, distanceScore: number | undefined, keywordRank?: number): RagSource => chunkToSource(doc, options.runtimeConfig, distanceScore, keywordRank);

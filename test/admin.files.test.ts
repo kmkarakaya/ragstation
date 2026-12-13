@@ -16,6 +16,7 @@ import { seedAdminUsers, TEST_PASSWORD } from "./helpers/authSession.js";
 import { checkUploadName } from "../src/documents/collectionFiles.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { buildKeywordQuery, SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { VectorStoreUnreachableError } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const stubEmbeddingTarget = async () => ({
@@ -164,7 +165,8 @@ describe("collection files API", () => {
       documentIndex: {
         deleteSourceChunks: async (input) => {
           calls.push({ name: input.name, sourcePath: input.sourcePath });
-          if (failChroma) throw new Error("connect ECONNREFUSED");
+          // What the adapter raises when Chroma is not there: the typed unreachable error.
+          if (failChroma) throw new VectorStoreUnreachableError("Failed to connect to chromadb.");
           return { chunkCount: 3, documentCount: 1 };
         },
       },

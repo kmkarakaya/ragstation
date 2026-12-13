@@ -7,7 +7,7 @@ import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { buildErrorReply } from "../src/http/errors.js";
 import { OperationTimeoutError } from "../src/observability/timeout.js";
 import { RagQueryError, addNeighbouringPassages, assertCollectionReadable, checkChromaHealth, retrieveSources } from "../src/rag.js";
-import { CollectionNotFoundError, EmbeddingDimensionMismatchError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { CollectionNotFoundError, EmbeddingDimensionMismatchError, VectorStoreUnreachableError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter, fakeVectorStore } from "./helpers/fakeVectorStore.js";
 import { unreachableChromaAdapter } from "./helpers/unreachableStore.js";
 
@@ -210,14 +210,21 @@ describe("what the conversion must not catch", () => {
     });
   });
 
-  it("a network error stays 503 MODEL_BACKPRESSURE", async () => {
+  it("a store the search cannot reach is answered as it always was: the error itself", async () => {
+    // What an adapter raises for a database that is not there — the typed error, not a message. The search used to
+    // read the message for "fetch failed"/ECONNREFUSED and answer 503 MODEL_BACKPRESSURE, which no real Chroma
+    // error ever matched: the client wraps every connection failure in its own error (measured against the real
+    // adapter in the describe above, where an unreachable store answers 500 INTERNAL_ERROR).
     const { reply } = await replyOfSearch(() => ({
       async similaritySearchVectorWithScore() {
-        throw new Error("fetch failed");
+        throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED") });
       },
     }) as unknown as VectorStore);
-    assert.equal(reply.statusCode, 503);
-    assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
+    assert.equal(reply.statusCode, 500);
+    assert.equal(reply.body.code, "INTERNAL_ERROR");
+    assert.equal(reply.body.message, "Failed to connect to chromadb.");
+    // The error handler never had that 503 branch: it answered any other error 500 too, before and after.
+    assert.equal(buildErrorReply(new Error("fetch failed")).body.code, "INTERNAL_ERROR");
   });
 
   it("a plain error whose message only sounds like a store error is not converted (the registry's own errors)", async () => {

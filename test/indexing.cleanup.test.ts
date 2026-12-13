@@ -10,7 +10,7 @@ import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistr
 import { createPhysicalCollectionName } from "../src/collections/ids.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "../src/indexing/cleanup.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
-import { CollectionNotFoundError } from "../src/vectorStores/types.js";
+import { CollectionNotFoundError, VectorStoreUnreachableError } from "../src/vectorStores/types.js";
 import { config, type ResolvedConfig } from "../src/config.js";
 import type {
   CollectionRegistry,
@@ -393,7 +393,8 @@ describe("keyword index lifecycle (hybrid search)", () => {
         keywordIndex,
         log: () => {},
         deletePhysicalCollection: async ({ name }) => {
-          throw name === missing ? notFound : new Error("connect ECONNREFUSED");
+          // And what it raises when Chroma is not there at all: the typed unreachable error, not a raw one.
+          throw name === missing ? notFound : new VectorStoreUnreachableError("Failed to connect to chromadb.");
         },
       });
       assert.equal(keywordIndex.hasTable(missing), false);

@@ -7,11 +7,13 @@ import { ChromaClient } from "chromadb";
 import { config } from "../../src/config.js";
 import { chromaClientParams, createChromaVectorStoreAdapter } from "../../src/vectorStores/chroma.js";
 import { runVectorStoreConformance } from "../helpers/vectorStoreConformance.js";
+import { unreachableChromaAdapter } from "../helpers/unreachableStore.js";
 
 // The conformance suite (test/helpers/vectorStoreConformance.ts) against real Chroma (issue #44): needs a live
 // Chroma (`npm run test:integration`; the URL is the machine setting RAG_CHROMA_URL, default http://localhost:8000).
 describe("vectorStores.chroma", () => {
-  runVectorStoreConformance("chroma", () => createChromaVectorStoreAdapter(config));
+  // The unreachable store needs no Chroma: it is the same adapter pointed at a port nothing listens on.
+  runVectorStoreConformance("chroma", () => createChromaVectorStoreAdapter(config), () => unreachableChromaAdapter());
 
   it("lists an index larger than one page, page by page, and reads texts and vectors by id", async () => {
     // The reader pages through more chunks than one page holds, listing ids and metadata only; getChunks reads

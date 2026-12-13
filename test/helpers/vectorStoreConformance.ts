@@ -10,17 +10,24 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   isCollectionNotFoundError,
+  isVectorStoreUnreachableError,
   type VectorStoreAdapter,
 } from "../../src/vectorStores/types.js";
 
 /**
  * The conformance suite every `VectorStoreAdapter` must pass (issue #44): one score scale
- * (`canonicalDistance`), the operations the retrieval code uses, and the "collection not found" contract.
- * It is not a `*.test.ts` file: a store's test file calls `runVectorStoreConformance(name, makeAdapter)` inside
- * its own `describe` (the in-memory store: test/vectorStores.memory.test.ts; Chroma:
- * test/integration/vectorStores.chroma.test.ts, which needs a live Chroma).
+ * (`canonicalDistance`), the operations the retrieval code uses, the "collection not found" contract and the
+ * "the store cannot be reached" one. It is not a `*.test.ts` file: a store's test file calls
+ * `runVectorStoreConformance(name, makeAdapter, makeUnreachableAdapter?)` inside its own `describe` (the in-memory
+ * store: test/vectorStores.memory.test.ts; Chroma: test/integration/vectorStores.chroma.test.ts, which needs a
+ * live Chroma). `makeUnreachableAdapter` is optional: a store that cannot be made unreachable in a test skips the
+ * case rather than faking one.
  */
-export function runVectorStoreConformance(name: string, makeAdapter: () => VectorStoreAdapter | Promise<VectorStoreAdapter>): void {
+export function runVectorStoreConformance(
+  name: string,
+  makeAdapter: () => VectorStoreAdapter | Promise<VectorStoreAdapter>,
+  makeUnreachableAdapter?: () => VectorStoreAdapter | Promise<VectorStoreAdapter>,
+): void {
   /** A physical collection name no other run uses (valid per assertValidChromaCollectionName). */
   const collectionName = (tag: string) => `rag_default_conf-${tag}-${randomBytes(5).toString("hex")}`;
 
@@ -102,6 +109,45 @@ export function runVectorStoreConformance(name: string, makeAdapter: () => Vecto
 
       // `deleteCollection` is the exception the interface states: a collection that does not exist is not an error.
       await adapter.deleteCollection({ name });
+    });
+
+    it("every operation of a store that cannot be reached reports the typed unreachable error", async () => {
+      // The other half of the same promise: an adapter that lets its database's connection error through would make
+      // every caller outside src/vectorStores/ recognise it by its text, which is what the typed error is for.
+      const adapter = await makeUnreachableAdapter!();
+      const unreachable = (error: unknown) => {
+        assert.ok(
+          isVectorStoreUnreachableError(error),
+          `expected a VectorStoreUnreachableError, got ${String(error)}`,
+        );
+        return true;
+      };
+      await assert.rejects(() => adapter.heartbeat(), unreachable);
+      await assert.rejects(
+        () => adapter.createCollection({ name: collectionName("unreachable"), distanceMetric: "l2" }),
+        unreachable,
+      );
+      await assert.rejects(() => adapter.assertReadable({ name: collectionName("unreachable") }), unreachable);
+      await assert.rejects(() => adapter.deleteCollection({ name: collectionName("unreachable") }), unreachable);
+      await assert.rejects(
+        () => adapter.distancesByIds({ collectionName: collectionName("unreachable"), queryVector: [0], ids: ["x"] }),
+        unreachable,
+      );
+      await assert.rejects(() => adapter.chunksByIndexes({ collectionName: collectionName("unreachable"), chunkIndexes: [0] }), unreachable);
+      await assert.rejects(
+        () => adapter.deleteSourceChunks({ collectionName: collectionName("unreachable"), sourcePath: "/data/a.txt" }),
+        unreachable,
+      );
+
+      const reader = adapter.openIndexReader(collectionName("unreachable"));
+      await assert.rejects(() => reader.listChunks(), unreachable);
+      await assert.rejects(() => reader.count?.() as Promise<unknown>, unreachable);
+      await assert.rejects(() => reader.getChunks(["x"]), unreachable);
+
+      const store = adapter.vectorStore(collectionName("unreachable"), dummyEmbeddings);
+      await assert.rejects(() => store.similaritySearchVectorWithScore([0], 1), unreachable);
+      await assert.rejects(() => store.addVectors([[0]], [new Document({ pageContent: "one", metadata: {} })], { ids: ["x"] }), unreachable);
+      await assert.rejects(() => store.delete({ ids: ["x"] }), unreachable);
     });
 
     it("a vector that does not fit the collection's dimension is the typed dimension error", async () => {
