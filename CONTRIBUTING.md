@@ -26,6 +26,13 @@ For these changes, open an issue first and wait for a yes from the maintainer:
 
 This saves you from building something that cannot be merged.
 
+Read these before larger work:
+
+- [docs/roadmap.md](docs/roadmap.md): what is planned, and under "Not planned" what is left out on purpose.
+- [docs/architecture.md](docs/architecture.md): how RAGStation is built and why, for example [how to add another vector database](docs/architecture.md#vector-store-adapter).
+- The [design principles](#design-principles) below.
+- The "Docs & knowledge graph" table in [CLAUDE.md](CLAUDE.md): which document to update for which change.
+
 ## Development setup
 
 The steps are in [Developing locally](README.md#developing-locally) in the README. In short: Node 22.9 or newer, Chroma from Docker, then `npm install` and `npm run dev`.

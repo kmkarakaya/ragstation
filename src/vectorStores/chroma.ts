@@ -323,7 +323,7 @@ export class ChromaVectorStore extends VectorStore {
 /**
  * The Chroma `VectorStoreAdapter`: the one file that imports `chromadb` (issue #44). Everything the retrieval
  * code needs beyond LangChain's `VectorStore` lives here, over the official client, with the same behaviour the
- * raw calls in `src/rag.ts` and `src/collections/chromaCollections.ts` had.
+ * raw Chroma calls it replaced had (spread over `src/rag.ts` and a former `src/collections/chromaCollections.ts`).
  */
 export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): VectorStoreAdapter {
   const client = new ChromaClient(chromaClientParams(runtimeConfig));
