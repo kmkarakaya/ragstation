@@ -1649,7 +1649,7 @@ paths:
       summary: Delete one document of a collection
       description: >-
         Removes the document's chunks from the active index first (so it leaves search results at once and no
-        reindex is needed), then deletes the file. If Chroma cannot be reached, 503 COLLECTION_STORAGE_INCONSISTENT
+        reindex is needed), then deletes the file. If the vector store cannot be reached, 503 COLLECTION_STORAGE_INCONSISTENT
         is returned and nothing is deleted. A collection that reads a server folder is read-only here:
         409 COLLECTION_FILES_READ_ONLY.
       security:
@@ -3290,12 +3290,21 @@ components:
             $ref: "#/components/schemas/ReadinessIssueSummary"
         dependencies:
           type: object
-          required: [registry, chroma, chat]
+          required: [registry, vectorStore, chat]
           properties:
             registry:
               $ref: "#/components/schemas/DependencyAvailability"
-            chroma:
-              $ref: "#/components/schemas/DependencyAvailability"
+            vectorStore:
+              allOf:
+                - $ref: "#/components/schemas/DependencyAvailability"
+                - type: object
+                  required: [type]
+                  properties:
+                    type:
+                      type: string
+                      description: >-
+                        The kind of vector database in use ("chroma" today); the next adapter reports its own.
+                        It comes from the adapter the server runs, never from a fixed value.
             chat:
               type: object
               required: [ok, configured]
@@ -3306,7 +3315,7 @@ components:
                   type: boolean
         config:
           type: object
-          required: [port, chatModel, chatSource, chromaUrl]
+          required: [port, chatModel, chatSource, vectorStoreUrl]
           properties:
             port:
               type: integer
@@ -3321,8 +3330,9 @@ components:
             chatSource:
               type: string
               enum: [tenant, none]
-            chromaUrl:
+            vectorStoreUrl:
               type: string
+              description: The address of the vector database in use (RAG_CHROMA_URL).
         diagnostics:
           type: object
           required: [full, strictHttpStatus, fullStrict]
@@ -3359,8 +3369,8 @@ components:
         - port
         - chatModel
         - chatSource
-        - chromaUrl
-        - chromaLatencyMs
+        - vectorStoreUrl
+        - vectorStoreLatencyMs
         - capabilities
         - blockers
         - warnings
@@ -3421,9 +3431,10 @@ components:
         chatSource:
           type: string
           enum: [tenant, none]
-        chromaUrl:
+        vectorStoreUrl:
           type: string
-        chromaLatencyMs:
+          description: The address of the vector database in use (RAG_CHROMA_URL).
+        vectorStoreLatencyMs:
           type: integer
         capabilities:
           type: object
@@ -3456,10 +3467,15 @@ components:
             $ref: "#/components/schemas/ReadinessCheck"
         dependencies:
           type: object
-          required: [chroma, registry, chat]
+          required: [vectorStore, registry, chat]
           properties:
-            chroma:
+            vectorStore:
               type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  description: The kind of vector database in use ("chroma" today), from the running adapter.
               additionalProperties: true
             registry:
               type: object
@@ -3976,8 +3992,8 @@ components:
         - hasActivePhysicalCollection
         - activeVersion
         - activeJob
-        - chromaReadable
-        - chromaCount
+        - vectorStoreReadable
+        - vectorStoreChunkCount
         - modelAvailability
         - capabilities
         - blockers
@@ -4002,9 +4018,9 @@ components:
                 status:
                   $ref: "#/components/schemas/IndexJobStatus"
             - type: "null"
-        chromaReadable:
+        vectorStoreReadable:
           type: boolean
-        chromaCount:
+        vectorStoreChunkCount:
           type: [integer, "null"]
           description: Chunks in the active index; null when the collection has no active index or it cannot be read.
         modelAvailability:
@@ -4307,12 +4323,12 @@ components:
         searchMs:
           type: integer
           description: >-
-            The vector search in Chroma (with hybrid search, the keyword part is in keywordSearchMs).
+            The vector search in the vector store (with hybrid search, the keyword part is in keywordSearchMs).
         keywordSearchMs:
           type: integer
           description: >-
-            The keyword search of hybrid search: the keyword index, loading the passages only it found from Chroma,
-            and merging the two rankings. Only when the collection has hybrid search, also when the keyword search
+            The keyword search of hybrid search: the keyword index, loading the passages only it found from the
+            vector store, and merging the two rankings. Only when the collection has hybrid search, also when the keyword search
             did not apply.
         rerankMs:
           type: integer
@@ -4831,7 +4847,7 @@ components:
         - embeddingProvider
         - embeddingModel
         - distanceMetric
-        - chromaCollectionConfiguration
+        - storeConfiguration
         - chunkSize
         - chunkOverlap
         - retrievalK
@@ -4879,9 +4895,13 @@ components:
             Read-only for the collection's documents; a change needs a re-index (see the update request).
         distanceMetric:
           $ref: "#/components/schemas/DistanceMetric"
-        chromaCollectionConfiguration:
+        storeConfiguration:
           type: object
           additionalProperties: true
+          description: >-
+            The database's own configuration of the collection's index, what the vector store needs beyond the
+            distance metric. The shape belongs to the adapter in use (the Chroma one is { hnsw: { space } });
+            no name in the API says which database that is.
         chunkSize:
           type: integer
         chunkOverlap:
@@ -4994,7 +5014,7 @@ components:
         - collectionId
         - version
         - status
-        - chromaConfiguration
+        - storeConfiguration
         - createdAt
       properties:
         name:
@@ -5007,9 +5027,11 @@ components:
           type: string
         status:
           $ref: "#/components/schemas/PhysicalCollectionStatus"
-        chromaConfiguration:
+        storeConfiguration:
           type: object
           additionalProperties: true
+          description: >-
+            The database's own configuration this index version was built with (see RagCollection.storeConfiguration).
         indexedFileCount:
           type: integer
           description: Number of files whose content is in this index version. Absent for versions built before this field existed.
@@ -6336,7 +6358,7 @@ components:
         - targetVersion
         - targetEmbeddingProvider
         - targetEmbeddingModel
-        - targetChromaConfiguration
+        - targetStoreConfiguration
         - collectionExists
         - isLatestForCollection
         - queuePosition
@@ -6382,9 +6404,12 @@ components:
         targetEmbeddingModel:
           type: string
           description: Embedding model the job builds with; becomes the collection's activeEmbeddingModel on success.
-        targetChromaConfiguration:
+        targetStoreConfiguration:
           type: object
           additionalProperties: true
+          description: >-
+            The database's own configuration the job builds with, fixed when the job was created
+            (see RagCollection.storeConfiguration).
         startedAt:
           type: string
           format: date-time

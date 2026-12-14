@@ -124,7 +124,7 @@ Default summary response shape:
   "warnings": [],
   "dependencies": {
     "registry": { "ok": true },
-    "chroma": { "ok": true },
+    "vectorStore": { "ok": true },
     "chat": { "ok": true, "configured": true }
   },
   "config": {
@@ -132,7 +132,7 @@ Default summary response shape:
     "chatModel": "gemma3:4b",
     "chatServiceId": "ollama-4f2a9c1b7e",
     "chatSource": "tenant",
-    "chromaUrl": "http://127.0.0.1:8000"
+    "vectorStoreUrl": "http://127.0.0.1:8000"
   },
   "diagnostics": {
     "full": "GET /ready?details=true",
@@ -361,8 +361,8 @@ Example: collection has no active physical collection yet, but a job is queued:
     "id": "job_001",
     "status": "queued"
   },
-  "chromaReadable": false,
-  "chromaCount": null,
+  "vectorStoreReadable": false,
+  "vectorStoreChunkCount": null,
   "modelAvailability": {
     "embeddingProvider": "builtin",
     "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
@@ -408,8 +408,8 @@ Example: collection is rebuilding, but the previous active snapshot is still rea
     "id": "job_001",
     "status": "queued"
   },
-  "chromaReadable": true,
-  "chromaCount": 42,
+  "vectorStoreReadable": true,
+  "vectorStoreChunkCount": 42,
   "modelAvailability": {
     "embeddingProvider": "openai-compatible",
     "embeddingModel": "embed-collection-specific",
@@ -666,7 +666,7 @@ Every `retrieve` and `query` response has `timings` (milliseconds), so a client 
 | --- | --- |
 | `queueMs` | Waiting before the query embedding started: the built-in model loading, or the model's queue (an indexing batch or other searches ahead) |
 | `embeddingMs` | Embedding the question |
-| `searchMs` | The vector search in Chroma |
+| `searchMs` | The vector search in the vector store |
 | `keywordSearchMs` | The keyword search, loading the passages only it found and merging the two rankings; only when the collection has hybrid search ([Hybrid search](#hybrid-search)) |
 | `rerankMs` | Scoring the passages with the reranker; only when the collection has one |
 | `neighboursMs` | Loading the neighbouring passages; only when the collection has them on ([Neighbouring passages](#neighbouring-passages)) |

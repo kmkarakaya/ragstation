@@ -469,7 +469,7 @@ A collection can rerank its search results with a built-in cross-encoder model: 
 
 ## Hybrid search
 
-A collection can search by keywords as well as by meaning. Next to the vector search in Chroma, every index also gets a keyword index (SQLite FTS5, BM25 ranking), built while indexing. When a collection has hybrid search on, a search runs both and merges the two rankings (weighted Reciprocal Rank Fusion, constant 60). It helps when questions contain exact terms: product codes, article numbers, names, abbreviations. Both fields are optional on create and `PATCH`, apply at once and never need a re-index:
+A collection can search by keywords as well as by meaning. Next to the vector search in the vector store, every index also gets a keyword index (SQLite FTS5, BM25 ranking), built while indexing. When a collection has hybrid search on, a search runs both and merges the two rankings (weighted Reciprocal Rank Fusion, constant 60). It helps when questions contain exact terms: product codes, article numbers, names, abbreviations. Both fields are optional on create and `PATCH`, apply at once and never need a re-index:
 
 | Field | Meaning |
 | --- | --- |
@@ -575,7 +575,7 @@ Example response:
     "activeEmbeddingProvider": "builtin",
     "activeEmbeddingModel": "onnx-community/embeddinggemma-2-ONNX",
     "distanceMetric": "ip",
-    "chromaCollectionConfiguration": {
+    "storeConfiguration": {
       "hnsw": {
         "space": "ip"
       }
@@ -643,7 +643,7 @@ Example response:
       "collectionId": "col_123",
       "version": "20260701t112000_000z",
       "status": "failed_build",
-      "chromaConfiguration": {
+      "storeConfiguration": {
         "hnsw": {
           "space": "cosine"
         }
@@ -657,7 +657,7 @@ Example response:
       "collectionId": "col_123",
       "version": "20260701t111000_000z",
       "status": "active",
-      "chromaConfiguration": {
+      "storeConfiguration": {
         "hnsw": {
           "space": "cosine"
         }
@@ -674,7 +674,7 @@ Example response:
       "collectionId": "col_123",
       "version": "20260701t110000_000z",
       "status": "delete_pending",
-      "chromaConfiguration": {
+      "storeConfiguration": {
         "hnsw": {
           "space": "cosine"
         }
@@ -1231,7 +1231,7 @@ Files that cannot be accepted are listed in `rejected` (`UNSUPPORTED_FILE` or `I
 
 Deletes one document and returns `204 No Content`. URL-encode the name (for example `my%20notes.md`). An unknown name returns `404 DOCUMENT_NOT_FOUND`.
 
-If the collection has an active index, the document's chunks are removed from it first, and the collection's `chunkCount` and `documentCount` are lowered accordingly and `indexedFileCount` by one; the document no longer appears in search results. If Chroma cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is deleted, so the request can be retried.
+If the collection has an active index, the document's chunks are removed from it first, and the collection's `chunkCount` and `documentCount` are lowered accordingly and `indexedFileCount` by one; the document no longer appears in search results. If the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is deleted, so the request can be retried.
 
 ## Server folders
 
@@ -1398,7 +1398,7 @@ Example response:
         "targetVersion": "v2",
         "targetEmbeddingProvider": "builtin",
         "targetEmbeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-        "targetChromaConfiguration": {
+        "targetStoreConfiguration": {
           "hnsw": {
             "space": "cosine"
           }
@@ -1595,7 +1595,7 @@ Rules:
 | `CHAT_SERVICE_IN_USE` | `409` | The chat service is the tenant's chat choice (`details.chatSettings`) |
 | `CHAT_MODEL_MISSING` | `422` | `PUT /chat-settings`: the chat service does not offer the model (`details.availableModels`) |
 | `ACCESS_KEY_NOT_FOUND` | `404` | The access key does not exist for this tenant (or, for snippets, not for this collection) |
-| `COLLECTION_STORAGE_INCONSISTENT` | `503` | Document delete: the document's chunks could not be removed from the search index (Chroma unreachable); nothing was deleted, retry later |
+| `COLLECTION_STORAGE_INCONSISTENT` | `503` | Document delete: the document's chunks could not be removed from the search index (the vector store unreachable); nothing was deleted, retry later |
 | `INVALID_JOB_STATUS` | `400` | Job action was attempted in the wrong job state |
 | `UNAVAILABLE_MODEL` | `422` | Create or reindex preflight: no embedding model for `openai-compatible`, a built-in model outside the catalog, or a model the embedding service does not offer; see `details.availableModels` and `details.recommendedActions` |
 | `EMBEDDING_PROVIDER_NOT_CONFIGURED` | `422` | Create: `openai-compatible` was chosen without a service and the tenant has no embedding service yet; create or reindex: the collection's embedding service was removed |

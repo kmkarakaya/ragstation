@@ -4,6 +4,24 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+**Breaking for API clients: the names that said "Chroma" are neutral.** RAGStation will run more than one vector database, one per server, so every name a client or a panel user reads now says "vector store". **There are no aliases**: the old names stop at this release. **To do after updating:** rename the fields, codes and check names your code reads, from the table below. Nothing on the server changes: the same Chroma keeps running, the machine variable `RAG_CHROMA_URL` and the Docker service `chroma` stay, the stored index configuration keeps its shape (`{ "hnsw": { "space": ... } }`), and no collection needs a re-index.
+
+| Now (0.10.x) | After (this release) | Where |
+|---|---|---|
+| `dependencies.chroma` | `dependencies.vectorStore` | `GET /ready` |
+| *(new)* | `dependencies.vectorStore.type` (`"chroma"` today; the adapter's own value) | `GET /ready` |
+| `chromaUrl`, `chromaLatencyMs` | `vectorStoreUrl`, `vectorStoreLatencyMs` | `GET /ready` (also in `config.vectorStoreUrl` of the short answer) |
+| `CHROMA_REACHABLE`, `CHROMA_UNREACHABLE`, check name `"Chroma reachability"` | `VECTOR_STORE_REACHABLE`, `VECTOR_STORE_UNREACHABLE`, `"Vector store reachability"` | `GET /ready`, collection validate |
+| `chromaReadable`, `chromaCount` | `vectorStoreReadable`, `vectorStoreChunkCount` | `GET /v1/rag/collections/{collectionId}/ready` |
+| `chromaCollectionConfiguration` | `storeConfiguration` | admin collection responses, and the audit log's changed-field list |
+| `chromaConfiguration` | `storeConfiguration` | admin physical collections |
+| `targetChromaConfiguration` | `targetStoreConfiguration` | admin index jobs |
+| `"Chroma"` inside a message | `"the vector store"` | 503 messages, `recommendedActions`, validate results |
+
+The audit entries written before this release keep the old field name in their stored record; nothing reads those names back, but a client that compares audit `changedFields` with a field list should know. Details: [docs/architecture.md](docs/architecture.md#vector-store-adapter).
+
 ## 0.10.6 (2026-12-14)
 
 Two fixes, no action after updating.
