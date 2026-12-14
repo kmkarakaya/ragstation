@@ -606,7 +606,7 @@ function summarizeReadinessPayload(payload: ReadinessPayload) {
     })),
     dependencies: {
       registry: { ok: payload.dependencies.registry.ok },
-      vectorStore: { ok: payload.dependencies.vectorStore.ok },
+      vectorStore: { type: payload.dependencies.vectorStore.type, ok: payload.dependencies.vectorStore.ok },
       chat: { ok: payload.dependencies.chat.ok, configured: payload.dependencies.chat.configured },
     },
     config: {

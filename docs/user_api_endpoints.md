@@ -124,7 +124,7 @@ Default summary response shape:
   "warnings": [],
   "dependencies": {
     "registry": { "ok": true },
-    "vectorStore": { "ok": true },
+    "vectorStore": { "type": "chroma", "ok": true },
     "chat": { "ok": true, "configured": true }
   },
   "config": {

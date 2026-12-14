@@ -459,7 +459,7 @@ The two places for settings (`.env` for the machine, the admin panel for the res
 | The server stops at start with "These settings moved" | An old `config/rag.config.yaml` or a removed `RAG_*` variable is still there | Follow the list it prints (each line says where the setting is now), remove the variable or file, start again |
 | The server stops at start with "RAGStation cannot write its SQLite file" (Docker restarts it and it comes up again) | Its database (`data/registry.sqlite` or `data/keyword-index.sqlite`) or the folder holding it cannot be written; right after the first `docker compose up -d`, Docker Desktop's access to the folder may not be in place yet | Accept any file-access prompt from Docker Desktop and restart (`docker compose restart backend`); check the folder is a writable local mount, not a read-only or network one ([docs/operations.md](docs/operations.md#documents-on-disk)) |
 
-`GET http://localhost:3010/ready?details=true` reports Chroma, registry and chat model status with blockers and recommended actions, but only with an admin session while **Public API needs an access key** (Settings > Apps & websites, on by default) is on; otherwise it returns only `status`, `ready` and a message. **System health** in the panel shows the full report.
+`GET http://localhost:3010/ready?details=true` reports the vector store (Chroma), registry and chat model status with blockers and recommended actions, but only with an admin session while **Public API needs an access key** (Settings > Apps & websites, on by default) is on; otherwise it returns only `status`, `ready` and a message. **System health** in the panel shows the full report.
 
 ## Reference
 
