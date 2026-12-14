@@ -4,9 +4,9 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
-## Unreleased
+## 0.10.6 (2026-12-14)
 
-No action after updating.
+Two fixes, no action after updating.
 
 - **For contributors: Chroma is reached through our own vector store adapter instead of a sunset community class.** Writing and searching Chroma used the `Chroma` class of `@langchain/community` (sunset); it is now our own `ChromaVectorStore` on LangChain's `VectorStore` base class, over the official `chromadb` client, and the operations LangChain does not offer (collection lifecycle, chunk reads by id and `chunkIndex`, stored vectors, readability) sit behind a `VectorStoreAdapter` interface with one implementation per database — Chroma's in `src/vectorStores/chroma.ts`, plus an in-memory one for tests and a conformance suite every adapter must pass. The wire format stays identical (indexes written before are read without a re-index), and every adapter returns distances on one scale, so the distance threshold and `distanceScore` keep their meaning ([#44](https://github.com/kmkarakaya/ragstation/issues/44)). Details: [docs/architecture.md](docs/architecture.md#vector-store-adapter).
 - **One case changes for users, and it is a fix: a search that reaches a collection the storage lost now says so.** The old class opened a collection by creating it when it was missing, so a physical collection dropped between the readability check and the search (the retired-index cleanup, or a delete made in Chroma itself) was silently recreated empty and `/retrieve` or `/query` answered `200` with no sources, as though the question had matched nothing. It now answers `503 COLLECTION_STORAGE_INCONSISTENT` (`details.physicalCollection`), which the client can retry; re-index the collection when it keeps happening. Errors from the vector store are mapped in one place, so no path answers `500` with the database's own message any more.
