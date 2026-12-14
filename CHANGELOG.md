@@ -4,7 +4,7 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
-## Unreleased
+## 0.11.0 (2026-12-14)
 
 **Breaking for API clients: the names that said "Chroma" are neutral.** RAGStation will run more than one vector database, one per server, so every name a client or a panel user reads now says "vector store". **There are no aliases**: the old names stop at this release. **To do after updating:** rename the fields, codes and check names your code reads, from the table below. Nothing on the server changes: the same Chroma keeps running, the machine variable `RAG_CHROMA_URL` and the Docker service `chroma` stay, the stored index configuration keeps its shape (`{ "hnsw": { "space": ... } }`), and no collection needs a re-index.
 
