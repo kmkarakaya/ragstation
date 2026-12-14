@@ -89,7 +89,7 @@ describe("folder check cycle", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: job.targetVersion,
-      chromaConfiguration: job.targetChromaConfiguration,
+      storeConfiguration: job.targetStoreConfiguration,
     });
     await registry.completeIndexJob(job.id, {
       activePhysicalCollection: job.targetPhysicalCollection,

@@ -400,11 +400,11 @@ function configureApp(app: Express): void {
 async function getReadinessPayload(registry: CollectionRegistry | undefined, context: RequestContext) {
   const healthChecks = deps.healthChecks;
   const observedAt = new Date().toISOString();
-  const [chroma, registryHealth] = await Promise.all([
+  const [vectorStoreHealth, registryHealth] = await Promise.all([
     (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, { vectorStoreAdapter }),
     checkRegistryHealth(registry),
   ]);
-  const chromaReachable = chroma.ok;
+  const vectorStoreReachable = vectorStoreHealth.ok;
   const operationsAggregate = registry
     ? await registry.getSystemOperationsSummary(observedAt).catch(() => emptySystemOperationsAggregateSummary(observedAt))
     : emptySystemOperationsAggregateSummary(observedAt);
@@ -419,18 +419,18 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
   const checks: ReadinessCheck[] = [];
 
   checks.push({
-    code: chromaReachable ? "CHROMA_REACHABLE" : "CHROMA_UNREACHABLE",
-    name: "Chroma reachability",
-    status: chromaReachable ? "pass" : "fail",
+    code: vectorStoreReachable ? "VECTOR_STORE_REACHABLE" : "VECTOR_STORE_UNREACHABLE",
+    name: "Vector store reachability",
+    status: vectorStoreReachable ? "pass" : "fail",
     blocking: true,
     capabilities: ["retrieve", "query", "index"],
-    message: chromaReachable
-      ? `Chroma is reachable at ${runtimeConfig.chromaUrl}.`
-      : `Chroma is not reachable at ${runtimeConfig.chromaUrl}. ${chroma.error ?? ""}`.trim(),
+    message: vectorStoreReachable
+      ? `The vector store is reachable at ${runtimeConfig.chromaUrl}.`
+      : `The vector store is not reachable at ${runtimeConfig.chromaUrl}. ${vectorStoreHealth.error ?? ""}`.trim(),
     details: {
       url: runtimeConfig.chromaUrl,
-      latencyMs: chroma.latencyMs,
-      error: chroma.error,
+      latencyMs: vectorStoreHealth.latencyMs,
+      error: vectorStoreHealth.error,
     },
   });
 
@@ -532,8 +532,8 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
       chatModel: chatEnabled ? chatTarget.model : null,
       chatServiceId: chatEnabled ? chatTarget.serviceId : null,
       chatSource: chatTarget.source,
-      chromaUrl: runtimeConfig.chromaUrl,
-      chromaLatencyMs: chroma.latencyMs,
+      vectorStoreUrl: runtimeConfig.chromaUrl,
+      vectorStoreLatencyMs: vectorStoreHealth.latencyMs,
       capabilities: {
         retrieve: {
           ready: retrieveReady,
@@ -553,9 +553,10 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
       warnings,
       checks,
       dependencies: {
-        chroma: {
+        vectorStore: {
+          type: vectorStoreAdapter.type,
           url: runtimeConfig.chromaUrl,
-          ...chroma,
+          ...vectorStoreHealth,
         },
         registry: {
           ok: registryHealth.ok,
@@ -605,7 +606,7 @@ function summarizeReadinessPayload(payload: ReadinessPayload) {
     })),
     dependencies: {
       registry: { ok: payload.dependencies.registry.ok },
-      chroma: { ok: payload.dependencies.chroma.ok },
+      vectorStore: { ok: payload.dependencies.vectorStore.ok },
       chat: { ok: payload.dependencies.chat.ok, configured: payload.dependencies.chat.configured },
     },
     config: {
@@ -613,7 +614,7 @@ function summarizeReadinessPayload(payload: ReadinessPayload) {
       chatModel: payload.chatModel,
       chatServiceId: payload.chatServiceId,
       chatSource: payload.chatSource,
-      chromaUrl: payload.chromaUrl,
+      vectorStoreUrl: payload.vectorStoreUrl,
     },
     diagnostics: {
       full: "GET /ready?details=true",

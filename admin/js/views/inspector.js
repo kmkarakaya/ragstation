@@ -17,7 +17,7 @@ import { loadJobs } from "./jobs.js";
 import { loadUseInAppTab } from "./useInApp.js";
 
 export const VALIDATION_DEPENDENCY_BLOCKERS = new Set([
-    "CHROMA_UNREACHABLE",
+    "VECTOR_STORE_UNREACHABLE",
     "EMBEDDING_PROVIDER_UNREACHABLE",
     "COLLECTION_ACTIVE_PHYSICAL_UNREADABLE",
 ]);
@@ -623,7 +623,7 @@ export function createPhysicalCollectionCard(record) {
     meta.appendChild(createMetaItem("Delete After", formatDateTime(record.deleteAfter)));
     meta.appendChild(createMetaItem("Deleted", formatDateTime(record.deletedAt)));
 
-    const hnswSpace = record?.chromaConfiguration?.hnsw?.space;
+    const hnswSpace = record?.storeConfiguration?.hnsw?.space;
     if (hnswSpace !== undefined) {
         meta.appendChild(createMetaItem("Distance metric", hnswSpace));
     }
@@ -874,8 +874,8 @@ export function renderReadinessData(readiness) {
         createReadinessRow("Collection status", readiness.status),
         createReadinessRow("Active index", readiness.hasActivePhysicalCollection, Boolean(readiness.hasActivePhysicalCollection)),
         createReadinessRow("Active version", readiness.activeVersion || "-"),
-        createReadinessRow("Vector store readable", readiness.chromaReadable, Boolean(readiness.chromaReadable)),
-        createReadinessRow("Chunks in the vector store", formatCount(readiness.chromaCount)),
+        createReadinessRow("Vector store readable", readiness.vectorStoreReadable, Boolean(readiness.vectorStoreReadable)),
+        createReadinessRow("Chunks in the vector store", formatCount(readiness.vectorStoreChunkCount)),
         createReadinessRow(
             `Embedding: ${providerName(availability.embeddingProvider)}, ${availability.embeddingModel || "-"}`
                 + (availability.embeddingServiceId ? ` via ${embeddingServiceName(availability.embeddingServiceId)}` : ""),

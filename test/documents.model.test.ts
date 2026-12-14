@@ -86,7 +86,7 @@ describe("document management model", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,

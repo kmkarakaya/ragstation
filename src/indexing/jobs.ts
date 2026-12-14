@@ -184,7 +184,7 @@ export async function runIndexJob(input: {
         tenantId: collection.tenantId,
         collectionId: collection.id,
         version: targetVersion,
-        chromaConfiguration: job.targetChromaConfiguration,
+        storeConfiguration: job.targetStoreConfiguration,
       });
       await recordJobEvent(registry, jobId, {
         status: "running",
@@ -206,7 +206,7 @@ export async function runIndexJob(input: {
         ...collection,
         embeddingProvider: job.targetEmbeddingProvider,
         embeddingModel: job.targetEmbeddingModel,
-        chromaCollectionConfiguration: job.targetChromaConfiguration,
+        storeConfiguration: job.targetStoreConfiguration,
       };
 
       // The job builds with the embedding service it was started with (copied from the collection).

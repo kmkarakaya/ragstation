@@ -596,8 +596,8 @@ describe("v1 admin and rag api endpoints", () => {
     assert.ok(!("activePhysicalCollection" in readyBody));
     assert.equal(readyBody.activeVersion, null);
     assert.deepEqual(readyBody.activeJob, { id: activeJobId, status: "queued" });
-    assert.equal(readyBody.chromaReadable, false);
-    assert.equal(readyBody.chromaCount, null);
+    assert.equal(readyBody.vectorStoreReadable, false);
+    assert.equal(readyBody.vectorStoreChunkCount, null);
     // The first index is on its way: the blocker says so instead of advising a re-index.
     assert.deepEqual(readyBody.blockers, [{
       code: "COLLECTION_NO_ACTIVE_PHYSICAL_COLLECTION",
@@ -639,8 +639,8 @@ describe("v1 admin and rag api endpoints", () => {
     assert.ok(!("activePhysicalCollection" in body));
     assert.equal(body.activeVersion, "v-active-1");
     assert.deepEqual(body.activeJob, { id: activeJobId, status: "queued" });
-    assert.equal(body.chromaReadable, true);
-    assert.equal(body.chromaCount, 42);
+    assert.equal(body.vectorStoreReadable, true);
+    assert.equal(body.vectorStoreChunkCount, 42);
     assert.deepEqual(body.blockers, []);
     assert.deepEqual(body.warnings, [{
       code: "COLLECTION_INDEX_JOB_ACTIVE",
@@ -843,7 +843,7 @@ describe("v1 admin and rag api endpoints", () => {
               tenantId: job.tenantId,
               collectionId: job.collectionId,
               version: job.targetVersion,
-              chromaConfiguration: job.targetChromaConfiguration,
+              storeConfiguration: job.targetStoreConfiguration,
             });
           } catch {
             // The target record may already exist if the route retried; continue.
@@ -1407,7 +1407,7 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(body.collection.chunkOverlap, 12);
     assert.equal(body.collection.retrievalK, 11);
     assert.equal(body.collection.retrievalDistanceThreshold, 0.33);
-    assert.deepEqual(body.collection.chromaCollectionConfiguration, {
+    assert.deepEqual(body.collection.storeConfiguration, {
       hnsw: {
         space: "ip",
       },
@@ -1442,7 +1442,7 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(body.collection.chunkOverlap, 12);
     assert.equal(body.collection.retrievalK, 11);
     assert.equal(body.collection.retrievalDistanceThreshold, 0.33);
-    assert.deepEqual(body.collection.chromaCollectionConfiguration, {
+    assert.deepEqual(body.collection.storeConfiguration, {
       hnsw: {
         space: "ip",
       },
@@ -1910,7 +1910,7 @@ describe("v1 admin and rag api endpoints", () => {
 
     assert.equal(response.status, 200);
     assert.equal(body.impact.reindexRequired, false);
-    assert.equal(body.blockers.some((issue: any) => issue.code === "CHROMA_UNREACHABLE"), false);
+    assert.equal(body.blockers.some((issue: any) => issue.code === "VECTOR_STORE_UNREACHABLE"), false);
     assert.equal(body.blockers.some((issue: any) => issue.code === "COLLECTION_ACTIVE_PHYSICAL_UNREADABLE"), false);
   });
 
@@ -2245,7 +2245,7 @@ describe("v1 admin and rag api endpoints", () => {
         tenantId: running.tenantId,
         collectionId: collection.id,
         version: running.targetVersion,
-        chromaConfiguration: running.targetChromaConfiguration,
+        storeConfiguration: running.targetStoreConfiguration,
       });
       await registry.completeIndexJob(jobId, {
         indexedFileCount: 1,
@@ -2315,7 +2315,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: collection.id,
       version: firstRunning.targetVersion,
-      chromaConfiguration: firstRunning.targetChromaConfiguration,
+      storeConfiguration: firstRunning.targetStoreConfiguration,
     });
     await registry.completeIndexJob(firstRunning.id, {
       activePhysicalCollection: firstRunning.targetPhysicalCollection,
@@ -2334,7 +2334,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: collection.id,
       version: secondRunning.targetVersion,
-      chromaConfiguration: secondRunning.targetChromaConfiguration,
+      storeConfiguration: secondRunning.targetStoreConfiguration,
     });
     await registry.completeIndexJob(secondRunning.id, {
       activePhysicalCollection: secondRunning.targetPhysicalCollection,
@@ -2353,7 +2353,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: collection.id,
       version: failedRunning.targetVersion,
-      chromaConfiguration: failedRunning.targetChromaConfiguration,
+      storeConfiguration: failedRunning.targetStoreConfiguration,
     });
     await registry.failIndexJob(failedRunning.id, "Injected failed build");
 
@@ -2461,7 +2461,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: "default",
       collectionId: succeededDefault.collectionId,
       version: succeededRunningJob.targetVersion,
-      chromaConfiguration: succeededRunningJob.targetChromaConfiguration,
+      storeConfiguration: succeededRunningJob.targetStoreConfiguration,
     });
     await registry.completeIndexJob(succeededDefault.jobId, {
       activePhysicalCollection: succeededRunningJob.targetPhysicalCollection,
@@ -2625,7 +2625,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: collection.id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(job.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -2800,7 +2800,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: collection.id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, { indexedFileCount: 2, documentCount: 22, chunkCount: 91, retentionMs: 0 });
 
@@ -2839,7 +2839,7 @@ describe("v1 admin and rag api endpoints", () => {
         tenantId: ctx.tenantId,
         collectionId: collection.id,
         version: running.targetVersion,
-        chromaConfiguration: running.targetChromaConfiguration,
+        storeConfiguration: running.targetStoreConfiguration,
       });
       await registry.completeIndexJob(job.id, {
         activePhysicalCollection: running.targetPhysicalCollection,
@@ -2903,7 +2903,7 @@ describe("v1 admin and rag api endpoints", () => {
       tenantId: ctx.tenantId,
       collectionId: terminalCollection.id,
       version: runningTerminal.targetVersion,
-      chromaConfiguration: runningTerminal.targetChromaConfiguration,
+      storeConfiguration: runningTerminal.targetStoreConfiguration,
     });
     await registry.completeIndexJob(terminalJob.id, {
       activePhysicalCollection: runningTerminal.targetPhysicalCollection,
@@ -3328,7 +3328,7 @@ describe("v1 admin and rag api endpoints", () => {
       'embeddingModel',
       'chatModel',
       'distanceMetric',
-      'chromaCollectionConfiguration',
+      'storeConfiguration',
       'activePhysicalCollection',
       'embeddingProvider',
       'activeEmbeddingProvider',
@@ -3449,5 +3449,61 @@ describe("v1 admin and rag api endpoints", () => {
     
     const cancelledJob = await registry.getJob(jobId);
     assert.equal(cancelledJob?.status, 'cancelled');
+  });
+
+  // Issue #51: RAGStation runs one of several vector databases, so no answer may name Chroma (0.11.0 is a breaking
+  // release: the old names are gone, not aliased). These are the four answers that carry them; a name coming back
+  // here means a client that moved to the neutral ones broke again.
+  it("names no vector database in /ready, a collection's ready, physical collections or jobs", async () => {
+    const forbidden = [
+      "chromaReadable",
+      "chromaCount",
+      "chromaUrl",
+      "chromaLatencyMs",
+      "chromaCollectionConfiguration",
+      "chromaConfiguration",
+      "targetChromaConfiguration",
+      "CHROMA_REACHABLE",
+      "CHROMA_UNREACHABLE",
+      "Chroma reachability",
+    ];
+    const answers: Array<[string, unknown]> = [
+      ["/ready?details=true", await (await request("/ready?details=true")).json()],
+      [`/v1/rag/collections/${createdCollection.id}/ready`, await (await request(`/v1/rag/collections/${createdCollection.id}/ready`)).json()],
+      [`/v1/admin/collections/${createdCollection.id}/physical-collections`, await (await request(`/v1/admin/collections/${createdCollection.id}/physical-collections`)).json()],
+      ["/v1/admin/jobs?limit=100", await (await request("/v1/admin/jobs?limit=100")).json()],
+    ];
+
+    for (const [route, answer] of answers) {
+      // Keys only: a value may name the store's address (RAG_CHROMA_URL stays), a key may not name the database.
+      const keys: string[] = [];
+      const walk = (value: unknown): void => {
+        if (Array.isArray(value)) {
+          value.forEach(walk);
+          return;
+        }
+        if (value !== null && typeof value === "object") {
+          for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            keys.push(key);
+            walk(item);
+          }
+        }
+      };
+      walk(answer);
+      for (const key of keys) {
+        for (const name of forbidden) {
+          assert.equal(key.includes(name), false, `${route} still carries the field "${key}"`);
+        }
+        assert.equal(/chroma/i.test(key), false, `${route} still carries the field "${key}"`);
+      }
+      for (const name of forbidden) {
+        assert.equal(JSON.stringify(answer).includes(name), false, `${route} still carries "${name}"`);
+      }
+    }
+
+    // The kind of database in use comes from the adapter, not from a constant in the route.
+    const ready = await (await request("/ready?details=true")).json() as any;
+    assert.equal(typeof ready.dependencies.vectorStore.type, "string");
+    assert.ok(ready.dependencies.vectorStore.type.length > 0);
   });
 });

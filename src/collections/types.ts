@@ -120,7 +120,11 @@ export type RagCollection = {
    */
   embeddingServiceId?: string;
   distanceMetric: DistanceMetric;
-  chromaCollectionConfiguration: Record<string, unknown>;
+  /**
+   * The database's own configuration of the collection's index (what the store needs beyond the distance metric;
+   * the Chroma adapter's is `{ hnsw: { space } }`). The name says no database: the shape belongs to the adapter.
+   */
+  storeConfiguration: Record<string, unknown>;
   chunkSize: number;
   chunkOverlap: number;
   retrievalK: number;
@@ -219,7 +223,7 @@ export type IndexJob = {
   targetEmbeddingProvider: EmbeddingProvider;
   targetEmbeddingModel: string;
   targetEmbeddingServiceId?: string;
-  targetChromaConfiguration: Record<string, unknown>;
+  targetStoreConfiguration: Record<string, unknown>;
   startedAt?: string;
   finishedAt?: string;
   error?: string;
@@ -343,7 +347,7 @@ export type CreateCollectionInput = {
   embeddingModel: string;
   embeddingServiceId?: string;
   distanceMetric: DistanceMetric;
-  chromaCollectionConfiguration?: Record<string, unknown>;
+  storeConfiguration?: Record<string, unknown>;
   chunkSize: number;
   chunkOverlap: number;
   retrievalK: number;
@@ -367,7 +371,7 @@ export type UpdateCollectionPatch = {
   embeddingModel?: RagCollection["embeddingModel"];
   embeddingServiceId?: RagCollection["embeddingServiceId"] | null;
   distanceMetric?: RagCollection["distanceMetric"];
-  chromaCollectionConfiguration?: RagCollection["chromaCollectionConfiguration"];
+  storeConfiguration?: RagCollection["storeConfiguration"];
   chunkSize?: RagCollection["chunkSize"];
   chunkOverlap?: RagCollection["chunkOverlap"];
   retrievalK?: RagCollection["retrievalK"];
@@ -400,7 +404,7 @@ export type UpdateCollectionPatch = {
 export type BeginIndexJobInput = {
   targetPhysicalCollection?: string;
   targetVersion?: string;
-  targetChromaConfiguration?: Record<string, unknown>;
+  targetStoreConfiguration?: Record<string, unknown>;
   lockToken?: string;
   /** Default "auto". */
   mode?: IndexJobRequestedMode;
@@ -437,7 +441,8 @@ export type PhysicalCollectionRecord = {
   collectionId: string;
   version: string;
   status: PhysicalCollectionStatus;
-  chromaConfiguration: Record<string, unknown>;
+  /** The database's own configuration this index was built with (see `RagCollection.storeConfiguration`). */
+  storeConfiguration: Record<string, unknown>;
   /** Files with indexable content in the index (documentCount counts loaded parts: a PDF gives one per page). */
   indexedFileCount?: number;
   documentCount?: number;
@@ -678,7 +683,7 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
     tenantId: string;
     collectionId: string;
     version: string;
-    chromaConfiguration: Record<string, unknown>;
+    storeConfiguration: Record<string, unknown>;
   }): Promise<PhysicalCollectionRecord>;
   markPhysicalCollectionDeleted(name: string): Promise<void>;
   /** Records a failed cleanup; `retryAfter` (ISO) postpones the next attempt (backoff), else it stays due. */

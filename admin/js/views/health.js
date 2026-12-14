@@ -16,7 +16,7 @@ const CARD = "rounded-lg border border-slate-200 bg-white p-6 shadow-xs";
 const CARD_TITLE = "text-sm font-bold uppercase text-slate-500";
 
 /** Fields that change on every call without meaning anything changed; a background refresh ignores them. */
-const VOLATILE_KEYS = new Set(["uptimeSec", "timestamp", "process", "observedAt", "latencyMs", "chromaLatencyMs", "oldestActiveAgeSec"]);
+const VOLATILE_KEYS = new Set(["uptimeSec", "timestamp", "process", "observedAt", "latencyMs", "vectorStoreLatencyMs", "oldestActiveAgeSec"]);
 const comparable = (value) => JSON.stringify(value, (key, item) => (VOLATILE_KEYS.has(key) ? undefined : item));
 
 /** `quiet` (background refresh): no "refreshing" notice, no toasts, and no redraw when nothing changed. */
@@ -233,7 +233,7 @@ function renderConfigurationCard(ready) {
     list.appendChild(keyValueRow("Chat LLM", ready?.chatModel ?? "not configured (search only)"));
     const embedding = ready?.embeddingProvider ? `${ready.embeddingProvider} / ${ready.embeddingModel ?? "-"}` : "-";
     list.appendChild(keyValueRow("Embedding for new collections", embedding));
-    list.appendChild(keyValueRow("Vector store", ready?.chromaUrl ?? "-"));
+    list.appendChild(keyValueRow("Vector store", ready?.vectorStoreUrl ?? "-"));
     list.appendChild(keyValueRow("Port", ready?.port ?? "-"));
     card.appendChild(list);
     return card;

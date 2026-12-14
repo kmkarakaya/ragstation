@@ -132,7 +132,7 @@ describe("a registry created by the last release", () => {
         tenantId: running.tenantId,
         collectionId: collection.id,
         version: running.targetVersion,
-        chromaConfiguration: running.targetChromaConfiguration,
+        storeConfiguration: running.targetStoreConfiguration,
       });
       const completed = await registry.completeIndexJob(job.id, {
         indexedFileCount: 2,

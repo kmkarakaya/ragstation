@@ -106,7 +106,7 @@ async function seedPhysicalRecord(options: {
     tenantId: context.tenantId,
     collectionId: collection.id,
     version: options.version,
-    chromaConfiguration: { hnsw: { space: "l2" } },
+    storeConfiguration: { hnsw: { space: "l2" } },
   });
 
   rawDb.prepare(`

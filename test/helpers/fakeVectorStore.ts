@@ -40,6 +40,7 @@ export function fakeVectorStoreAdapter(spec: {
   const vectorStoreCalls: Array<{ collectionName: string }> = [];
   const store = fakeVectorStore(spec.search ?? []);
   const adapter: VectorStoreAdapter & { vectorStoreCalls: typeof vectorStoreCalls; readableCalls: number } = {
+    type: "memory",
     vectorStoreCalls,
     readableCalls: 0,
     async createCollection() {},

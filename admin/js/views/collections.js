@@ -152,7 +152,7 @@ export function renderGettingStarted() {
     box.appendChild(createEl("p", "mt-1 text-sm text-slate-600", "A collection is a set of documents you can search (Retrieve) and ask questions about (Query)."));
 
     const dependencies = state.readiness?.dependencies;
-    const searchReady = dependencies ? Boolean(dependencies.chroma?.ok && dependencies.embedding?.ok) : null;
+    const searchReady = dependencies ? Boolean(dependencies.vectorStore?.ok && dependencies.embedding?.ok) : null;
     const answersReady = dependencies ? Boolean(dependencies.chat?.ok) : null;
     const list = createEl("ol", "mt-4 space-y-3");
     const item = (done, title, text, link) => {

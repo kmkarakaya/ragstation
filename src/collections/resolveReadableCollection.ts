@@ -100,9 +100,9 @@ export async function resolveReadableCollection(
         operation: "collection_readiness",
         status: "failed",
         errorCode: "COLLECTION_STORAGE_INCONSISTENT",
-        message: "Active physical collection is missing in Chroma.",
+        message: "Active physical collection is missing in the vector store.",
       });
-      throw new HttpError(503, "COLLECTION_STORAGE_INCONSISTENT", "Active physical collection is missing in Chroma.", {
+      throw new HttpError(503, "COLLECTION_STORAGE_INCONSISTENT", "Active physical collection is missing in the vector store.", {
         collectionId,
         physicalCollection: collection.activePhysicalCollection,
       });

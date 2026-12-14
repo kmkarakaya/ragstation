@@ -76,7 +76,7 @@ describe("sqlite collection registry", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: runningJob.targetVersion,
-        chromaConfiguration: runningJob.targetChromaConfiguration,
+        storeConfiguration: runningJob.targetStoreConfiguration,
       });
     }
 
@@ -100,7 +100,7 @@ describe("sqlite collection registry", () => {
     assert.equal(collection.neighbourPassages, false);
     assert.equal(collection.neighbourWindow, null);
     assert.equal(collection.distanceMetric, "l2");
-    assert.deepEqual(collection.chromaCollectionConfiguration, {
+    assert.deepEqual(collection.storeConfiguration, {
       hnsw: {
         space: "l2",
       },
@@ -130,7 +130,7 @@ describe("sqlite collection registry", () => {
       status: "ready",
       embeddingModel: "embed-v2",
       distanceMetric: "cosine",
-      chromaCollectionConfiguration: {
+      storeConfiguration: {
         hnsw: {
           space: "l2",
           ef_construction: 256,
@@ -155,7 +155,7 @@ describe("sqlite collection registry", () => {
     assert.equal(updated.status, "ready");
     assert.equal(updated.embeddingModel, "embed-v2");
     assert.equal(updated.distanceMetric, "cosine");
-    assert.deepEqual(updated.chromaCollectionConfiguration, {
+    assert.deepEqual(updated.storeConfiguration, {
       hnsw: {
         space: "cosine",
         ef_construction: 256,
@@ -320,7 +320,7 @@ describe("sqlite collection registry", () => {
           tenantId: context.tenantId,
           collectionId: collection.id,
           version: running.targetVersion,
-          chromaConfiguration: running.targetChromaConfiguration,
+          storeConfiguration: running.targetStoreConfiguration,
         });
         await registry.completeIndexJob(running.id, {
           activePhysicalCollection: running.targetPhysicalCollection,
@@ -371,7 +371,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -407,7 +407,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: runningJob.targetVersion,
-      chromaConfiguration: runningJob.targetChromaConfiguration,
+      storeConfiguration: runningJob.targetStoreConfiguration,
     });
 
     await registry.completeIndexJob(firstJob.id, {
@@ -425,7 +425,7 @@ describe("sqlite collection registry", () => {
   it("keeps stored and queued Chroma configuration aligned with distanceMetric updates", async () => {
     const collection = await registry.createCollection(context, {
       ...collectionInput,
-      chromaCollectionConfiguration: {
+      storeConfiguration: {
         hnsw: {
           space: "ip",
           ef_construction: 128,
@@ -436,7 +436,7 @@ describe("sqlite collection registry", () => {
       },
     });
 
-    assert.deepEqual(collection.chromaCollectionConfiguration, {
+    assert.deepEqual(collection.storeConfiguration, {
       hnsw: {
         space: "l2",
         ef_construction: 128,
@@ -451,7 +451,7 @@ describe("sqlite collection registry", () => {
     });
 
     assert.equal(updated.distanceMetric, "cosine");
-    assert.deepEqual(updated.chromaCollectionConfiguration, {
+    assert.deepEqual(updated.storeConfiguration, {
       hnsw: {
         space: "cosine",
         ef_construction: 128,
@@ -462,7 +462,7 @@ describe("sqlite collection registry", () => {
     });
 
     const job = await registry.beginIndexJob(context, collection.id);
-    assert.deepEqual(job.targetChromaConfiguration, {
+    assert.deepEqual(job.targetStoreConfiguration, {
       hnsw: {
         space: "cosine",
         ef_construction: 128,
@@ -612,7 +612,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: first.collectionId,
       version: second.targetVersion,
-      chromaConfiguration: second.targetChromaConfiguration,
+      storeConfiguration: second.targetStoreConfiguration,
     });
 
     await assert.rejects(
@@ -658,7 +658,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: job.targetVersion,
-      chromaConfiguration: job.targetChromaConfiguration,
+      storeConfiguration: job.targetStoreConfiguration,
     });
     await registry.completeIndexJob(job.id, {
       activePhysicalCollection: job.targetPhysicalCollection,
@@ -696,7 +696,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: job1.targetVersion,
-      chromaConfiguration: job1.targetChromaConfiguration,
+      storeConfiguration: job1.targetStoreConfiguration,
     });
     await registry.completeIndexJob(job1.id, {
       activePhysicalCollection: job1.targetPhysicalCollection,
@@ -739,7 +739,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: job3.targetVersion,
-      chromaConfiguration: job3.targetChromaConfiguration,
+      storeConfiguration: job3.targetStoreConfiguration,
     });
     await registry.completeIndexJob(job3.id, {
       activePhysicalCollection: job3.targetPhysicalCollection,
@@ -809,7 +809,7 @@ describe("sqlite collection registry", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: options.version,
-        chromaConfiguration: { hnsw: { space: "l2" } },
+        storeConfiguration: { hnsw: { space: "l2" } },
       });
 
       rawDb.prepare(`
@@ -912,21 +912,21 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: firstCollection.id,
       version: "20260701t100000_000z",
-      chromaConfiguration: { hnsw: { space: "l2" } },
+      storeConfiguration: { hnsw: { space: "l2" } },
     });
     await registry.createPhysicalCollectionRecord({
       name: secondName,
       tenantId: context.tenantId,
       collectionId: firstCollection.id,
       version: "20260701t101000_000z",
-      chromaConfiguration: { hnsw: { space: "cosine" } },
+      storeConfiguration: { hnsw: { space: "cosine" } },
     });
     await registry.createPhysicalCollectionRecord({
       name: otherCollectionName,
       tenantId: context.tenantId,
       collectionId: secondCollection.id,
       version: "20260701t102000_000z",
-      chromaConfiguration: { hnsw: { space: "ip" } },
+      storeConfiguration: { hnsw: { space: "ip" } },
     });
 
     rawDb.prepare(`
@@ -1079,7 +1079,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: creatingCollection.id,
       version: "20260630t110000_000z",
-      chromaConfiguration: { hnsw: { space: "l2" } },
+      storeConfiguration: { hnsw: { space: "l2" } },
     });
     rawDb.prepare(`
       UPDATE physical_collections
@@ -1100,7 +1100,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: creatingCollection.id,
       version: "20260630t111500_000z",
-      chromaConfiguration: { hnsw: { space: "l2" } },
+      storeConfiguration: { hnsw: { space: "l2" } },
     });
     rawDb.prepare(`
       UPDATE physical_collections
@@ -1122,7 +1122,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: creatingCollection.id,
       version: "20260630t100000_000z",
-      chromaConfiguration: { hnsw: { space: "l2" } },
+      storeConfiguration: { hnsw: { space: "l2" } },
     });
     rawDb.prepare(`
       UPDATE physical_collections
@@ -1195,7 +1195,7 @@ describe("sqlite collection registry", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: options.version,
-        chromaConfiguration: { hnsw: { space: "l2" } },
+        storeConfiguration: { hnsw: { space: "l2" } },
       });
 
       rawDb.prepare(`
@@ -1350,7 +1350,7 @@ describe("sqlite collection registry", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: "v1",
-      chromaConfiguration: { hnsw: { space: "l2" } },
+      storeConfiguration: { hnsw: { space: "l2" } },
     });
 
     await registry.deleteCollection(context, collection.id);

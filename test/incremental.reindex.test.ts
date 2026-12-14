@@ -204,7 +204,7 @@ const baseCollection = (folder: string): RagCollection => {
   embeddingProvider: "builtin",
   embeddingModel: "model-a",
   distanceMetric: "l2",
-  chromaCollectionConfiguration: { hnsw: { space: "l2" } },
+  storeConfiguration: { hnsw: { space: "l2" } },
   chunkSize: 200,
   chunkOverlap: 20,
   retrievalK: 5,
@@ -639,7 +639,7 @@ describe("incremental re-index: more cases", () => {
     await fs.mkdir(source);
     await fs.writeFile(path.join(source, "a.txt"), paragraph("alpha", 2));
     // The collection says cosine now; the job's own configuration still says l2.
-    const collection = { ...baseCollection(source), distanceMetric: "cosine" as const, chromaCollectionConfiguration: { hnsw: { space: "l2" } } };
+    const collection = { ...baseCollection(source), distanceMetric: "cosine" as const, storeConfiguration: { hnsw: { space: "l2" } } };
     const run = await runBuild({ collection, version: "v1" });
     assert.equal(run.result.indexSettings.distanceMetric, "l2");
   });

@@ -21,9 +21,9 @@ export type CollectionReadinessPayload = {
   hasActivePhysicalCollection: boolean;
   activeVersion: string | null;
   activeJob: Pick<IndexJob, "id" | "status"> | null;
-  chromaReadable: boolean;
+  vectorStoreReadable: boolean;
   /** Chunks in the active index; null when there is none or it cannot be read. */
-  chromaCount: number | null;
+  vectorStoreChunkCount: number | null;
   modelAvailability: {
     /** The embedding the active index was built with (what reads use). */
     embeddingProvider: EmbeddingProvider;
@@ -99,17 +99,17 @@ export async function buildCollectionReadinessPayload(
   const chatProvider = await (healthChecks?.checkChatProvider ?? checkChatProvider)(runtimeConfig, { target: chatTarget });
   const chatModelAvailable = chatProvider.ok;
 
-  let chromaCount: number | null = null;
-  let chromaReadable = false;
+  let vectorStoreChunkCount: number | null = null;
+  let vectorStoreReadable = false;
 
   if (collection.activePhysicalCollection) {
     const health = await (healthChecks?.checkChromaHealth ?? checkChromaHealth)(
       runtimeConfig,
       { collectionName: collection.activePhysicalCollection, vectorStoreAdapter },
     );
-    chromaReadable = health.details?.collectionReadable === true;
-    if (chromaReadable) {
-      chromaCount = (health.details?.collectionCount as number | undefined) ?? null;
+    vectorStoreReadable = health.details?.collectionReadable === true;
+    if (vectorStoreReadable) {
+      vectorStoreChunkCount = (health.details?.collectionCount as number | undefined) ?? null;
     }
   }
 
@@ -131,7 +131,7 @@ export async function buildCollectionReadinessPayload(
         "No active physical collection exists. Run re-index first.",
         runtimeConfig,
       ));
-  } else if (!chromaReadable) {
+  } else if (!vectorStoreReadable) {
     blockers.push(makeIssue(
       "COLLECTION_ACTIVE_PHYSICAL_UNREADABLE",
       `Active physical collection ${collection.activePhysicalCollection} is not readable.`,
@@ -164,7 +164,7 @@ export async function buildCollectionReadinessPayload(
     ));
   }
 
-  const retrieveReady = chromaReadable && embeddingModelAvailable;
+  const retrieveReady = vectorStoreReadable && embeddingModelAvailable;
   const queryReady = retrieveReady && chatEnabled && chatModelAvailable;
 
   return {
@@ -173,8 +173,8 @@ export async function buildCollectionReadinessPayload(
     hasActivePhysicalCollection,
     activeVersion: collection.activeVersion ?? null,
     activeJob: activeJob ? { id: activeJob.id, status: activeJob.status } : null,
-    chromaReadable,
-    chromaCount,
+    vectorStoreReadable,
+    vectorStoreChunkCount,
     modelAvailability: {
       embeddingProvider: readEmbedding.provider,
       embeddingModel: readEmbedding.model,

@@ -372,7 +372,7 @@ describe("app foundation", () => {
     assert.equal(typeof body.queryEnabled, "boolean");
     assert.deepEqual(body.dependencies, {
       registry: { ok: true },
-      chroma: { ok: Boolean((body.dependencies as any)?.chroma?.ok) },
+      vectorStore: { ok: Boolean((body.dependencies as any)?.vectorStore?.ok) },
       chat: {
         ok: Boolean((body.dependencies as any)?.chat?.ok),
         configured: Boolean((body.dependencies as any)?.chat?.configured),

@@ -151,6 +151,8 @@ export function createMemoryVectorStoreAdapter(input: { unreachable?: boolean } 
   };
 
   return {
+    type: "memory",
+
     async createCollection(input) {
       refuse();
       ensureCollection(input.name, input.distanceMetric);

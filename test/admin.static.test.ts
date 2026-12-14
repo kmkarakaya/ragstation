@@ -556,7 +556,7 @@ describe("admin panel static contract", () => {
     assert.ok(!js.includes('["l2", "cosine", "ip"]'));
     assert.ok(!js.includes("chunkOverlap must be less than chunkSize."));
     // The dependencies are whatever the server reports.
-    assert.ok(!js.includes('["registry", "chroma", "embedding", "chat"]'));
+    assert.ok(!js.includes('["registry", "vectorStore", "embedding", "chat"]'));
     // A job's steps come from its events; the address names the job and the status filter.
     assert.ok(js.includes("`${API.admin}/jobs/${encodeURIComponent(jobId)}/events`"));
     assert.ok(js.includes('if (parts[0] === "jobs") return { view: "jobs", jobId: parts[1] || null, status: query.get("status") || "all" };'));

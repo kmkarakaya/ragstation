@@ -188,7 +188,7 @@ describe("collection files API", () => {
       tenantId: context.tenantId,
       collectionId: id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -248,7 +248,7 @@ describe("collection files API", () => {
       tenantId: context.tenantId,
       collectionId: id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -285,7 +285,7 @@ describe("collection files API", () => {
         tenantId: context.tenantId,
         collectionId: id,
         version: running.targetVersion,
-        chromaConfiguration: running.targetChromaConfiguration,
+        storeConfiguration: running.targetStoreConfiguration,
       });
       await registry.completeIndexJob(running.id, {
         activePhysicalCollection: running.targetPhysicalCollection,

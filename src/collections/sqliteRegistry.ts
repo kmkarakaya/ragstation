@@ -1638,7 +1638,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     const id = this.createUniqueCollectionId(input.displayName);
     const chromaConfiguration = normalizeChromaCollectionConfiguration(
       input.distanceMetric,
-      input.chromaCollectionConfiguration,
+      input.storeConfiguration,
     );
 
     this.db.prepare(`
@@ -1688,7 +1688,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @embeddingModel,
         @embeddingServiceId,
         @distanceMetric,
-        @chromaCollectionConfigurationJson,
+        @storeConfigurationJson,
         @chunkSize,
         @chunkOverlap,
         @retrievalK,
@@ -1715,7 +1715,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       embeddingModel: input.embeddingModel,
       embeddingServiceId: input.embeddingProvider === "openai-compatible" ? input.embeddingServiceId ?? null : null,
       distanceMetric: input.distanceMetric,
-      chromaCollectionConfigurationJson: JSON.stringify(chromaConfiguration),
+      storeConfigurationJson: JSON.stringify(chromaConfiguration),
       chunkSize: input.chunkSize,
       chunkOverlap: input.chunkOverlap,
       retrievalK: input.retrievalK,
@@ -1772,14 +1772,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     addPatch("embeddingModel", "embedding_model", patch.embeddingModel, updates, values);
     addNullablePatch("embeddingServiceId", "embedding_service_id", patch.embeddingServiceId, updates, values);
     addPatch("distanceMetric", "distance_metric", patch.distanceMetric, updates, values);
-    if (patch.chromaCollectionConfiguration !== undefined || patch.distanceMetric !== undefined) {
+    if (patch.storeConfiguration !== undefined || patch.distanceMetric !== undefined) {
       const nextDistanceMetric = patch.distanceMetric ?? existing.distanceMetric;
       const nextChromaConfiguration = normalizeChromaCollectionConfiguration(
         nextDistanceMetric,
-        patch.chromaCollectionConfiguration ?? existing.chromaCollectionConfiguration,
+        patch.storeConfiguration ?? existing.storeConfiguration,
       );
-      updates.push("chroma_collection_configuration_json = @chromaCollectionConfigurationJson");
-      values.chromaCollectionConfigurationJson = JSON.stringify(nextChromaConfiguration);
+      updates.push("chroma_collection_configuration_json = @storeConfigurationJson");
+      values.storeConfigurationJson = JSON.stringify(nextChromaConfiguration);
     }
     addPatch("chunkSize", "chunk_size", patch.chunkSize, updates, values);
     addPatch("chunkOverlap", "chunk_overlap", patch.chunkOverlap, updates, values);
@@ -1869,9 +1869,9 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       const nowDate = new Date();
       const now = nowDate.toISOString();
       const version = input.targetVersion ?? this.createUniqueVersionString(context.tenantId, collectionId, nowDate);
-      const targetChromaConfiguration = normalizeChromaCollectionConfiguration(
+      const targetStoreConfiguration = normalizeChromaCollectionConfiguration(
         collection.distance_metric,
-        input.targetChromaConfiguration ?? JSON.parse(
+        input.targetStoreConfiguration ?? JSON.parse(
           collection.chroma_collection_configuration_json,
         ) as Record<string, unknown>,
       );
@@ -1889,7 +1889,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: collection.embedding_provider,
         targetEmbeddingModel: collection.embedding_model,
         targetEmbeddingServiceId: normalizeEmbeddingServiceId(collection.embedding_provider, collection.embedding_service_id) ?? undefined,
-        targetChromaConfiguration,
+        targetStoreConfiguration,
         requestedMode: input.mode ?? "auto",
         mode: null,
         fullReason: null,
@@ -1929,7 +1929,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           @targetEmbeddingProvider,
           @targetEmbeddingModel,
           @targetEmbeddingServiceId,
-          @targetChromaConfigurationJson,
+          @targetStoreConfigurationJson,
           @requestedMode,
           @requestedBy,
           @lockToken,
@@ -1946,7 +1946,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: job.targetEmbeddingProvider,
         targetEmbeddingModel: job.targetEmbeddingModel,
         targetEmbeddingServiceId: job.targetEmbeddingServiceId ?? null,
-        targetChromaConfigurationJson: JSON.stringify(job.targetChromaConfiguration),
+        targetStoreConfigurationJson: JSON.stringify(job.targetStoreConfiguration),
         requestedMode: job.requestedMode,
         requestedBy: job.requestedBy,
         lockToken: job.lockToken,
@@ -2584,21 +2584,21 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     tenantId: string;
     collectionId: string;
     version: string;
-    chromaConfiguration: Record<string, unknown>;
+    storeConfiguration: Record<string, unknown>;
   }): Promise<PhysicalCollectionRecord> {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO physical_collections (
         name, tenant_id, collection_id, version, status, chroma_configuration_json, created_at
       ) VALUES (
-        @name, @tenantId, @collectionId, @version, 'building', @chromaConfigurationJson, @now
+        @name, @tenantId, @collectionId, @version, 'building', @storeConfigurationJson, @now
       )
     `).run({
       name: input.name,
       tenantId: input.tenantId,
       collectionId: input.collectionId,
       version: input.version,
-      chromaConfigurationJson: JSON.stringify(input.chromaConfiguration),
+      storeConfigurationJson: JSON.stringify(input.storeConfiguration),
       now
     });
 
@@ -2972,7 +2972,7 @@ function mapCollectionRow(row: CollectionRow): RagCollection {
     embeddingProvider: row.embedding_provider,
     embeddingModel: row.embedding_model,
     distanceMetric: row.distance_metric,
-    chromaCollectionConfiguration: JSON.parse(row.chroma_collection_configuration_json) as Record<string, unknown>,
+    storeConfiguration: JSON.parse(row.chroma_collection_configuration_json) as Record<string, unknown>,
     chunkSize: row.chunk_size,
     chunkOverlap: row.chunk_overlap,
     retrievalK: row.retrieval_k,
@@ -3096,7 +3096,7 @@ function mapIndexJobRow(row: IndexJobRow): IndexJob {
     targetEmbeddingProvider: row.target_embedding_provider,
     targetEmbeddingModel: row.target_embedding_model,
     targetEmbeddingServiceId: row.target_embedding_service_id ?? undefined,
-    targetChromaConfiguration: JSON.parse(row.target_chroma_configuration_json) as Record<string, unknown>,
+    targetStoreConfiguration: JSON.parse(row.target_chroma_configuration_json) as Record<string, unknown>,
     startedAt: row.started_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
     error: row.error ?? undefined,
@@ -3154,7 +3154,7 @@ function mapPhysicalCollectionRow(row: PhysicalCollectionRow): PhysicalCollectio
     collectionId: row.collection_id,
     version: row.version,
     status: row.status,
-    chromaConfiguration: JSON.parse(row.chroma_configuration_json) as Record<string, unknown>,
+    storeConfiguration: JSON.parse(row.chroma_configuration_json) as Record<string, unknown>,
     indexedFileCount: row.indexed_file_count ?? undefined,
     documentCount: row.document_count ?? undefined,
     chunkCount: row.chunk_count ?? undefined,

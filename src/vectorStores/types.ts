@@ -163,6 +163,12 @@ export type IndexReader = {
  */
 export type VectorStoreAdapter = {
   /**
+   * The kind of database this adapter talks to (`"chroma"`, `"memory"`, …). Each adapter sets it, so what
+   * `GET /ready` reports as `dependencies.vectorStore.type` is the store actually in use and never a constant of
+   * the route.
+   */
+  readonly type: string;
+  /**
    * Creates a physical collection with the given distance metric, and the collection's own database configuration
    * when it has one: what the database needs beyond the metric (the settings of its distance index, for example).
    * The shape belongs to the adapter that receives it; nothing here names a database.

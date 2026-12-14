@@ -581,7 +581,7 @@ export function vectorStoreErrorToRagQueryError(
   if (isCollectionNotFoundError(error)) {
     const name = error instanceof CollectionNotFoundError ? error.collectionName : input.collectionName;
     if (input.stage === "readability") {
-      return new RagQueryError("COLLECTION_NOT_FOUND", `Chroma collection not found: ${name}`, 404);
+      return new RagQueryError("COLLECTION_NOT_FOUND", `Collection not found in the vector store: ${name}`, 404);
     }
     return new RagQueryError(
       "COLLECTION_STORAGE_INCONSISTENT",
@@ -602,7 +602,7 @@ export function vectorStoreErrorToRagQueryError(
   if (input.stage === "readability" && isTimeoutOrAbortError(error)) {
     return new RagQueryError(
       "COLLECTION_STORAGE_INCONSISTENT",
-      `Chroma collection readability check timed out or was aborted for ${input.collectionName}.`,
+      `The readability check of collection ${input.collectionName} in the vector store timed out or was aborted.`,
       503,
       { physicalCollection: input.collectionName },
     );

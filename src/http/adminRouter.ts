@@ -119,7 +119,7 @@ type JobQueueInfo = { queuePosition: number | null; jobsAhead: number | null; ma
 export function changedCollectionFields(before: RagCollection, after: RagCollection): string[] {
   const fields: Array<keyof RagCollection> = [
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
-    "distanceMetric", "chromaCollectionConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
+    "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
     "neighbourPassages", "neighbourWindow",
   ];
@@ -1495,7 +1495,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           throw new HttpError(
             503,
             "COLLECTION_STORAGE_INCONSISTENT",
-            `The document could not be removed from the search index, so it was not deleted. Check that Chroma is running and try again. (${reason})`,
+            `The document could not be removed from the search index, so it was not deleted. Check that the vector store is running and try again. (${reason})`,
             { physicalCollection: collection.activePhysicalCollection },
           );
         }

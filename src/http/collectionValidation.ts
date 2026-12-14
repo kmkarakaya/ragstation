@@ -483,8 +483,8 @@ export async function validateCollectionDraft(
   if (chromaResult) {
     if (!chromaResult.ok) {
       blockers.push(makeIssue(
-        "CHROMA_UNREACHABLE",
-        `Chroma is not reachable at ${runtimeConfig.chromaUrl}. ${chromaResult.error ?? ""}`.trim(),
+        "VECTOR_STORE_UNREACHABLE",
+        `The vector store is not reachable at ${runtimeConfig.chromaUrl}. ${chromaResult.error ?? ""}`.trim(),
         runtimeConfig,
       ));
     }

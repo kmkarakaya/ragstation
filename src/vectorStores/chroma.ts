@@ -329,6 +329,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
   const client = new ChromaClient(chromaClientParams(runtimeConfig));
 
   return {
+    type: "chroma",
+
     async createCollection(input) {
       const chromaConfiguration = normalizeChromaCollectionConfiguration({
         distanceMetric: input.distanceMetric,

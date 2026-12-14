@@ -190,9 +190,9 @@ export async function buildPhysicalCollection(input: {
       model: collection.embeddingModel,
       ...(collection.embeddingServiceId ? { serviceId: collection.embeddingServiceId } : {}),
     };
-  // The job's own Chroma configuration (fixed when the job was created) decides the metric, so the physical
+  // The job's own store configuration (fixed when the job was created) decides the metric, so the physical
   // collection and the snapshot agree even if the collection's metric is edited while the job waits.
-  const distanceMetric = distanceMetricOf(collection.chromaCollectionConfiguration) ?? collection.distanceMetric;
+  const distanceMetric = distanceMetricOf(collection.storeConfiguration) ?? collection.distanceMetric;
   const indexSettings: IndexBuildSettings = {
     chunkSize: collection.chunkSize,
     chunkOverlap: collection.chunkOverlap,
@@ -234,7 +234,7 @@ export async function buildPhysicalCollection(input: {
         phaseCount: JOB_PHASE_COUNT,
       },
     });
-    const chromaConfiguration = collection.chromaCollectionConfiguration ?? {
+    const storeConfiguration = collection.storeConfiguration ?? {
       hnsw: {
         space: distanceMetric,
       },
@@ -244,7 +244,7 @@ export async function buildPhysicalCollection(input: {
       name: targetPhysicalCollection,
       distanceMetric,
       // The collection's own database configuration (its Chroma `hnsw` settings); the adapter knows its shape.
-      storeConfiguration: chromaConfiguration,
+      storeConfiguration,
     });
     // An index without chunks still has a keyword index (the table exists from the start).
     deps.keywordIndex?.createTable(targetPhysicalCollection);
