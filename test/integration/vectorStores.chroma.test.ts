@@ -51,18 +51,19 @@ describe("vectorStores.chroma", () => {
     }
   });
 
-  it("writes the metadata shape the @langchain/community Chroma class wrote, byte for byte", async () => {
-    // The trap of the change: indexes written by today's code must be read without a re-index, so what lands in
-    // Chroma must not change. The community class (node_modules/@langchain/community/dist/vectorstores/chroma.js,
-    // addVectors) stored `{...metadata, locFrom, locTo}` (from metadata.loc.lines) and dropped `loc`; this writes
-    // the same chunk through the community class and through ours and compares the raw stored metadata.
-    const { Chroma: CommunityChroma } = await import("@langchain/community/vectorstores/chroma");
+  it("writes and reads the metadata the @langchain/community Chroma class wrote, as fixed expected data", async () => {
+    // The trap of the change: indexes written by the community class must still be read without a re-index, so what
+    // lands in Chroma and what a search gives back may not change. The community package is gone, so its behaviour
+    // is fixed here as expected data, taken from node_modules/@langchain/community/dist/vectorstores/chroma.js:
+    //   addVectors (lines 210-224): `{...metadata, ...locFrom !== void 0 && {locFrom}, ...locTo !== void 0 && {locTo}}`
+    //     from `metadata.loc.lines`, and `if (newMetadata.loc) delete newMetadata.loc;` — the lines go in flat.
+    //   similaritySearchVectorWithScore (lines 272-283): `if (metadata.locFrom && metadata.locTo)` puts
+    //     `loc: {lines: {from, to}}` back and deletes the flat keys — so a `0`, being falsy, stays flat.
     const adapter = createChromaVectorStoreAdapter(config);
     const dummyEmbeddings = {
       embedDocuments: async (texts: string[]) => texts.map(() => [0]),
       embedQuery: async () => [0],
     } as unknown as EmbeddingsInterface;
-    const communityName = `rag_default_wire-community-${randomBytes(4).toString("hex")}`;
     const oursName = `rag_default_wire-ours-${randomBytes(4).toString("hex")}`;
     const documents = [
       new Document({
@@ -92,33 +93,17 @@ describe("vectorStores.chroma", () => {
     ];
     const ids = documents.map((document) => document.id!);
 
-    await adapter.createCollection({ name: communityName, distanceMetric: "l2" });
     await adapter.createCollection({ name: oursName, distanceMetric: "l2" });
     const client = new ChromaClient(chromaClientParams(config));
     try {
-      const communityStore = new CommunityChroma(dummyEmbeddings, {
-        collectionName: communityName,
-        clientParams: chromaClientParams(config),
-      });
-      await communityStore.addVectors([[1, 2], [1, 2]], documents, { ids });
       await adapter.vectorStore(oursName, dummyEmbeddings).addVectors([[1, 2], [1, 2]], documents, { ids });
 
-      const rawStoredOf = async (name: string) => {
-        const collection = await client.getCollection({ name });
-        // With `ids` the client answers with flat lists, one entry per found id.
-        const result = await collection.get({ ids, include: ["documents" as any, "metadatas" as any, "embeddings" as any] });
-        return {
-          ids: result.ids,
-          documents: result.documents,
-          metadatas: result.metadatas,
-          embeddings: result.embeddings,
-        };
-      };
-      const communityStored = await rawStoredOf(communityName);
-      const oursStored = await rawStoredOf(oursName);
+      const collection = await client.getCollection({ name: oursName });
+      // With `ids` the client answers with flat lists, one entry per found id.
+      const stored = await collection.get({ ids, include: ["documents" as any, "metadatas" as any, "embeddings" as any] });
 
-      // The flat loc keys, and no `loc`: exactly the community class's mapping.
-      assert.deepEqual(oursStored.metadatas, [
+      // The flat loc keys, and no `loc`: what the community class stored.
+      assert.deepEqual(stored.metadatas, [
         {
           sourcePath: "/data/a.txt",
           sourceType: "txt",
@@ -137,27 +122,45 @@ describe("vectorStores.chroma", () => {
           locTo: 0,
         },
       ]);
-      assert.deepEqual(oursStored, communityStored, "our write must equal the community Chroma class's write");
-      assert.equal(oursStored.ids.length, 2);
-      assert.deepEqual(oursStored.documents, ["chunk text", "first line"]);
-      // Chroma stores vectors as float32; both writes must round-trip to the same numbers.
-      assert.deepEqual(oursStored.embeddings, communityStored.embeddings);
+      assert.equal(stored.ids.length, 2);
+      assert.deepEqual(stored.documents, ["chunk text", "first line"]);
+      // Chroma stores vectors as float32: the write round-trips.
+      assert.deepEqual(stored.embeddings, [[1, 2], [1, 2]]);
 
-      // And a search reads the stored metadata back the way the community class returned it, chunk for chunk.
-      const readBack = async (store: { similaritySearchVectorWithScore: (query: number[], k: number) => Promise<[Document, number][]> }) => {
-        const results = await store.similaritySearchVectorWithScore([1, 2], 2);
-        return results.map(([document]) => ({ id: document.id, pageContent: document.pageContent, metadata: document.metadata }));
-      };
-      assert.deepEqual(
-        await readBack(adapter.vectorStore(oursName, dummyEmbeddings)),
-        await readBack(communityStore),
-        "our read must equal the community Chroma class's read",
-      );
-      const [[searched]] = await adapter.vectorStore(oursName, dummyEmbeddings).similaritySearchVectorWithScore([1, 2], 2);
-      assert.deepEqual(searched.metadata.loc, { lines: { from: 3, to: 5 } });
-      assert.equal("locFrom" in searched.metadata, false);
+      // And a search gives the documents back the way the community class returned them: `loc` rebuilt from the flat
+      // keys when both are truthy, and the flat keys kept when one of them is a falsy `0`. Keyed by id, because the
+      // two chunks have the same vector and the order of equal distances is not part of the contract.
+      const results = await adapter.vectorStore(oursName, dummyEmbeddings).similaritySearchVectorWithScore([1, 2], 2);
+      const readBack = results
+        .map(([document]) => ({ id: document.id, pageContent: document.pageContent, metadata: document.metadata }))
+        .sort((left, right) => String(left.id).localeCompare(String(right.id)));
+      assert.deepEqual(readBack, [
+        {
+          id: "wire-0",
+          pageContent: "first line",
+          metadata: {
+            sourcePath: "/data/a.txt",
+            sourceType: "txt",
+            documentId: "doc-wire",
+            chunkIndex: 0,
+            locFrom: 0,
+            locTo: 0,
+          },
+        },
+        {
+          id: "wire-1",
+          pageContent: "chunk text",
+          metadata: {
+            sourcePath: "/data/a.txt",
+            sourceType: "txt",
+            documentId: "doc-wire",
+            chunkIndex: 4,
+            section: "Intro",
+            loc: { lines: { from: 3, to: 5 } },
+          },
+        },
+      ]);
     } finally {
-      await adapter.deleteCollection({ name: communityName });
       await adapter.deleteCollection({ name: oursName });
     }
   });
