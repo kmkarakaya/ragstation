@@ -1,3 +1,4 @@
+/// <reference path="../../types/word-extractor.d.ts" />
 import fs from "node:fs/promises";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
