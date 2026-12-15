@@ -63,7 +63,7 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
 
 - **API first.** Every feature is in the API (`/v1`) first, documented in `docs/openapi.yaml`. The admin panel is only a client of that API: it reads capabilities, settings, limits and allowed values from it and keeps no copies of its own.
 - **LangChain first.** RAGStation reaches external systems through LangChain's standard classes: vector store (`VectorStore`), embeddings (`Embeddings`), chat model, rerankers (`BaseDocumentCompressor`), retrievers (`BaseRetriever`) and document readers (`BaseDocumentLoader`). This is what lets one component be swapped for another later.
-  - Use a package LangChain maintains. `@langchain/community` is sunset: add no new uses of it.
+  - Use a package LangChain maintains. `@langchain/community` is sunset and is not installed: do not add it back.
   - When LangChain's ready-made class does not fit, write your own class on the same LangChain base class, and write the reason in `docs/architecture.md`.
   - When LangChain offers no operation at all (for example creating a collection in the vector database), the provider's own client may be used, but only inside that provider's one adapter file, never spread through the code.
 - **No provider lock-in.** Embedding and chat services are any OpenAI-compatible API that an admin adds in the panel. No code for one embedding or chat provider's own API (for example Ollama's). The built-in embedding model and reranker run inside RAGStation and need no outside service after their one-time download.

@@ -21,13 +21,13 @@ The decisions that decide what fits; [CONTRIBUTING.md](CONTRIBUTING.md#design-pr
 
 - **Product**: retrieval first (`/query` and the chat model are optional, their limits stated honestly); one server = one organisation; no conversation history; nothing machine-specific (no absolute paths in the registry, no tests against a particular LLM server).
 - **API first**: a feature lands in `/v1` and `docs/openapi.yaml` before the panel uses it; the panel takes capabilities, settings and allowed values from the API and keeps no copies.
-- **LangChain first**: external systems are reached through LangChain base classes (`VectorStore`, `Embeddings`, chat models, `BaseDocumentCompressor`, `BaseRetriever`, `BaseDocumentLoader`), from packages LangChain maintains; no new `@langchain/community` imports (sunset). A class of our own extends the LangChain base class and its reason goes in `docs/architecture.md`. Provider-SDK calls for what LangChain does not offer stay in that provider's single adapter file.
+- **LangChain first**: external systems are reached through LangChain base classes (`VectorStore`, `Embeddings`, chat models, `BaseDocumentCompressor`, `BaseRetriever`, `BaseDocumentLoader`), from packages LangChain maintains; `@langchain/community` is sunset and is not installed. A class of our own extends the LangChain base class and its reason goes in `docs/architecture.md` (the file readers in `src/ingestion/readers/` are of that kind: `BaseDocumentLoader` over `pdf-parse`, `word-extractor`, mammoth and the rest). Provider-SDK calls for what LangChain does not offer stay in that provider's single adapter file.
 - **No provider lock-in**: embedding and chat services are OpenAI-compatible services added in the panel; no code for one provider's own API; the built-in models run in-process and need no outside service after their one-time download.
 - **Settings**: `.env` is the machine only (see Config & secrets), never keys; everything else is a panel setting that applies at once, without a restart; no config file, no setup wizard, no onboarding script (first admin via the setup code); the panel never writes `.env` or controls Docker.
 - **One command to run**: `docker compose up -d` gives a working server with the sample collection.
 - **Security**: sign-in always on; access key required by default; no arbitrary server paths.
 
-Known gaps today (being fixed, do not copy them): the PDF and DOCX readers use `@langchain/community` loaders (`src/ingestion/formats.ts`).
+Known gaps today (being fixed, do not copy them): none recorded; a gap found goes on this line until it is fixed.
 
 ## Run / build / test
 

@@ -4,6 +4,10 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
+## Unreleased
+
+- **For contributors: the PDF and DOC readers are ours; `@langchain/community` is gone from the project.** Reading a `.pdf` used the `PDFLoader` and a `.doc` the `DocxLoader` of `@langchain/community`, a package LangChain has sunset and which blocked a dependency update (its peer range on `better-sqlite3`). Both are now classes of our own on LangChain's `BaseDocumentLoader`, in `src/ingestion/readers/pdf.ts` and `src/ingestion/readers/doc.ts`, over the same parsers the community loaders used underneath (`pdf-parse` v2 and `word-extractor`). What the ingestion pipeline gets from a file does not change: the documents and the chunks of every PDF and `.doc` file of this repository are byte-identical before and after, so **no collection needs a re-index**; the index format's package fingerprint loses one entry, so the next index job of a collection rebuilds it once, into the same chunks. Details: [docs/architecture.md](docs/architecture.md#55-indexing-layer).
+
 ## 0.11.0 (2026-12-14)
 
 **Breaking for API clients: the names that said "Chroma" are neutral.** RAGStation will run more than one vector database, one per server, so every name a client or a panel user reads now says "vector store". **There are no aliases**: the old names stop at this release. **To do after updating:** rename the fields, codes and check names your code reads, from the table below. Nothing on the server changes: the same Chroma keeps running, the machine variable `RAG_CHROMA_URL` and the Docker service `chroma` stay, the stored index configuration keeps its shape (`{ "hnsw": { "space": ... } }`), and no collection needs a re-index.
