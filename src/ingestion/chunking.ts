@@ -19,7 +19,6 @@ export const INDEX_FORMAT_VERSION = 4;
 export const CHUNK_SHAPING_PACKAGES = [
   "@langchain/textsplitters",
   "@langchain/classic",
-  "@langchain/community",
   "pdf-parse",
   "mammoth",
   "word-extractor",

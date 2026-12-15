@@ -51,14 +51,14 @@ describe("vectorStores.chroma", () => {
     }
   });
 
-  it("writes and reads the metadata the @langchain/community Chroma class wrote, as fixed expected data", async () => {
-    // The trap of the change: indexes written by the community class must still be read without a re-index, so what
-    // lands in Chroma and what a search gives back may not change. The community package is gone, so its behaviour
-    // is fixed here as expected data, taken from node_modules/@langchain/community/dist/vectorstores/chroma.js:
-    //   addVectors (lines 210-224): `{...metadata, ...locFrom !== void 0 && {locFrom}, ...locTo !== void 0 && {locTo}}`
-    //     from `metadata.loc.lines`, and `if (newMetadata.loc) delete newMetadata.loc;` — the lines go in flat.
-    //   similaritySearchVectorWithScore (lines 272-283): `if (metadata.locFrom && metadata.locTo)` puts
-    //     `loc: {lines: {from, to}}` back and deletes the flat keys — so a `0`, being falsy, stays flat.
+  it("writes and reads the metadata the community Chroma class wrote, as fixed expected data", async () => {
+    // The trap of the change: indexes written by LangChain's community Chroma class (sunset, removed with this
+    // change) must still be read without a re-index, so what lands in Chroma and what a search gives back may not
+    // change. That class is gone, so its behaviour is fixed here as expected data, copied from its dist:
+    //   addVectors: `{...metadata, ...locFrom !== void 0 && {locFrom}, ...locTo !== void 0 && {locTo}}` from
+    //     `metadata.loc.lines`, and `if (newMetadata.loc) delete newMetadata.loc;` — the lines go in flat.
+    //   similaritySearchVectorWithScore: `if (metadata.locFrom && metadata.locTo)` puts `loc: {lines: {from, to}}`
+    //     back and deletes the flat keys — so a `0`, being falsy, stays flat.
     const adapter = createChromaVectorStoreAdapter(config);
     const dummyEmbeddings = {
       embedDocuments: async (texts: string[]) => texts.map(() => [0]),

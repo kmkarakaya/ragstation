@@ -160,9 +160,9 @@ async function chromaCall<T>(input: {
 }
 
 /**
- * RAGStation's Chroma `VectorStore`, over the official `chromadb` client (the sunset `Chroma` class of
- * `@langchain/community` is replaced; issue #44). It writes and searches exactly as that class did, so indexes
- * written before this change are read without a re-index:
+ * RAGStation's Chroma `VectorStore`, over the official `chromadb` client (LangChain's sunset community `Chroma`
+ * class is replaced; issue #44). It writes and searches exactly as that class did, so indexes written before this
+ * change are read without a re-index:
  *
  * - `addVectors` upserts `{ids, embeddings, metadatas, documents}`; a metadata `loc.lines.from/to` is stored as
  *   the flat `locFrom`/`locTo` (Chroma metadata is flat), `loc` itself is not stored.

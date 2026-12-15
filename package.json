@@ -24,7 +24,6 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "@langchain/classic": "^1.0.64",
-    "@langchain/community": "^1.1.29",
     "@langchain/core": "^1.0.0",
     "@langchain/openai": "^1.8.2",
     "@langchain/textsplitters": "^1.0.0",
@@ -59,12 +58,6 @@
     "yaml": "^2.9.1"
   },
   "overrides": {
-    "@langchain/community": {
-      "@huggingface/transformers": "$@huggingface/transformers"
-    },
-    "@browserbasehq/stagehand": {
-      "zod": "$zod"
-    },
     "openai": {
       "zod": "$zod"
     }
