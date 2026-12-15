@@ -1,7 +1,7 @@
 import type { Document } from "@langchain/core/documents";
-import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import { readTextFile } from "./readers/text.js";
 import { readPdf } from "./readers/pdf.js";
+import { readDoc } from "./readers/doc.js";
 import { readHtml } from "./readers/html.js";
 import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
@@ -54,9 +54,6 @@ export type FileFormat = {
   read(filePath: string): Promise<FileReadResult>;
 };
 
-const viaLoader = (load: (filePath: string) => { load(): Promise<Document[]> }) =>
-  async (filePath: string): Promise<FileReadResult> => ({ documents: await load(filePath).load() });
-
 export const FILE_FORMATS: readonly FileFormat[] = [
   {
     extension: ".txt",
@@ -90,7 +87,7 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     label: "Word 97-2003 document",
     locations: [],
     chunking: "text",
-    read: viaLoader((filePath) => new DocxLoader(filePath, { type: "doc" })),
+    read: readDoc,
   },
   {
     extension: ".docx",
