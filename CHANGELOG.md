@@ -4,8 +4,11 @@ What each release changed. The Docker image `ghcr.io/kmkarakaya/ragstation:lates
 
 Before 1.0, a release may change the API or settings in ways that need action; its notes then say what to do (for example re-index a collection).
 
-## Unreleased
+## 0.11.1 (2026-12-15)
 
+Maintenance only: nothing to do after updating, and no collection needs a re-index.
+
+- **Dependencies updated.** TypeScript 7 (the compiler only; the compiled server is the same), `better-sqlite3` 13 (the registry and keyword index driver; it now ships its prebuilt binaries itself), and a group of minor and patch updates.
 - **For contributors: the PDF and DOC readers are ours; `@langchain/community` is gone from the project.** Reading a `.pdf` used the `PDFLoader` and a `.doc` the `DocxLoader` of `@langchain/community`, a package LangChain has sunset and which blocked a dependency update (its peer range on `better-sqlite3`). Both are now classes of our own on LangChain's `BaseDocumentLoader`, in `src/ingestion/readers/pdf.ts` and `src/ingestion/readers/doc.ts`, over the same parsers the community loaders used underneath (`pdf-parse` v2 and `word-extractor`). What the ingestion pipeline gets from a file does not change: the documents and the chunks of the PDF files tried (the eval corpus and local test files) and of a generated `.doc` file are byte-identical before and after, and `npm run eval` gives the same numbers, so **no collection needs a re-index**; the index format's package fingerprint loses one entry, so the next index job of a collection rebuilds it once, into the same chunks. Details: [docs/architecture.md](docs/architecture.md#55-indexing-layer).
 
 ## 0.11.0 (2026-12-14)
