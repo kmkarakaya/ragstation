@@ -1,7 +1,7 @@
 import type { Document } from "@langchain/core/documents";
-import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import { readTextFile } from "./readers/text.js";
+import { readPdf } from "./readers/pdf.js";
 import { readHtml } from "./readers/html.js";
 import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
@@ -82,7 +82,7 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     chunking: "text",
     joinPages: true,
     joinHyphenatedLineBreaks: true,
-    read: viaLoader((filePath) => new PDFLoader(filePath)),
+    read: readPdf,
   },
   {
     extension: ".doc",
