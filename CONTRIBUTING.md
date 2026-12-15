@@ -17,6 +17,7 @@ Small fixes can go straight to a pull request: a typo, a docs fix, a clear bug w
 
 For these changes, open an issue first and wait for a yes from the maintainer:
 
+- a feature from the [roadmap](docs/roadmap.md): agree on its design in the issue before you write code
 - a new dependency, service, database or provider
 - a change to Docker or `docker-compose.yml`
 - a change to sign-in, roles or other auth code
