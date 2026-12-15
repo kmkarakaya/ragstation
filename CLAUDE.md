@@ -27,8 +27,6 @@ The decisions that decide what fits; [CONTRIBUTING.md](CONTRIBUTING.md#design-pr
 - **One command to run**: `docker compose up -d` gives a working server with the sample collection.
 - **Security**: sign-in always on; access key required by default; no arbitrary server paths.
 
-Known gaps today (being fixed, do not copy them): none recorded; a gap found goes on this line until it is fixed.
-
 ## Run / build / test
 
 All-in-one: `docker compose up -d` (backend + Chroma 1.5.9). The compose file pulls the prebuilt `ghcr.io/kmkarakaya/ragstation` image, tag `latest` (published by [.github/workflows/ci.yml](.github/workflows/ci.yml) after the tests pass: `latest` on a release tag, `edge` on main) and works on its own without a clone; `docker compose up -d --build` builds the working copy. `./data` and `./models` are mounted; on the very first start the server prints a one-time admin setup code (`docker compose logs backend`) and a "Sample documents" collection is created, the files of `data/sample` (image: `/app/samples`) are copied into its folder and it is indexed. See [Dockerfile](Dockerfile), which sets `ONNXRUNTIME_NODE_INSTALL=skip`, prunes non-Linux onnxruntime binaries and must stay glibc-based. Local dev prereqs: Node >= 22.9 and `docker compose up -d chroma`; nothing else for embeddings (Ollama only if you add it as an embedding or chat service in the panel). Machine settings go in an optional `.env` (copy `.env.example`); `npm run dev` / `start` / `index` / `admin:reset-password` read it (`--env-file-if-exists=.env`).
