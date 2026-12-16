@@ -40,6 +40,7 @@ Contributors have opened pull requests for these; they are being reviewed.
 ### Documents
 
 - **Tables and headings in PDFs.** A PDF is read as the text of its pages today. Planned: tables read as groups of rows, like CSV and XLSX, and headings kept as `section`, like DOCX and HTML. A change in how files become chunks, so collections will show that a re-index improves them.
+- **Search images by what they show.** The built-in embedding model (EmbeddingGemma 2) also embeds images; RAGStation downloads and uses only its text part today. With its image encoder, photos, charts and diagrams that contain no text could be found by meaning ("the photo of the red car"). This adds to OCR, it does not replace it: an image vector gives no text, so keyword search, snippets, the reranker and the chat model in `/query` get nothing from it, and it works only with an embedding model that takes images. Design not agreed yet.
 - **File names from older Windows tools.** Some Windows command-line tools send file names in the Windows code page instead of UTF-8, so non-English letters arrive broken. These names will be refused with a clear message, or converted.
 
 ### Admin panel
