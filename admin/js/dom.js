@@ -412,6 +412,8 @@ export const VALIDATION_FIELD_LABELS = {
     keywordWeight: "Keyword weight",
     neighbourPassages: "Neighbouring passages",
     neighbourWindow: "Chunks on each side",
+    ocr: "OCR",
+    ocrLanguages: "OCR languages",
     embeddingProvider: "Embedding provider",
     embeddingModel: "Embedding model",
     embeddingServiceId: "Embedding service",

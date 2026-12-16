@@ -127,21 +127,24 @@ describe("retrieveSources", () => {
   it("returns the location fields a chunk carries, only when valid, and labels them for the LLM", async () => {
     const runtimeConfig = { ...config, retrievalDistanceThreshold: 1 };
     const vectorStoreAdapter = fakeVectorStoreAdapter({
-      count: 3,
+      count: 4,
       search: [
         [{ metadata: { documentId: "p", sourcePath: "data/h.pdf", sourceType: "pdf", pageNumber: 2, pageEnd: 3 }, pageContent: "pdf" }, 0.1],
         [{ metadata: { documentId: "x", sourcePath: "data/o.xlsx", sourceType: "xlsx", sheet: "Offices", rowStart: 2, rowEnd: 21, section: "  " }, pageContent: "xlsx" }, 0.2],
         // Invalid values (a page 0, an end page before the start, text pages) are dropped, not passed through.
         [{ metadata: { documentId: "t", sourcePath: "data/n.txt", sourceType: "text", pageNumber: 0, pageEnd: "4", slideNumber: 1.5 }, pageContent: "txt" }, 0.3],
+        [{ metadata: { documentId: "s", sourcePath: "data/scan.png", sourceType: "image", ocr: true, ocrConfidence: 63 }, pageContent: "scan" }, 0.4],
       ] as any,
     });
 
     const result = await retrieveSources("question", { collectionName: "c", ...EMBEDDING, runtimeConfig, vectorStoreAdapter });
-    const [pdf, xlsx, txt] = result.sources;
+    const [pdf, xlsx, txt, scan] = result.sources;
     assert.equal(pdf.pageNumber, 2);
     assert.equal(pdf.pageEnd, 3);
     assert.deepEqual([xlsx.sheet, xlsx.rowStart, xlsx.rowEnd, "section" in xlsx], ["Offices", 2, 21, false]);
     assert.equal("pageNumber" in txt || "pageEnd" in txt || "slideNumber" in txt, false);
+    assert.equal(scan.ocr, true);
+    assert.equal(scan.ocrConfidence, 63);
 
     const prompt = buildSystemPrompt(result.sources);
     assert.match(prompt, /Source 1 \| file=data\/h\.pdf \| location=pages 2-3\n/);

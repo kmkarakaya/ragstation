@@ -237,6 +237,24 @@ describe("sqlite collection registry", () => {
     assert.equal((await registry.getVisibleCollection(context, neighbourCreated.id))?.neighbourWindow, 2);
   });
 
+  it("stores and normalizes OCR settings, with null resetting the languages", async () => {
+    const created = await registry.createCollection(context, {
+      ...collectionInput,
+      displayName: "OCR",
+      ocr: true,
+      ocrLanguages: ["TUR", "eng", "tur"],
+    });
+    assert.equal(created.ocr, true);
+    assert.deepEqual(created.ocrLanguages, ["eng", "tur"]);
+    assert.deepEqual((await registry.getVisibleCollection(context, created.id))?.ocrLanguages, ["eng", "tur"]);
+
+    const reset = await registry.updateCollection(context, created.id, { ocrLanguages: null });
+    assert.deepEqual(reset.ocrLanguages, ["eng"]);
+    const off = await registry.updateCollection(context, created.id, { ocr: false, ocrLanguages: ["tur"] });
+    assert.equal(off.ocr, false);
+    assert.deepEqual(off.ocrLanguages, ["tur"], "the choice is kept while OCR is off");
+  });
+
   it("stores a collection's source folder on create and update, null for uploads", async () => {
     const uploads = await registry.createCollection(context, collectionInput);
     assert.equal(uploads.sourceFolder, null);
@@ -363,7 +381,7 @@ describe("sqlite collection registry", () => {
   });
 
   it("writes the collection's source folder into the index snapshot when a job completes", async () => {
-    const collection = await registry.createCollection(context, { ...collectionInput, sourceFolder: "team/docs" });
+    const collection = await registry.createCollection(context, { ...collectionInput, sourceFolder: "team/docs", ocr: true, ocrLanguages: ["tur"] });
     const queued = await registry.beginIndexJob(context, collection.id);
     const running = await registry.markIndexJobRunning(queued.id);
     await registry.createPhysicalCollectionRecord({
@@ -382,6 +400,8 @@ describe("sqlite collection registry", () => {
 
     const ready = await registry.getVisibleCollection(context, collection.id);
     assert.equal(ready?.indexState?.activeSnapshot?.sourceFolder, "team/docs");
+    assert.equal(ready?.indexState?.activeSnapshot?.ocr, true);
+    assert.deepEqual(ready?.indexState?.activeSnapshot?.ocrLanguages, ["tur"]);
     assert.equal(ready?.indexState?.status, "synced");
 
     const moved = await registry.updateCollection(context, collection.id, { sourceFolder: "elsewhere" });

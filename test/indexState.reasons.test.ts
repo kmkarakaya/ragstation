@@ -67,4 +67,23 @@ describe("indexState.reasons", () => {
     // An old snapshot has no sourceFolder; an uploads collection is in sync with it.
     assert.equal(buildCollectionIndexState({ ...collection, sourceFolder: null }, snapshot(), 2).status, "synced");
   });
+
+  it("names OCR and its languages as changed index settings, but ignores inactive languages", () => {
+    const ocrOn = buildCollectionIndexState({ ...collection, ocr: true, ocrLanguages: ["eng"] }, snapshot(), 2);
+    assert.deepEqual(ocrOn.changedFields, ["ocr", "ocrLanguages"]);
+
+    const languages = buildCollectionIndexState(
+      { ...collection, ocr: true, ocrLanguages: ["tur"] },
+      snapshot({ ocr: true, ocrLanguages: ["eng"] }),
+      2,
+    );
+    assert.deepEqual(languages.changedFields, ["ocrLanguages"]);
+
+    const inactive = buildCollectionIndexState(
+      { ...collection, ocr: false, ocrLanguages: ["tur"] },
+      snapshot({ ocr: false, ocrLanguages: ["eng"] }),
+      2,
+    );
+    assert.equal(inactive.status, "synced");
+  });
 });

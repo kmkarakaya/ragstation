@@ -50,7 +50,9 @@ Example response:
     "retrievalK": 5,
     "retrievalDistanceThreshold": 1.2,
     "hybridSearch": true,
-    "neighbourPassages": true
+    "neighbourPassages": true,
+    "ocr": false,
+    "ocrLanguages": ["eng"]
   },
   "modelDefaults": {
     "embeddingProvider": "builtin",
@@ -83,9 +85,10 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "checkForUpdates": true
   },
   "uploads": {
-    "extensions": [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
+    "extensions": [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
     "formats": [
       { "extension": ".pdf", "label": "PDF document", "locations": ["pageNumber", "pageEnd"] },
+      { "extension": ".png", "label": "PNG image", "locations": [] },
       { "extension": ".pptx", "label": "PowerPoint presentation", "locations": ["slideNumber", "section"] },
       { "extension": ".xlsx", "label": "Excel workbook", "locations": ["sheet", "rowStart", "rowEnd"] }
     ],
@@ -114,6 +117,11 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "minWindow": 1,
     "maxWindow": 3
   },
+  "ocr": {
+    "defaultLanguages": ["eng"],
+    "maxLanguages": 5,
+    "languages": ["eng", "tur", "..."]
+  },
   "sourceFolders": { "configured": true },
   "builtinThreads": 6
 }
@@ -126,6 +134,7 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
 - `reranking` gives the limits of `rerankCandidates`. The rerankers a collection can choose are in [`GET /v1/admin/models`](#get-v1adminmodels) (`rerankModels`), because they change while a client is open. See [Reranking](#reranking).
 - `hybridSearch` gives the limits of `keywordWeight`, for forms. See [Hybrid search](#hybrid-search).
 - `neighbourPassages` gives the limits of `neighbourWindow`, for forms. See [Neighbouring passages](#neighbouring-passages).
+- `ocr` gives the default languages, the maximum count and every supported tesseract.js-data language code, for the OCR fields of a collection. See [OCR](#ocr).
 - `sourceFolders.configured` is `true` when the machine setting `RAG_SOURCE_FOLDERS_DIR` is set (see [configuration](./configuration.md)): collections can then read a [server folder](#server-folders). A create form hides the folder choice when it is `false`.
 - `builtinThreads` is the built-in model's CPU threads (the effective number; a machine setting, `RAG_EMBEDDING_BUILTIN_THREADS`, see [configuration](./configuration.md)). The server-wide limits (queue wait, index jobs at once, requests per minute, ...) and the public API settings are in [`GET /v1/admin/settings`](#server-settings), not here.
 - `servicePresets` are starting points for `POST /v1/admin/embedding-services` and `POST /v1/admin/chat-services` (`kinds` says which fit). Their URLs assume the backend runs in Docker and the service on the same computer; outside Docker use `localhost`.
@@ -393,6 +402,7 @@ Optional:
 - `rerankModel`, `rerankCandidates`, `rerankMinScore` (see [Reranking](#reranking))
 - `hybridSearch`, `keywordWeight` (see [Hybrid search](#hybrid-search))
 - `neighbourPassages`, `neighbourWindow` (see [Neighbouring passages](#neighbouring-passages))
+- `ocr`, `ocrLanguages` (see [OCR](#ocr))
 - `embeddingProvider`: `builtin` or `openai-compatible`
 - `embeddingServiceId`: `openai-compatible` only; the id of one of the tenant's embedding services
 - `embeddingModel`
@@ -447,6 +457,7 @@ Reindex-bound fields:
 - `embeddingModel`
 - `embeddingServiceId`
 - `sourceFolder` (see [Server folders](#server-folders))
+- `ocr`, `ocrLanguages` (see [OCR](#ocr); `ocrLanguages` only while OCR is on)
 
 If any reindex-bound field changes, the backend persists the configuration but expects a reindex before the indexed snapshot fully matches the desired settings.
 
@@ -491,6 +502,21 @@ A collection can also return each passage found together with the chunks around 
 
 - Switching neighbouring passages on or off, or changing `neighbourWindow`, never needs a re-index. `neighbourWindow` can be set while they are off; it is kept.
 - How it works, how the context limit interacts with it and what the response carries: [user_api_endpoints.md](./user_api_endpoints.md#neighbouring-passages).
+
+## OCR
+
+A collection can OCR scanned PDF pages and image files while indexing. A PDF is read page by page: pages that already have a usable text layer keep it, and pages with no or almost no text are rendered and read with Tesseract (tesseract.js, running inside RAGStation). PNG and JPEG files are indexed as one OCR'd document each. OCR is CPU work and much slower than reading a text layer; several languages make it slower still. Both fields are optional on create and `PATCH` and are reindex-bound:
+
+| Field | Meaning |
+| --- | --- |
+| `ocr` | `true` or `false`. Left out on create = `false` (also `GET /v1/admin/config/defaults` `collectionDefaults.ocr`). Collections that existed before OCR have `false` until it is switched on. |
+| `ocrLanguages` | 1-5 tesseract.js-data language codes, for example `["tur", "eng"]`. On create, `null` or omitted = `["eng"]` (the default in `GET /v1/admin/server-info` `ocr`); on `PATCH`, omitted leaves them unchanged and `null` resets them to the default. The server lower-cases them, removes duplicates and sorts them. Unknown codes are `400 INVALID_REQUEST_BODY`. |
+
+- Changing `ocr`, or changing `ocrLanguages` while OCR is on, makes the next re-index a full rebuild (`fullReason: "ocr_changed"`). This is necessary because unchanged files would otherwise be copied without their scanned pages ever being read (or with OCR text of another language). Changing languages while OCR is off is kept but does not by itself require a re-index; they are used when OCR is switched on.
+- The language data is downloaded once per language into the OCR cache under the model cache (`models/ocr` by default), never embedded in the Docker image. If the download or the OCR engine cannot start, the file is skipped with the clear error in `FILE_SKIPPED`. A page that times out, cannot be rendered or exceeds the per-file OCR page limit does not fail the file: the job reports `FILE_WARNING` with `FILE_OCR_INCOMPLETE`; low-confidence text is still indexed and reported as `FILE_OCR_LOW_CONFIDENCE`. Because an incremental re-index copies unchanged files, use a full re-index to try partly OCR'd files again after a transient failure.
+- Limits, so that one file cannot hold OCR or the server's memory: 30 s to recognize a page and 30 s to render it (a render cannot be stopped midway, so a page whose render takes longer ends that file's OCR, and the later pages are named in `FILE_OCR_INCOMPLETE`), at most 100 pages and 15 minutes of OCR per file (the pages after either limit are named in `FILE_OCR_INCOMPLETE`), a page rendered at 1600 pixels wide and at most 8 million pixels (a very tall or thin page is rendered narrower), and an image of at most 40 million pixels (width x height, read from the file's header before it is decoded). An image file that is not a readable PNG or JPEG gives `FILE_OCR_INCOMPLETE`.
+- With OCR off, PNG and JPEG files are not read at all (only `FILE_HAS_NO_TEXT` with a hint to turn OCR on), so a server folder full of photos costs no indexing time. They still count as supported files: after this release a folder collection whose folder holds images sees its folder change once and is re-indexed by the folder check.
+- OCR does not make every scan searchable perfectly. Use a text-layer PDF when you have one; OCR text can contain mistakes, especially in small print, tables, handwriting and noisy scans.
 
 ## Live Read Model vs Desired Model
 
@@ -791,7 +817,7 @@ Notes:
 **Changes record values, never secrets.** Update rows say what changed and from what to what; lists, objects and secrets are never written as values:
 
 - `settings_update`: `details.changedSettings` (the keys) and `details.changes` (`{ key: { from, to } }`, effective values; a reset records the default; a value saved unchanged is not listed).
-- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`). `description` and `systemPrompt` are only listed as changed; no `sourceFolder` values.
+- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`, `ocr`, `ocrLanguages`). `ocrLanguages` is written as one bounded comma-separated value, not as a list. `description` and `systemPrompt` are only listed as changed; no `sourceFolder` values.
 - `embedding_service_update` and `chat_service_update`: `changedFields` and `changes` for `displayName`, `baseUrl` (without user, password, query or fragment) and `maxParallelRequests`. The API key is only listed as `changed` or `removed`.
 - `chat_settings_update`: `changedFields` and from/to of `{ serviceId, model }`. `chat_system_prompt_update`: only that it changed.
 
@@ -920,7 +946,7 @@ Optional body (no body, or `{}`, means `"auto"`):
 ```
 
 - `"auto"` (default): **incremental re-index** when possible. Files whose bytes did not change since the active index (same path and SHA-256) are not parsed, chunked or embedded again: their chunks are copied with their stored vectors from the active index into the new index version. Changed and new files are read and embedded as usual; deleted files are left out. Blue/green is unchanged: the new version only becomes active when the job succeeds.
-- Copying is only safe when nothing that turns a file into chunks and vectors changed, so the job rebuilds everything instead, and says why in `fullReason`, when: there is no active index (`no_active_index`), its settings are unknown (`snapshot_missing`), it was built with another loader/chunker version or other versions of the packages that read and split files (`format_version_changed`, see `formatFingerprint` in the index snapshot; indexes built before incremental re-index are rebuilt fully once), the embedding provider, model or service changed, or the service now points at another URL (`embedding_changed`), `chunkSize` or `chunkOverlap` changed (`chunk_settings_changed`), `distanceMetric` changed (`distance_metric_changed`), the active index could not be read (`active_index_unreadable`), or it listed fewer chunks than it holds (`active_index_incomplete`). A file is also re-read (not copied) when its stored chunks have a gap in their order. The listing of the active index reads ids and metadata only; texts and vectors are read per write slice by id. When a slice cannot be read (or a stored chunk has no vector), those chunks are embedded instead (event `CHUNK_COPY_FALLBACK`), with the text taken from the stored chunk or, if that is missing too, from the unchanged file read again.
+- Copying is only safe when nothing that turns a file into chunks and vectors changed, so the job rebuilds everything instead, and says why in `fullReason`, when: there is no active index (`no_active_index`), its settings are unknown (`snapshot_missing`), it was built with another loader/chunker version or other versions of the packages that read and split files (`format_version_changed`, see `formatFingerprint` in the index snapshot; indexes built before incremental re-index are rebuilt fully once), the embedding provider, model or service changed, or the service now points at another URL (`embedding_changed`), `chunkSize` or `chunkOverlap` changed (`chunk_settings_changed`), `distanceMetric` changed (`distance_metric_changed`), OCR or its languages changed (`ocr_changed`), the active index could not be read (`active_index_unreadable`), or it listed fewer chunks than it holds (`active_index_incomplete`). A file is also re-read (not copied) when its stored chunks have a gap in their order. The listing of the active index reads ids and metadata only; texts and vectors are read per write slice by id. When a slice cannot be read (or a stored chunk has no vector), those chunks are embedded instead (event `CHUNK_COPY_FALLBACK`), with the text taken from the stored chunk or, if that is missing too, from the unchanged file read again.
 - `"full"`: always read and embed every file (`fullReason: "requested"`).
 - The result is the same as a full re-index: the same chunk ids, texts, metadata (`chunkIndex`, `collectionVersion` and `physicalCollection` are set for the new version) and vectors, and the same file, document and chunk counts.
 - An unknown `mode` or any other field returns `400 INVALID_REQUEST_BODY`.
@@ -946,7 +972,7 @@ Notes:
 - Before queueing, the backend runs the same cheap embedding preflight as create on the collection's saved `embeddingProvider` / `embeddingModel` (the job builds with that pair). It never downloads or embeds: a built-in model only has to be in the catalog (if it is not downloaded yet, the job downloads it once before embedding), and an `openai-compatible` model is checked with a free `GET /models` on the collection's embedding service. On failure no job starts: `422 UNAVAILABLE_MODEL`, `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`, or `503 EMBEDDING_PROVIDER_UNREACHABLE`. The chat LLM is never involved in indexing, so a retrieve-only deployment can still index.
 - When the job succeeds, the collection's `activeEmbeddingProvider` / `activeEmbeddingModel` become the job's `targetEmbeddingProvider` / `targetEmbeddingModel`.
 - Reindex is one of the rate-limited operations ([operations.md](./operations.md#limits)).
-- A job of a collection without documents fails with "This collection has no indexable documents. Upload documents (.txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx), then re-index."
+- A job of a collection without documents fails with "This collection has no indexable documents. Upload documents (.txt, .md, .pdf, .png, .jpg, .jpeg, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx), then re-index."
 - A job of a [server folder](#server-folders) collection reads the folder instead: an empty folder fails it with "The server folder of this collection has no indexable documents (.txt, .md, ...)." (the supported extensions); a folder that is gone fails it with the `INVALID_SOURCE_FOLDER` message. Its `SOURCE_ANALYSIS_STARTED` event has `details.sourceFolder` (uploads: `details.sourcePath`). The re-index is also started by the server's periodic folder check (user `system:folder-scan`).
 
 ## Embedding services
@@ -1219,7 +1245,7 @@ Example response (`201 Created`):
     { "name": "notes.md", "sizeBytes": 1520, "replaced": true }
   ],
   "rejected": [
-    { "name": "photo.png", "code": "UNSUPPORTED_FILE", "reason": "Unsupported file type. Supported: .txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx." }
+    { "name": "photo.gif", "code": "UNSUPPORTED_FILE", "reason": "Unsupported file type. Supported: .txt, .md, .pdf, .png, .jpg, .jpeg, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx." }
   ],
   "indexState": { "status": "reindex_required", "reindexRequired": true, "documentsChanged": true, "reasons": ["documents_changed"] }
 }
@@ -1516,7 +1542,7 @@ Notes:
 - `details` contains stage-specific metrics such as parsed document count, chunk count, unsupported file count, and the target physical collection name.
 - **Files that need attention** get their own events during `loading_source`, at most 50 per job (`SOURCE_ANALYSIS_COMPLETED` still counts all of them):
   - `FILE_SKIPPED` (`level: "error"`, `details: { file, reason }`): the file could not be read and is not in the index; the job goes on with the other files.
-  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the file is indexed, but `code` says what to check: `FILE_HAS_NO_TEXT` (no text layer, for example a scanned PDF; nothing of it is searchable) or `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong).
+  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the job continues, but `code` says what to check: `FILE_HAS_NO_TEXT` (no readable text, for example a scanned PDF while OCR is off; nothing of it is searchable), `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong), `FILE_OCR_INCOMPLETE` (some scanned pages or an image could not be OCR'd) or `FILE_OCR_LOW_CONFIDENCE` (the OCR text may contain mistakes).
   - `level` is `info`, `warning` or `error`. `SOURCE_ANALYSIS_COMPLETED` has `details.fileWarningCount` (all warnings, also those beyond 50).
 - Response includes `Cache-Control: no-store`.
 

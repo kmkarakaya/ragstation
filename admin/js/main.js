@@ -263,9 +263,15 @@ export function bindEvents() {
     elements.editHybridSearch?.addEventListener("change", () => {
         elements.editHybridSearch.dataset.touched = "1";
     });
-    // Same for neighbouring passages.
+    // Same for neighbouring passages and OCR.
     elements.editNeighbourPassages?.addEventListener("change", () => {
         elements.editNeighbourPassages.dataset.touched = "1";
+    });
+    elements.editOcr?.addEventListener("change", () => {
+        elements.editOcr.dataset.touched = "1";
+    });
+    elements.editOcrLanguages?.addEventListener("input", () => {
+        elements.editOcrLanguages.dataset.touched = "1";
     });
     elements.btnCreateCollection.addEventListener("click", () => runHeaderAction());
     elements.btnCloseInspector.addEventListener("click", () => void requestCloseInspector());

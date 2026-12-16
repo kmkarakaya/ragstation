@@ -137,6 +137,19 @@ describe("document management model", () => {
     assert.deepEqual(state.changedFields, []);
   });
 
+  it("treats a stored OCR language list outside the current bounds as unknown settings instead of throwing", () => {
+    const malformedSnapshot = {
+      distanceMetric: "l2",
+      chunkSize: 500,
+      chunkOverlap: 200,
+      embeddingProvider: "builtin",
+      embeddingModel: "m",
+      ocr: true,
+      ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"],
+    };
+    assert.equal(parseCollectionIndexSnapshot(malformedSnapshot), null);
+  });
+
   it("a create that names no hybridSearch takes the setting; a named value wins", () => {
     // A create that names no hybridSearch takes the setting; a named value wins; the weight is passed on as given.
     assert.equal(buildCreateCollectionInput({ displayName: "Plain" }, runtimeConfig).hybridSearch, runtimeConfig.collectionDefaults.hybridSearch);
@@ -162,6 +175,42 @@ describe("document management model", () => {
     assert.ok(!result.impact.reindexFields.includes("hybridSearch"));
     assert.ok(!result.impact.reindexFields.includes("keywordWeight"));
     assert.ok(result.impact.reindexFields.includes("chunkSize"));
+  });
+
+  it("defaults OCR off with the default languages, and classifies OCR changes by whether OCR is active", async () => {
+    const input = buildCreateCollectionInput({ displayName: "OCR" }, runtimeConfig);
+    assert.equal(input.ocr, false);
+    assert.deepEqual(input.ocrLanguages, ["eng"]);
+
+    const collection = await createCollection();
+    const offLanguages = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { ocrLanguages: ["tur"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(offLanguages.impact.reindexFields, [], "inactive languages do not shape the index yet");
+
+    const turningOn = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { ocr: true, ocrLanguages: ["tur", "eng"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.ok(turningOn.impact.reindexFields.includes("ocr"));
+    assert.ok(turningOn.impact.reindexFields.includes("ocrLanguages"));
+
+    await registry.updateCollection(context, collection.id, { ocr: true, ocrLanguages: ["eng"] });
+    const activeLanguageChange = await validateCollectionDraft(
+      buildUpdateValidationDraft({ ...collection, ocr: true, ocrLanguages: ["eng"] }, { ocrLanguages: ["tur"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(activeLanguageChange.impact.reindexFields, ["ocrLanguages"]);
   });
 
   it("on create, the neighbouring passages fields are immediate, not reindex", async () => {

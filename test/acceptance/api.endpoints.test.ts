@@ -415,6 +415,8 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(saved.retrievalK, config.collectionDefaults.retrievalK);
     assert.equal(saved.retrievalDistanceThreshold, config.collectionDefaults.retrievalDistanceThreshold);
     assert.equal(saved.distanceMetric, config.collectionDefaults.distanceMetric);
+    assert.equal(saved.ocr, false);
+    assert.deepEqual(saved.ocrLanguages, ["eng"]);
     // No embedding named: the built-in model (no setup needed).
     assert.equal(saved.embeddingProvider, "builtin");
     assert.equal(saved.embeddingModel, builtinEmbeddingModelIds()[0]);
@@ -1796,6 +1798,51 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal((await send("POST", "/v1/admin/collections", { displayName: "Neighbour Bad", embeddingProvider: "builtin", neighbourWindow: 9 })).status, 400);
   });
 
+  it("OCR settings: create normalization, PATCH reset, validation and reindex impact", async () => {
+    const send = (method: string, path: string, body: unknown) => request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const createResponse = await send("POST", "/v1/admin/collections", {
+      displayName: "OCR Settings Collection",
+      embeddingProvider: "builtin",
+      ocr: true,
+      ocrLanguages: ["TUR", "eng", "tur"],
+    });
+    const created = await createResponse.json() as any;
+    assert.equal(createResponse.status, 201);
+    const url = `/v1/admin/collections/${created.collection.id}`;
+    const detail = (await (await request(url)).json() as any).collection;
+    assert.equal(detail.ocr, true);
+    assert.deepEqual(detail.ocrLanguages, ["eng", "tur"]);
+
+    const impact = await (await send("POST", `${url}/validate`, { ocrLanguages: ["fra"] })).json() as any;
+    assert.deepEqual(impact.impact.reindexFields, ["ocrLanguages"]);
+
+    const reset = await send("PATCH", url, { ocrLanguages: null });
+    const resetBody = await reset.json() as any;
+    assert.equal(reset.status, 200);
+    assert.deepEqual(resetBody.collection.ocrLanguages, ["eng"]);
+    const off = await (await send("PATCH", url, { ocr: false, ocrLanguages: ["tur"] })).json() as any;
+    assert.equal(off.collection.ocr, false);
+    assert.deepEqual(off.collection.ocrLanguages, ["tur"]);
+
+    for (const bad of [
+      { ocrLanguages: [] },
+      { ocrLanguages: ["not-a-language"] },
+      { ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"] },
+      { ocr: "yes" },
+    ]) {
+      const response = await send("PATCH", url, bad);
+      assert.equal(response.status, 400);
+      assert.equal(((await response.json()) as any).code, "INVALID_REQUEST_BODY");
+    }
+
+    const publicBody = await (await request(`/v1/rag/collections/${created.collection.id}`, { headers: { "x-tenant-id": "default", "x-user-id": "local-dev" } })).json() as any;
+    assert.equal(publicBody.collection.ocr, undefined);
+  });
+
   it("hybrid search: the retrieve and query handlers get the collection's hybrid settings and the keyword index", async () => {
     const send = (method: string, path: string, body: unknown) => request(path, {
       method,
@@ -1952,6 +1999,8 @@ describe("v1 admin and rag api endpoints", () => {
       retrievalDistanceThreshold: config.collectionDefaults.retrievalDistanceThreshold,
       hybridSearch: true,
       neighbourPassages: true,
+      ocr: false,
+      ocrLanguages: ["eng"],
     });
     // New collections use the built-in model unless they name an embedding service.
     assert.deepEqual(body.modelDefaults, {
@@ -2261,6 +2310,8 @@ describe("v1 admin and rag api endpoints", () => {
           formatVersion: INDEX_FORMAT_VERSION,
           formatFingerprint: "1;pkg@1.0.0",
           embeddingEndpoint: null,
+          ocr: false,
+          ocrLanguages: null,
         },
       });
       const indexed = await registry.getVisibleCollection(preflightCtx, collection.id);

@@ -3,6 +3,7 @@ import { MAX_RETRIEVAL_K } from "../config.js";
 import { KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/limits.js";
 import { NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
 import { EMBEDDING_PROVIDERS } from "../embeddings/models.js";
+import { isOcrLanguage, MAX_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
 import { MAX_SYSTEM_PROMPT_CHARS } from "../systemPrompts.js";
 import {
   builtinRerankModelIds,
@@ -28,6 +29,13 @@ const keywordWeightSchema = z.number().min(KEYWORD_WEIGHT_MIN).max(KEYWORD_WEIGH
 /** Neighbouring passages (query time only): passages on each side of a passage found; null = the default window. */
 const neighbourWindowSchema = z.number().int().min(NEIGHBOUR_WINDOW_MIN).max(NEIGHBOUR_WINDOW_MAX);
 
+/** OCR at indexing time: tesseract.js-data language codes, lower case; null on update = the default list. */
+const ocrLanguagesSchema = z.array(
+  z.string().trim().toLowerCase().refine(isOcrLanguage, {
+    error: () => `ocrLanguages entries must be tesseract.js-data language codes (for example eng or tur; see GET /v1/admin/server-info ocr.languages).`,
+  }),
+).min(1).max(MAX_OCR_LANGUAGES).transform((languages) => normalizeOcrLanguages(languages));
+
 export const collectionCreateSchema = z.strictObject({
   displayName: z.string().trim().min(1),
   description: z.string().optional(),
@@ -50,6 +58,8 @@ export const collectionCreateSchema = z.strictObject({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
+  ocr: z.boolean().optional(),
+  ocrLanguages: ocrLanguagesSchema.nullable().optional(),
 });
 
 export const collectionUpdateSchema = z.strictObject({
@@ -74,4 +84,6 @@ export const collectionUpdateSchema = z.strictObject({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
+  ocr: z.boolean().optional(),
+  ocrLanguages: ocrLanguagesSchema.nullable().optional(),
 });

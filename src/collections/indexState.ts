@@ -1,6 +1,7 @@
 import type { DistanceMetric } from "../config.js";
 import { isEmbeddingProvider, type EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";
+import { DEFAULT_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
 import type { CollectionIndexReason, CollectionIndexSnapshot, CollectionIndexState, RagCollection } from "./types.js";
 
 const INDEX_SNAPSHOT_FIELDS = [
@@ -10,6 +11,8 @@ const INDEX_SNAPSHOT_FIELDS = [
   "embeddingProvider",
   "embeddingModel",
   "embeddingServiceId",
+  "ocr",
+  "ocrLanguages",
   "sourceFolder",
 ] as const satisfies Array<keyof CollectionIndexSnapshot>;
 
@@ -25,7 +28,13 @@ export function normalizeEmbeddingServiceId(provider: EmbeddingProvider, service
 export function buildCollectionIndexSnapshot(collection: Pick<
   RagCollection,
   "distanceMetric" | "chunkSize" | "chunkOverlap" | "embeddingProvider" | "embeddingModel"
-> & { embeddingServiceId?: string | null; sourceFolder?: string | null }): CollectionIndexSnapshot {
+> & {
+  embeddingServiceId?: string | null;
+  sourceFolder?: string | null;
+  ocr?: boolean;
+  ocrLanguages?: readonly string[] | null;
+}): CollectionIndexSnapshot {
+  const ocr = collection.ocr === true;
   return {
     distanceMetric: collection.distanceMetric,
     chunkSize: collection.chunkSize,
@@ -33,6 +42,10 @@ export function buildCollectionIndexSnapshot(collection: Pick<
     embeddingProvider: collection.embeddingProvider,
     embeddingModel: collection.embeddingModel,
     embeddingServiceId: normalizeEmbeddingServiceId(collection.embeddingProvider, collection.embeddingServiceId),
+    // Languages only shape the index while OCR is on. Stored as null when off, so editing them while OCR is off
+    // does not ask for a re-index (they have no effect yet).
+    ocr,
+    ocrLanguages: ocr ? normalizeOcrLanguages(collection.ocrLanguages) : null,
     sourceFolder: collection.sourceFolder ?? null,
   };
 }
@@ -52,6 +65,24 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
     return null;
   }
 
+  if (value.ocr !== undefined && typeof value.ocr !== "boolean") return null;
+  if (value.ocrLanguages !== undefined && value.ocrLanguages !== null) {
+    if (!Array.isArray(value.ocrLanguages) || value.ocrLanguages.some((language) => typeof language !== "string")) {
+      return null;
+    }
+  }
+  const ocr = value.ocr === true;
+  let parsedLanguages: string[];
+  try {
+    // Stored data can come from another version whose language list or bounds differ. Unknown settings must parse
+    // as null (a full rebuild), never as an exception while a collection is merely being read.
+    parsedLanguages = Array.isArray(value.ocrLanguages)
+      ? normalizeOcrLanguages(value.ocrLanguages as string[])
+      : [...DEFAULT_OCR_LANGUAGES];
+  } catch {
+    return null;
+  }
+
   return {
     distanceMetric: value.distanceMetric,
     chunkSize: value.chunkSize,
@@ -64,6 +95,9 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
       value.embeddingProvider,
       typeof value.embeddingServiceId === "string" && value.embeddingServiceId ? value.embeddingServiceId : null,
     ),
+    // Snapshots from before OCR have none: OCR off.
+    ocr,
+    ocrLanguages: ocr ? parsedLanguages : null,
     // Snapshots from before folder collections have none: uploaded documents.
     sourceFolder: typeof value.sourceFolder === "string" && value.sourceFolder ? value.sourceFolder : null,
     // Only indexes built since incremental re-index carry it (older ones are rebuilt fully once).
@@ -79,7 +113,7 @@ export function buildCollectionIndexState(
   collection: Pick<
     RagCollection,
     "distanceMetric" | "chunkSize" | "chunkOverlap" | "embeddingProvider" | "embeddingModel" | "activePhysicalCollection"
-  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null },
+  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null; ocr?: boolean; ocrLanguages?: readonly string[] | null },
   activeSnapshot: CollectionIndexSnapshot | null,
   currentFormatVersion: number = INDEX_FORMAT_VERSION,
 ): CollectionIndexState {
@@ -112,7 +146,10 @@ export function buildCollectionIndexState(
 
   // Every reason is listed; the note explains the first one.
   // An absent value (a snapshot from before folder collections) counts as null (uploaded documents).
-  const changedFields = INDEX_SNAPSHOT_FIELDS.filter((field) => (activeSnapshot[field] ?? null) !== (desiredSnapshot[field] ?? null));
+  const changedFields = INDEX_SNAPSHOT_FIELDS.filter((field) => !sameSnapshotValue(
+    snapshotFieldValue(activeSnapshot, field),
+    snapshotFieldValue(desiredSnapshot, field),
+  ));
   const reasons: CollectionIndexReason[] = [];
   if (changedFields.length > 0) reasons.push("settings_changed");
   if (documentsChanged) reasons.push("documents_changed");
@@ -126,6 +163,21 @@ export function buildCollectionIndexState(
     return state("synced", [], [], "The index matches the saved settings.");
   }
   return state("reindex_required", reasons, changedFields, REASON_NOTES[reasons[0]]);
+}
+
+/** Snapshots from before a field existed carry its meaning of that time: OCR off, uploads for sourceFolder. */
+function snapshotFieldValue(snapshot: CollectionIndexSnapshot, field: keyof CollectionIndexSnapshot): unknown {
+  if (field === "ocr") return snapshot.ocr === true;
+  if (field === "ocrLanguages") {
+    if (snapshot.ocr !== true) return null;
+    return snapshot.ocrLanguages ?? [...DEFAULT_OCR_LANGUAGES];
+  }
+  return snapshot[field] ?? null;
+}
+
+function sameSnapshotValue(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+  return left === right;
 }
 
 const REASON_NOTES: Record<CollectionIndexReason, string> = {

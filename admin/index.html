@@ -978,6 +978,28 @@
                     </section>
 
                     <section class="space-y-3 border-t border-slate-100 pt-4">
+                        <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">OCR</h4>
+                        <p class="text-xs text-slate-500">OCR reads scanned PDF pages and image files (PNG, JPEG) and turns them into searchable text. It runs at indexing time, so changing it or (while OCR is on) its languages applies after a re-index. Language data downloads once on the server.</p>
+                        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div class="md:col-span-2">
+                                <label class="flex items-center gap-2 text-sm text-slate-700" for="editOcr">
+                                    <input type="checkbox" id="editOcr" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                                    OCR scanned pages and images
+                                </label>
+                            </div>
+                            <div class="md:col-span-2">
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="editOcrLanguages">Languages</label>
+                                <input type="text" id="editOcrLanguages" autocomplete="off" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="eng">
+                                <p class="mt-1 text-xs text-slate-500">Comma-separated tesseract.js-data codes, for example <span class="font-mono">eng, tur</span>. Several languages make OCR slower. Emptying the box resets the default.</p>
+                                <details class="mt-1 text-xs text-slate-500">
+                                    <summary class="cursor-pointer font-medium text-indigo-600">Supported language codes</summary>
+                                    <p id="editOcrLanguageList" class="mt-1 break-all-words font-mono">Loading...</p>
+                                </details>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="space-y-3 border-t border-slate-100 pt-4">
                         <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Embedding Model</h4>
                         <p class="text-xs text-slate-500">The model that turns documents and questions into vectors. Changing it later needs a re-index.</p>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

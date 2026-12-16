@@ -84,6 +84,13 @@ export type CollectionIndexSnapshot = {
    * Only compared by the incremental re-index check.
    */
   embeddingEndpoint?: string | null;
+  /**
+   * Whether scanned PDF pages and image files were OCR'd, and the languages used when it was on (null when off).
+   * Absent in older snapshots = OCR off. Changing either one needs a full rebuild: unchanged files cannot be copied,
+   * because their scanned pages were never read (or were read in another language).
+   */
+  ocr?: boolean;
+  ocrLanguages?: string[] | null;
   /** Source folder the index was built from (null = uploaded documents). Absent in older snapshots = null. */
   sourceFolder?: string | null;
 };
@@ -160,6 +167,12 @@ export type RagCollection = {
    */
   neighbourPassages: boolean;
   neighbourWindow: number | null;
+  /**
+   * OCR of scanned PDF pages and image files at indexing time. `ocrLanguages` is the normalized language list
+   * (tesseract.js-data codes such as `eng` and `tur`); it only affects the index while `ocr` is on.
+   */
+  ocr: boolean;
+  ocrLanguages: string[];
   /** Embedding the active index was built with; queries must use it. */
   activeEmbeddingProvider?: EmbeddingProvider;
   activeEmbeddingModel?: string;
@@ -190,6 +203,7 @@ export type FullReindexReason =
   | "embedding_changed"
   | "chunk_settings_changed"
   | "distance_metric_changed"
+  | "ocr_changed"
   | "active_index_unreadable"
   | "active_index_incomplete";
 
@@ -361,6 +375,9 @@ export type CreateCollectionInput = {
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
   neighbourWindow?: number | null;
+  ocr?: boolean;
+  /** OCR languages; absent or null = the default list. The server normalizes them. */
+  ocrLanguages?: string[] | null;
 };
 
 export type UpdateCollectionPatch = {
@@ -390,6 +407,9 @@ export type UpdateCollectionPatch = {
   neighbourPassages?: RagCollection["neighbourPassages"];
   /** null: back to the default window. */
   neighbourWindow?: RagCollection["neighbourWindow"];
+  ocr?: RagCollection["ocr"];
+  /** null: back to the default OCR languages. */
+  ocrLanguages?: RagCollection["ocrLanguages"] | null;
   activeEmbeddingProvider?: RagCollection["activeEmbeddingProvider"] | null;
   activeEmbeddingModel?: RagCollection["activeEmbeddingModel"] | null;
   activeEmbeddingServiceId?: RagCollection["activeEmbeddingServiceId"] | null;
@@ -433,6 +453,9 @@ export type IndexBuildSettings = {
   formatVersion: number;
   formatFingerprint?: string;
   embeddingEndpoint?: string | null;
+  ocr: boolean;
+  /** The normalized languages OCR used; null when OCR was off. */
+  ocrLanguages: string[] | null;
 };
 
 export type PhysicalCollectionRecord = {

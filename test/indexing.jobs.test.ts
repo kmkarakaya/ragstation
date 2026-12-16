@@ -226,6 +226,7 @@ describe("indexing jobs", () => {
         tenantId: "tenant-x",
         hybridSearch: false, keywordWeight: null,
         neighbourPassages: false, neighbourWindow: null,
+        ocr: false, ocrLanguages: ["eng"],
         displayName: "Test",
         status: "indexing",
         sourceFolder: null,

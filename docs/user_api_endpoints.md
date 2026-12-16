@@ -530,9 +530,10 @@ Notes:
   | PPTX | `slideNumber` (slide text and speaker notes), and `section`: the slide's title |
   | Markdown, DOCX, HTML | `section`: the headings above the passage, outermost first, joined with ` > ` (left out under no heading) |
   | CSV, XLSX | `rowStart`, `rowEnd` (1 = the first row after the header row); XLSX also `sheet` |
-  | TXT, DOC | none |
+  | TXT, DOC, PNG, JPEG | none |
 
   `GET /v1/admin/server-info` lists the formats and their location fields (`uploads.formats`). An index built by an earlier version has no location fields until the collection is re-indexed (its `indexState.reasons` then contains `reading_improved`).
+- **OCR provenance.** A passage read by OCR carries `ocr: true` and, when Tesseract reported it, `ocrConfidence` (0-100). In neighbouring-passage context a merged passage has them when any of its chunks came from OCR; the confidence is the lowest it carries.
 - `sources[].sourcePath` of a collection that reads a server folder is relative to the server folders root (for example `hr/policies/leave.pdf`) and never an absolute path of the server; for uploaded documents it is the path under `data/collections/<id>`.
 - `retrieve.embeddingProvider` / `retrieve.embeddingModel` are the effective embedding used for the retrieval request: always the pair the collection's active index was built with, never a default of the server.
 

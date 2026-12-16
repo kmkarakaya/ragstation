@@ -2992,7 +2992,7 @@ components:
         enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
     AdminServerInfoResponse:
       type: object
-      required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders]
+      required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders, ocr]
       properties:
         release:
           type: object
@@ -3070,6 +3070,25 @@ components:
               type: integer
             maxWindow:
               type: integer
+        ocr:
+          type: object
+          description: >-
+            OCR of scanned PDF pages and image files at indexing time: the language codes a collection may choose.
+            Language data is downloaded once into the server's models cache when a collection using it is indexed.
+          required: [defaultLanguages, maxLanguages, languages]
+          properties:
+            defaultLanguages:
+              type: array
+              items:
+                type: string
+              description: Languages a collection gets when ocrLanguages is omitted or null (for example ["eng"]).
+            maxLanguages:
+              type: integer
+            languages:
+              type: array
+              items:
+                type: string
+              description: Supported tesseract.js-data language codes (for example eng and tur).
         builtinThreads:
           type: integer
           description: >-
@@ -3749,7 +3768,7 @@ components:
       enum: [building, failed_build, active, retired, delete_pending, deleted, cleanup_failed]
     CollectionIndexSnapshot:
       type: object
-      required: [distanceMetric, chunkSize, chunkOverlap, embeddingProvider, embeddingModel, embeddingServiceId, sourceFolder]
+      required: [distanceMetric, chunkSize, chunkOverlap, embeddingProvider, embeddingModel, embeddingServiceId, ocr, ocrLanguages, sourceFolder]
       properties:
         distanceMetric:
           $ref: "#/components/schemas/DistanceMetric"
@@ -3766,6 +3785,18 @@ components:
           description: >-
             The embedding service (connection) of an openai-compatible index; null for builtin. Always present.
             A change of it (like provider, model, chunking or metric) makes indexState reindex_required.
+        ocr:
+          type: boolean
+          description: >-
+            Whether scanned PDF pages and image files were OCR'd for this index. A change makes indexState
+            reindex_required and the next re-index rebuilds everything (fullReason ocr_changed).
+        ocrLanguages:
+          type: [array, "null"]
+          items:
+            type: string
+          description: >-
+            The normalized OCR languages of the index (tesseract.js-data codes, sorted); null when ocr is false.
+            A change while OCR is on rebuilds everything. Absent in snapshots from before OCR means ocr false.
         sourceFolder:
           type: [string, "null"]
           description: >-
@@ -3782,7 +3813,8 @@ components:
           description: >-
             formatVersion plus the installed versions of the packages that read and split files (for example
             "1;@langchain/textsplitters@1.0.1;pdf-parse@2.4.5;…"). After a dependency upgrade it differs, and the next
-            re-index rebuilds everything instead of copying chunks. Only compared by the incremental re-index check.
+            re-index rebuilds everything instead of copying chunks. Indexes built with OCR on also carry the
+            tesseract.js version in it. Only compared by the incremental re-index check.
         embeddingEndpoint:
           type: [string, "null"]
           description: >-
@@ -4113,6 +4145,14 @@ components:
           type: integer
           minimum: 1
           description: CSV and XLSX. The last data row of the passage.
+        ocr:
+          type: boolean
+          description: True when the passage's text came from OCR (a scanned PDF page or an image).
+        ocrConfidence:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Tesseract's mean confidence (0-100) when reported. On a merged context passage, the lowest confidence it carries.
     RetrieveRequest:
       type: object
       required: [question]
@@ -4286,6 +4326,10 @@ components:
           $ref: "#/components/schemas/RagSource/properties/pageEnd"
         slideNumber:
           $ref: "#/components/schemas/RagSource/properties/slideNumber"
+        ocr:
+          $ref: "#/components/schemas/RagSource/properties/ocr"
+        ocrConfidence:
+          $ref: "#/components/schemas/RagSource/properties/ocrConfidence"
     NeighbourInfo:
       type: object
       description: >-
@@ -4677,6 +4721,21 @@ components:
           description: >-
             Chunks on each side of a passage found; null = 1 (the default). Out of range is 400 INVALID_REQUEST_BODY.
             Applies at once.
+        ocr:
+          type: boolean
+          description: >-
+            OCR scanned PDF pages and PNG/JPEG image files at indexing time. Create: omitted = false. Reindex-bound;
+            changing it makes the next re-index rebuild everything (fullReason ocr_changed).
+        ocrLanguages:
+          type: [array, "null"]
+          minItems: 1
+          maxItems: 5
+          items:
+            type: string
+          description: >-
+            tesseract.js-data language codes such as eng or tur; lower-cased, duplicates removed and sorted by the
+            server. null or omitted = the default list (server-info ocr.defaultLanguages). It only affects the index
+            while ocr is true; changing it then is reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
         embeddingProvider:
           allOf:
             - $ref: "#/components/schemas/EmbeddingProvider"
@@ -4787,6 +4846,22 @@ components:
           description: >-
             Chunks on each side of a passage found; null = 1 (the default). Out of range is 400 INVALID_REQUEST_BODY.
             Applies at once.
+        ocr:
+          type: boolean
+          description: >-
+            OCR scanned PDF pages and PNG/JPEG image files at indexing time. Omitted leaves it unchanged.
+            Reindex-bound; changing it makes the next re-index rebuild everything (fullReason ocr_changed).
+        ocrLanguages:
+          type: [array, "null"]
+          minItems: 1
+          maxItems: 5
+          items:
+            type: string
+          description: >-
+            tesseract.js-data language codes such as eng or tur; lower-cased, duplicates removed and sorted by the
+            server. Omitted leaves them unchanged; null resets them to the default list
+            (server-info ocr.defaultLanguages). They only affect the index while ocr is true; changing them then is
+            reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
         embeddingProvider:
           allOf:
             - $ref: "#/components/schemas/EmbeddingProvider"
@@ -4854,6 +4929,8 @@ components:
         - retrievalDistanceThreshold
         - hybridSearch
         - neighbourPassages
+        - ocr
+        - ocrLanguages
         - createdBy
         - createdAt
         - updatedAt
@@ -4950,6 +5027,14 @@ components:
           minimum: 1
           maximum: 3
           description: Chunks on each side of a passage found; null = 1 (the default). Applies at once.
+        ocr:
+          type: boolean
+          description: Whether scanned PDF pages and image files are OCR'd at indexing time. Reindex-bound.
+        ocrLanguages:
+          type: array
+          items:
+            type: string
+          description: Normalized OCR languages (tesseract.js-data codes, sorted). Kept while ocr is false, but only used when it is true.
         rerankModelState:
           type: object
           description: Admin routes only, and only when rerankModel is set.
@@ -5079,7 +5164,7 @@ components:
       properties:
         collectionDefaults:
           type: object
-          required: [distanceMetric, chunkSize, chunkOverlap, retrievalK, retrievalDistanceThreshold, hybridSearch, neighbourPassages]
+          required: [distanceMetric, chunkSize, chunkOverlap, retrievalK, retrievalDistanceThreshold, hybridSearch, neighbourPassages, ocr, ocrLanguages]
           properties:
             distanceMetric:
               $ref: "#/components/schemas/DistanceMetric"
@@ -5095,6 +5180,14 @@ components:
               type: boolean
             neighbourPassages:
               type: boolean
+            ocr:
+              type: boolean
+              description: OCR default for a new collection (false).
+            ocrLanguages:
+              type: array
+              items:
+                type: string
+              description: Default OCR languages of a new collection.
         modelDefaults:
           type: object
           description: >-
@@ -6446,6 +6539,7 @@ components:
             - embedding_changed
             - chunk_settings_changed
             - distance_metric_changed
+            - ocr_changed
             - active_index_unreadable
             - active_index_incomplete
             - null
@@ -6697,9 +6791,10 @@ components:
           description: >-
             FILE_SKIPPED: a file could not be read and is not in the index (details: file, reason). FILE_WARNING: a
             file was indexed, but something about it may need attention (details: file, code, message; code is
-            FILE_HAS_NO_TEXT for a file without a text layer, such as a scanned PDF, or FILE_NOT_UTF8 for a text
-            file that is not valid UTF-8). At most 50 of these events per job; SOURCE_ANALYSIS_COMPLETED still
-            counts every unsupported or skipped file.
+            FILE_HAS_NO_TEXT for a file without readable text (for example a scanned PDF while OCR is off),
+            FILE_NOT_UTF8 for a text file that is not valid UTF-8, FILE_OCR_INCOMPLETE when some scanned pages or an
+            image could not be OCR'd, or FILE_OCR_LOW_CONFIDENCE when OCR text may contain mistakes). At most 50 of
+            these events per job; SOURCE_ANALYSIS_COMPLETED still counts every unsupported or skipped file.
         level:
           type: string
           enum: [info, warning, error]

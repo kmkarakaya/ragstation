@@ -12,7 +12,9 @@
  *
  * Usage: npm run eval -- [--chunk-size N] [--chunk-overlap N] [--k N] [--threshold X] [--corpus DIR] [--questions FILE]
  *        [--no-titles] [--no-dedupe] [--embedding-model ID] [--rerank] [--rerank-model ID] [--candidates N] [--min-score X]
- *        [--hybrid] [--keyword-weight N] [--neighbours N]
+ *        [--hybrid] [--keyword-weight N] [--neighbours N] [--no-ocr] [--ocr-languages eng,tur]
+ * --no-ocr       read scanned pages and images as a collection with OCR off does (they contribute no chunks).
+ * --ocr-languages  comma-separated tesseract.js-data codes; default eng,tur because the corpus has English and Turkish scans.
  * --neighbours N  also report whether the expected text is in the context /query builds: the passages found plus N
  *                 chunks on each side (1-3), joined as buildNeighbourContext does. Does not change the search.
  * --hybrid        hybrid search as the server does it: the vector candidates are fused with a BM25 keyword search (an
@@ -40,6 +42,7 @@ import { loadRerankModelWithTransformers } from "../src/reranking/builtinReranke
 import { builtinRerankModelIds, DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CANDIDATES, getBuiltinRerankModelSpec } from "../src/reranking/models.js";
 import { loadFileDocuments, sourceTypeForExtension } from "../src/ingestion/pipeline.js";
 import { matchesExpectedFile } from "./evalSource.js";
+import { normalizeOcrLanguages } from "../src/ocr/settings.js";
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is embedded for a chunk, exactly as the indexer does it (buildPhysicalCollection.ts): the chunk text, and
@@ -181,6 +184,8 @@ async function main(): Promise<void> {
       "embedding-model": { type: "string" },
       candidates: { type: "string" },
       "min-score": { type: "string" },
+      "no-ocr": { type: "boolean" },
+      "ocr-languages": { type: "string" },
     },
   });
   const number = (name: string, fallback: number): number => {
@@ -222,6 +227,10 @@ async function main(): Promise<void> {
   if (keywordWeight < KEYWORD_WEIGHT_MIN || keywordWeight > KEYWORD_WEIGHT_MAX) {
     throw new Error(`--keyword-weight must be between ${KEYWORD_WEIGHT_MIN} and ${KEYWORD_WEIGHT_MAX}, got ${keywordWeight}.`);
   }
+  const ocrLanguages = normalizeOcrLanguages((values["ocr-languages"] ?? "eng,tur").split(","));
+  const ocr = values["no-ocr"] === true
+    ? undefined
+    : { languages: ocrLanguages, cacheDir: path.join(config.embedding.cacheDir, "ocr") };
   const corpusDir = path.resolve(values.corpus ?? "test/eval/corpus");
   const questionsFile = path.resolve(values.questions ?? "test/eval/questions.json");
   const questions = JSON.parse(fs.readFileSync(questionsFile, "utf8")) as Question[];
@@ -244,7 +253,7 @@ async function main(): Promise<void> {
     }
     try {
       const filePath = path.join(corpusDir, file);
-      const { documents, warnings } = await loadFileDocuments({ filePath, extension, sourceType });
+      const { documents, warnings } = await loadFileDocuments({ filePath, extension, sourceType, ocr });
       for (const warning of warnings) console.log(`  warning ${file}: ${warning.code} ${warning.message}`);
       const chunks = await splitDocumentsInProcess(documents, { chunkSize, chunkOverlap });
       loadedTextByFile.set(file, documents.map((d) => normalise(d.pageContent)));
@@ -272,6 +281,7 @@ async function main(): Promise<void> {
     threads: config.embedding.builtinThreads,
   });
   console.log(`Corpus: ${fileNames.length} files, ${chunkRecords.length} chunks (chunkSize ${chunkSize}, overlap ${chunkOverlap}); model ${embeddingModel}; k ${k}, threshold ${threshold}`
+    + `; OCR ${ocr ? ocr.languages.join("+") : "off"}`
     + (hybrid ? `; hybrid on, keyword weight ${keywordWeight}` : "")
     + (rerank ? `; rerank ${rerankModel}, ${rerankCandidates} candidates, min score ${minScore ?? "none"}` : ""));
   // In process (no worker): the eval runs one request at a time.

@@ -115,6 +115,17 @@ describe("buildNeighbourContext", () => {
     assert.equal(built.blocks[0]!.pageEnd, 4);
   });
 
+  it("marks a merged block as OCR when any of its chunks came from OCR, with the lowest confidence", () => {
+    const built = buildNeighbourContext({
+      found: [src("a", 5, "a5", { ocr: true, ocrConfidence: 91 })],
+      neighbours: [src("a", 6, "a6", { ocr: true, ocrConfidence: 68 })],
+      window: 1,
+      remainingChars: null,
+    });
+    assert.equal(built.blocks[0]!.ocr, true);
+    assert.equal(built.blocks[0]!.ocrConfidence, 68);
+  });
+
   it("reports the chunk range of the block that holds each found passage", () => {
     const built = buildNeighbourContext({
       found: [src("a", 41, "found 41")],

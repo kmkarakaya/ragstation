@@ -31,7 +31,7 @@ describe("vectorStores.memory", () => {
     // node:test answers the runner in its own protocol instead of printing TAP, which is what this test reads.
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    const result = spawnSync(process.execPath, ["--import", "tsx", "--eval", script], {
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--test-reporter=tap", "--eval", script], {
       cwd: repositoryRoot, encoding: "utf8", env,
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);

@@ -5,6 +5,8 @@ import { auditUrl, auditValue } from "../src/observability/auditChanges.js";
 import { auditSafeText, createAuditThrottle, takeLayered } from "../src/observability/auditThrottle.js";
 import { parseTrustProxy } from "../src/config.js";
 import { createRequestContext, type RequestContext } from "../src/http/requestContext.js";
+import { collectionFieldChanges } from "../src/http/adminRouter.js";
+import type { RagCollection } from "../src/collections/types.js";
 import express from "express";
 import { createOperationalHttpLogger, requestSourceFields, type OperationalLogEvent } from "../src/observability/logger.js";
 
@@ -217,6 +219,15 @@ describe("old and new values in audit rows", () => {
     assert.deepEqual([auditValue(3), auditValue(false), auditValue(undefined), auditValue(null)], [3, false, null, null]);
     assert.equal(auditValue(["https://a.example"]), "changed");
     assert.equal(auditValue({ apiKey: "secret" }), "changed");
+  });
+
+  it("writes OCR languages as one bounded scalar value, not as a list", () => {
+    const before = { ocr: false, ocrLanguages: ["eng"] } as RagCollection;
+    const after = { ocr: true, ocrLanguages: ["eng", "tur"] } as RagCollection;
+    assert.deepEqual(collectionFieldChanges(before, after), {
+      ocr: { from: false, to: true },
+      ocrLanguages: { from: "eng", to: "eng, tur" },
+    });
   });
 
   it("keeps a service address without credentials, query or fragment", () => {

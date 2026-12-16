@@ -15,6 +15,7 @@ import { describeFileFormats } from "../src/ingestion/formats.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { applyLocalModels } from "../src/localModels/catalog.js";
 import type { LocalModelRecord } from "../src/localModels/types.js";
+import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../src/ocr/settings.js";
 
 const stubJobRunner = { start: () => {}, abort: () => false, drain: async () => {}, shutdown: async () => {} } as unknown as IndexJobRunner;
 const packageVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -92,7 +93,7 @@ describe("server facts for API clients", () => {
     // Pinned to the contract (docs/user_api_endpoints.md, "where a passage is in its file"), not to the code.
     const locations = Object.fromEntries(body.uploads.formats.map((format: any) => [format.extension, format.locations]));
     assert.deepEqual(locations, {
-      ".txt": [], ".md": ["section"], ".pdf": ["pageNumber", "pageEnd"], ".doc": [], ".docx": ["section"],
+      ".txt": [], ".md": ["section"], ".pdf": ["pageNumber", "pageEnd"], ".png": [], ".jpg": [], ".jpeg": [], ".doc": [], ".docx": ["section"],
       ".pptx": ["slideNumber", "section"], ".html": ["section"], ".htm": ["section"],
       ".csv": ["rowStart", "rowEnd"], ".xlsx": ["sheet", "rowStart", "rowEnd"],
     });
@@ -113,6 +114,8 @@ describe("server facts for API clients", () => {
     });
     assert.deepEqual(body.hybridSearch, { defaultKeywordWeight: 1, minKeywordWeight: 0.1, maxKeywordWeight: 10 });
     assert.deepEqual(body.neighbourPassages, { defaultWindow: 1, minWindow: 1, maxWindow: 3 });
+    assert.deepEqual(body.ocr, { defaultLanguages: DEFAULT_OCR_LANGUAGES, maxLanguages: MAX_OCR_LANGUAGES, languages: OCR_LANGUAGE_CODES });
+    assert.ok(body.ocr.languages.includes("tur"));
     assert.match(body.generation.note, /LLM server/);
     assert.match(body.generation.note, /maxParallelRequests/);
     const ollama = body.servicePresets.find((preset: any) => preset.id === "ollama");

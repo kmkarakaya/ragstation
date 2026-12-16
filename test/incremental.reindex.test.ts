@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { buildKeywordQuery, SqliteKeywordIndex, type KeywordIndex } from "../src/keywordIndex/index.js";
-import type { Document } from "@langchain/core/documents";
+import { Document } from "@langchain/core/documents";
 import { buildPhysicalCollection } from "../src/indexing/buildPhysicalCollection.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint } from "../src/indexing/incremental.js";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
@@ -34,6 +34,8 @@ const same = {
   chunkOverlap: 20,
   distanceMetric: "l2" as const,
   formatFingerprint: indexFormatFingerprint(),
+  ocr: false,
+  ocrLanguages: null,
 };
 
 describe("decideIndexMode", () => {
@@ -58,6 +60,18 @@ describe("decideIndexMode", () => {
       [{ ...same, chunkSize: 300 }, "chunk_settings_changed"],
       [{ ...same, chunkOverlap: 0 }, "chunk_settings_changed"],
       [{ ...same, distanceMetric: "cosine" }, "distance_metric_changed"],
+      // OCR settings shape the chunks of scanned files. A snapshot without them means OCR was off.
+      [{ ...same, ocr: true, ocrLanguages: ["eng"] }, "ocr_changed"],
+      [{
+        ...same,
+        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+      }, "ocr_changed"],
+      [{
+        ...same,
+        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+        ocr: true,
+        ocrLanguages: ["tur"],
+      }, "ocr_changed"],
       // A loader or splitter package upgrade, or a snapshot from before the fingerprint.
       [{ ...same, formatFingerprint: `${indexFormatFingerprint()};pdf-parse@99.0.0` }, "format_version_changed"],
       [{ ...same, activeSnapshot: { ...snapshot, formatFingerprint: undefined } }, "format_version_changed"],
@@ -78,6 +92,31 @@ describe("decideIndexMode", () => {
     for (const [input, reason] of cases) {
       assert.deepEqual(decideIndexMode(input), { mode: "full", fullReason: reason }, reason);
     }
+  });
+
+  it("is incremental when OCR settings are effectively unchanged", () => {
+    assert.equal(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+      ocr: true,
+      ocrLanguages: ["ENG"],
+    }).mode, "incremental");
+    // Languages stored while OCR is off do not shape chunks and therefore do not force a rebuild.
+    assert.equal(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: false, ocrLanguages: ["tur"] },
+      ocr: false,
+      ocrLanguages: ["eng"],
+    }).mode, "incremental");
+  });
+
+  it("rebuilds fully when a stored OCR language list cannot be normalized by this version", () => {
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"] },
+      ocr: true,
+      ocrLanguages: ["eng"],
+    }), { mode: "full", fullReason: "ocr_changed" });
   });
 
   it("copies from an openai-compatible index built on the same endpoint", () => {
@@ -197,6 +236,7 @@ const baseCollection = (folder: string): RagCollection => {
   tenantId: "default",
   hybridSearch: false, keywordWeight: null,
   neighbourPassages: false, neighbourWindow: null,
+  ocr: false, ocrLanguages: ["eng"],
   displayName: "Incremental",
   status: "ready",
   sourceFolder: null,
@@ -225,6 +265,8 @@ async function runBuild(input: {
   /** Collects the physical collections the build deletes (a failed build deletes its target). */
   deleted?: string[];
   keywordIndex?: KeywordIndex;
+  /** Overrides the parser, for example to simulate what a reader returns when OCR is enabled. */
+  parser?: typeof inProcessParser;
   /** Makes the vector write fail (the build then fails and cleans up). */
   failWrite?: boolean;
 }) {
@@ -245,7 +287,7 @@ async function runBuild(input: {
       plans.push(plan);
     },
     deps: {
-      parser: inProcessParser,
+      parser: input.parser ?? inProcessParser,
       createCollection: async () => {},
       deleteCollection: async ({ name }: { name: string }) => { deleted.push(name); },
       assertReadable: async () => ({ count: target.records.length }),
@@ -374,7 +416,54 @@ describe("incremental re-index", () => {
       formatVersion: INDEX_FORMAT_VERSION,
       formatFingerprint: indexFormatFingerprint(),
       embeddingEndpoint: null,
+      ocr: false,
+      ocrLanguages: null,
     });
+  });
+
+  it("enabling OCR forces a full rebuild and the scanned text is read instead of copying the unchanged file", async () => {
+    const source = path.join(dir, "ocr-enabled");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "scan.pdf"), "not a real pdf; the parser double simulates its reader");
+    const collection = baseCollection(source);
+    const seenLanguages: Array<readonly string[] | undefined> = [];
+    const parser = {
+      ...inProcessParser,
+      loadFile: async (file: Parameters<typeof inProcessParser.loadFile>[0]) => {
+        seenLanguages.push(file.ocr?.languages);
+        const hash = createHash("sha256").update(await fs.readFile(file.filePath)).digest("hex");
+        return {
+          documents: [new Document({
+            pageContent: file.ocr ? "visible text layer page\nscanned page text" : "visible text layer page",
+            metadata: {
+              chunking: "text",
+              documentId: `file:test:0`,
+              sourcePath: file.filePath,
+              sourceType: file.sourceType,
+              sourceHash: hash,
+            },
+          })],
+          warnings: [],
+        };
+      },
+    };
+
+    const first = await runBuild({ collection, version: "v1", parser });
+    assert.ok(!first.target.records.some((record) => record.document.includes("scanned page text")));
+
+    const ocrCollection = { ...collection, ocr: true, ocrLanguages: ["tur"] };
+    const second = await runBuild({
+      collection: indexedCollection(ocrCollection, "v1"),
+      version: "v2",
+      active: memoryStore(first.target.records),
+      parser,
+    });
+
+    assert.equal(second.result.mode, "full");
+    assert.equal(second.result.fullReason, "ocr_changed");
+    assert.equal(second.result.reusedFileCount, 0);
+    assert.ok(second.target.records.some((record) => record.document.includes("scanned page text")));
+    assert.deepEqual(seenLanguages, [undefined, ["tur"]], "the collection OCR settings reach every parser call");
   });
 
   it("embeds nothing when no file changed", async () => {

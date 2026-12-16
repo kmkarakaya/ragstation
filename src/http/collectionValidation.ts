@@ -16,6 +16,7 @@ import {
 import { describeEmbeddingReadiness } from "../readiness.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
+import { normalizeOcrLanguages, sameOcrLanguages } from "../ocr/settings.js";
 import { recommendedActionFor, unique } from "../readiness.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { HttpError } from "./errors.js";
@@ -68,6 +69,8 @@ export type CollectionValidationDraft = {
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
   neighbourWindow?: number | null;
+  ocr?: boolean;
+  ocrLanguages?: string[] | null;
   changedFields: string[];
   activePhysicalCollection?: string;
   activeVersion?: string;
@@ -112,6 +115,8 @@ const REINDEX_FIELDS = new Set([
   "embeddingModel",
   "embeddingServiceId",
   "sourceFolder",
+  "ocr",
+  "ocrLanguages",
 ]);
 
 const EMBEDDING_FIELDS = new Set([
@@ -138,6 +143,8 @@ const VALIDATION_FIELD_ORDER = [
   "embeddingProvider",
   "embeddingModel",
   "embeddingServiceId",
+  "ocr",
+  "ocrLanguages",
 ];
 
 function buildImpact(draft: CollectionValidationDraft): CollectionValidationImpact {
@@ -207,6 +214,8 @@ export function buildCreateCollectionInput(
     keywordWeight: input.keywordWeight,
     neighbourPassages: input.neighbourPassages ?? runtimeConfig.collectionDefaults.neighbourPassages,
     neighbourWindow: input.neighbourWindow,
+    ocr: input.ocr ?? false,
+    ocrLanguages: normalizeOcrLanguages(input.ocrLanguages),
     distanceMetric: input.distanceMetric ?? runtimeConfig.collectionDefaults.distanceMetric,
     chunkSize: input.chunkSize ?? runtimeConfig.collectionDefaults.chunkSize,
     chunkOverlap: input.chunkOverlap ?? runtimeConfig.collectionDefaults.chunkOverlap,
@@ -241,6 +250,8 @@ export function buildCreateValidationDraft(
     if (field === "keywordWeight") return input.keywordWeight != null;
     if (field === "neighbourPassages") return input.neighbourPassages === true;
     if (field === "neighbourWindow") return input.neighbourWindow != null;
+    if (field === "ocr") return input.ocr === true;
+    if (field === "ocrLanguages") return input.ocr === true;
     return true;
   });
 
@@ -263,6 +274,8 @@ export function buildCreateValidationDraft(
     keywordWeight: input.keywordWeight ?? null,
     neighbourPassages: input.neighbourPassages ?? false,
     neighbourWindow: input.neighbourWindow ?? null,
+    ocr: input.ocr ?? false,
+    ocrLanguages: input.ocr === true ? normalizeOcrLanguages(input.ocrLanguages) : null,
     changedFields,
   };
 }
@@ -290,6 +303,12 @@ function buildChangedFields(collection: RagCollection, patch: UpdateCollectionPa
   if (patch.keywordWeight !== undefined && patch.keywordWeight !== collection.keywordWeight) changed.push("keywordWeight");
   if (patch.neighbourPassages !== undefined && patch.neighbourPassages !== collection.neighbourPassages) changed.push("neighbourPassages");
   if (patch.neighbourWindow !== undefined && patch.neighbourWindow !== collection.neighbourWindow) changed.push("neighbourWindow");
+  if (patch.ocr !== undefined && patch.ocr !== collection.ocr) changed.push("ocr");
+  if (patch.ocrLanguages !== undefined) {
+    const nextLanguages = normalizeOcrLanguages(patch.ocrLanguages);
+    // While OCR is off the languages have no effect on the index (they are kept for when it is switched on).
+    if ((patch.ocr ?? collection.ocr) === true && !sameOcrLanguages(nextLanguages, collection.ocrLanguages)) changed.push("ocrLanguages");
+  }
   pushIfChanged("embeddingProvider", collection.embeddingProvider);
   pushIfChanged("embeddingModel", collection.embeddingModel);
   if (patch.embeddingServiceId !== undefined) {
@@ -346,6 +365,10 @@ export function buildUpdateValidationDraft(
     keywordWeight: patch.keywordWeight !== undefined ? patch.keywordWeight : collection.keywordWeight,
     neighbourPassages: patch.neighbourPassages ?? collection.neighbourPassages,
     neighbourWindow: patch.neighbourWindow !== undefined ? patch.neighbourWindow : collection.neighbourWindow,
+    ocr: patch.ocr ?? collection.ocr,
+    ocrLanguages: (patch.ocr ?? collection.ocr) === true
+      ? normalizeOcrLanguages(patch.ocrLanguages !== undefined ? patch.ocrLanguages : collection.ocrLanguages)
+      : null,
     changedFields,
     activePhysicalCollection: collection.activePhysicalCollection,
     activeVersion: collection.activeVersion,

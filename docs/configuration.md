@@ -14,7 +14,7 @@ There is no config file. Every setting has a default, so a fresh server runs wit
 | `RAG_PORT` | `3010` | HTTP port of the backend |
 | `RAG_REGISTRY_PATH` | `data/registry.sqlite` | SQLite registry: collections, jobs, users, settings, logs |
 | `RAG_CHROMA_URL` | `http://localhost:8000` | Chroma address (`http://chroma:8000` in Docker, set by `docker-compose.yml`) |
-| `RAG_EMBEDDING_CACHE_DIR` | `models` | Where the built-in embedding model is downloaded; the reranker model and the [retrieval models](./admin_api_endpoints.md#retrieval-models) added in the panel are stored here too |
+| `RAG_EMBEDDING_CACHE_DIR` | `models` | Where the built-in embedding model is downloaded; the reranker model, the [retrieval models](./admin_api_endpoints.md#retrieval-models) added in the panel and OCR language data (`models/ocr`) are stored here too |
 | `RAG_EMBEDDING_BUILTIN_THREADS` | `0` | CPU threads of the built-in model; `0` = automatic |
 | `RAG_SAMPLE_COLLECTION` | `true` | `false` skips the "Sample documents" collection on the very first start |
 | `RAG_SOURCE_FOLDERS_DIR` | empty | Root of the server folders a collection can read instead of uploads (folder sources). Empty = the feature is off. Only admins choose a subfolder, and only inside this root; it is read, never written |

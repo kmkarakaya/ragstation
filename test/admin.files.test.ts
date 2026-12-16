@@ -315,12 +315,13 @@ describe("collection files API", () => {
 
     const mixed = await upload(id, [
       { name: "ok.md", content: "fine" },
+      { name: "scan.png", content: "png bytes" },
       { name: "virus.exe", content: "x" },
       { name: ".hidden.md", content: "x" },
     ]);
     assert.equal(mixed.status, 201);
     const mixedBody = await mixed.json() as any;
-    assert.deepEqual(mixedBody.uploaded.map((file: any) => file.name), ["ok.md"]);
+    assert.deepEqual(mixedBody.uploaded.map((file: any) => file.name), ["ok.md", "scan.png"]);
     assert.deepEqual(mixedBody.rejected.map((file: any) => [file.name, file.code]), [
       ["virus.exe", "UNSUPPORTED_FILE"],
       [".hidden.md", "INVALID_FILE_NAME"],
@@ -333,7 +334,7 @@ describe("collection files API", () => {
     const tooLarge = await upload(id, [{ name: "big.txt", content: "x".repeat(2048) }]);
     assert.equal(tooLarge.status, 413);
     assert.equal((await tooLarge.json() as any).code, "FILE_TOO_LARGE");
-    assert.deepEqual((await listFiles(id)).files.map((file: any) => file.name), ["ok.md"]);
+    assert.deepEqual((await listFiles(id)).files.map((file: any) => file.name), ["ok.md", "scan.png"]);
 
     // The limit is read per upload: a changed setting applies without a restart.
     liveConfig.uploadMaxFileSizeBytes = 4096;

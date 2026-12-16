@@ -94,7 +94,7 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
 - Every registry query is scoped to the tenant.
 - `.env` is for machine settings only (see [Design principles](#design-principles)). Do not add environment variables for anything else.
 - An API change updates `docs/openapi.yaml` and the endpoint document (`docs/user_api_endpoints.md` or `docs/admin_api_endpoints.md`).
-- A change to how files are read or chunked bumps `INDEX_FORMAT_VERSION` and needs an `npm run eval` run.
+- A change to how files are read or chunked for the same settings bumps `INDEX_FORMAT_VERSION` and needs an `npm run eval` run. A setting-dependent reading change (OCR, for example) must instead become part of the index snapshot and fingerprint so collections that do not use it are not rebuilt.
 - Every fact has one home in the docs. The table in the "Docs & knowledge graph" section of CLAUDE.md says which document to update for which change.
 
 ## Tests

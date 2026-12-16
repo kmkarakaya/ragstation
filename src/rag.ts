@@ -69,6 +69,9 @@ export type RagSource = SourceLocation & {
    */
   contextChunkStart?: number;
   contextChunkEnd?: number;
+  /** True when the passage's text came from OCR; `ocrConfidence` is Tesseract's mean confidence (0-100) when known. */
+  ocr?: boolean;
+  ocrConfidence?: number;
   content: string;
 };
 
@@ -238,6 +241,9 @@ export type ContextPassage = SourceLocation & {
   documentId?: string;
   chunkStart?: number;
   chunkEnd?: number;
+  /** True when OCR text is part of the passage; confidence is the lowest OCR confidence it carries. */
+  ocr?: boolean;
+  ocrConfidence?: number;
   content: string;
 };
 
@@ -308,6 +314,8 @@ export async function addNeighbouringPassages(input: {
         ...(block.documentId !== undefined ? { documentId: block.documentId } : {}),
         ...(range ? { chunkStart: range.start, chunkEnd: range.end } : {}),
         ...sourceLocation({ ...block }),
+        ...(block.ocr === true ? { ocr: true } : {}),
+        ...(typeof block.ocrConfidence === "number" ? { ocrConfidence: block.ocrConfidence } : {}),
         content: block.content,
       };
     });
@@ -873,6 +881,8 @@ function chunkToSource(doc: Document, runtimeConfig: ResolvedConfig, distanceSco
     ...(keywordRank !== undefined ? { keywordRank } : {}),
     content: doc.pageContent,
     ...sourceLocation(doc.metadata),
+    ...(doc.metadata.ocr === true ? { ocr: true } : {}),
+    ...(typeof doc.metadata.ocrConfidence === "number" ? { ocrConfidence: doc.metadata.ocrConfidence } : {}),
   };
 }
 

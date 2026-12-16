@@ -88,6 +88,7 @@ import { builtinModelRuntimeStates } from "../embeddings/builtin.js";
 import { rerankRuntimeStates } from "../reranking/builtinReranker.js";
 import { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/index.js";
 import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
+import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../ocr/settings.js";
 import { externalEmbeddingQueueStates } from "../embeddings/index.js";
 import { waitingForSlotMessage } from "../indexing/jobRunner.js";
 import { LLM_CONCURRENCY_NOTE } from "../chat.js";
@@ -121,7 +122,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
     "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
-    "neighbourPassages", "neighbourWindow",
+    "neighbourPassages", "neighbourWindow", "ocr", "ocrLanguages",
   ];
   return fields.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
 }
@@ -130,7 +131,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
 const AUDITED_COLLECTION_VALUES = [
   "displayName", "embeddingProvider", "embeddingModel", "embeddingServiceId", "distanceMetric",
   "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold", "rerankModel", "rerankCandidates", "rerankMinScore",
-  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow",
+  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "ocr",
 ] as const satisfies ReadonlyArray<keyof RagCollection>;
 
 /**
@@ -143,6 +144,11 @@ export function collectionFieldChanges(before: RagCollection, after: RagCollecti
   const changes: Record<string, unknown> = {};
   for (const field of AUDITED_COLLECTION_VALUES) {
     if (changed.has(field)) changes[field] = auditChange(before[field], after[field]);
+  }
+  // The language list itself is bounded and not sensitive; write it as one short scalar, because auditValue
+  // deliberately turns lists into only "changed".
+  if (changed.has("ocrLanguages")) {
+    changes.ocrLanguages = auditChange(before.ocrLanguages.join(", "), after.ocrLanguages.join(", "));
   }
   if (changed.has("description")) changes.description = "changed";
   if (changed.has("systemPrompt")) changes.systemPrompt = "changed";
@@ -599,6 +605,8 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         retrievalDistanceThreshold: runtimeConfig.collectionDefaults.retrievalDistanceThreshold,
         hybridSearch: runtimeConfig.collectionDefaults.hybridSearch,
         neighbourPassages: runtimeConfig.collectionDefaults.neighbourPassages,
+        ocr: false,
+        ocrLanguages: [...DEFAULT_OCR_LANGUAGES],
       },
       // The embedding of a NEW collection that names none: the built-in model. Others come from /embedding-services.
       modelDefaults: {
@@ -1005,6 +1013,13 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           defaultWindow: NEIGHBOUR_WINDOW_DEFAULT,
           minWindow: NEIGHBOUR_WINDOW_MIN,
           maxWindow: NEIGHBOUR_WINDOW_MAX,
+        },
+        // OCR (indexing time): the language codes a collection may choose. Language data is downloaded once into
+        // the server's models cache when a collection using it is indexed.
+        ocr: {
+          defaultLanguages: [...DEFAULT_OCR_LANGUAGES],
+          maxLanguages: MAX_OCR_LANGUAGES,
+          languages: [...OCR_LANGUAGE_CODES],
         },
       });
     } catch (error) {

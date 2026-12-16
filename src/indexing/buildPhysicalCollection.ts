@@ -17,6 +17,7 @@ import type {
 import type { DistanceMetric } from "../config.js";
 import { hashSourceFile } from "../ingestion/pipeline.js";
 import { chunkTitle, INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../ingestion/chunking.js";
+import { normalizeOcrLanguages } from "../ocr/settings.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint, type ReusableFile } from "./incremental.js";
 import type { ResolvedConfig } from "../config.js";
 import { connectionForTarget, documentCallsAtOnce, documentEmbeddingBatchSize, embedTitledDocumentBatch, getEmbeddings, type EmbeddingTarget } from "../embeddings/index.js";
@@ -193,17 +194,26 @@ export async function buildPhysicalCollection(input: {
   // The job's own store configuration (fixed when the job was created) decides the metric, so the physical
   // collection and the snapshot agree even if the collection's metric is edited while the job waits.
   const distanceMetric = distanceMetricOf(collection.storeConfiguration) ?? collection.distanceMetric;
+  const ocrEnabled = collection.ocr === true;
+  const ocrLanguages = ocrEnabled ? normalizeOcrLanguages(collection.ocrLanguages) : null;
   const indexSettings: IndexBuildSettings = {
     chunkSize: collection.chunkSize,
     chunkOverlap: collection.chunkOverlap,
     distanceMetric,
     formatVersion: INDEX_FORMAT_VERSION,
-    formatFingerprint: indexFormatFingerprint(),
+    formatFingerprint: indexFormatFingerprint({ ocr: ocrEnabled }),
     // Where the vectors come from: an edited service with the same id is a different embedding (never the key).
     embeddingEndpoint: embeddingTarget.provider === "openai-compatible"
       ? normalizeEmbeddingEndpoint(connectionForTarget(runtimeConfig, embeddingTarget)?.baseUrl)
       : null,
+    ocr: ocrEnabled,
+    ocrLanguages,
   };
+  // OCR language data lives with the other downloaded models, in its own subdirectory. It is plain data so it can
+  // cross into the parsing worker with every file request.
+  const fileOcrOptions = ocrEnabled
+    ? { languages: ocrLanguages!, cacheDir: path.join(runtimeConfig.embedding.cacheDir, "ocr") }
+    : undefined;
 
   emitOperationalLog(input.logEvent, {
     tenantId: collection.tenantId,
@@ -308,7 +318,8 @@ export async function buildPhysicalCollection(input: {
     const reusedFiles = new Map<string, { file: Parameters<typeof parser.loadFile>[0]; sourceHash: string }>();
     let reusedFileCount = 0;
     let reusedChunkCount = 0;
-    const loadFile = async (file: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+      const file = fileOcrOptions ? { ...requestedFile, ocr: fileOcrOptions } : requestedFile;
       const reusable = reusableFiles.get(file.filePath);
       if (reusable && await hashFile(file.filePath) === reusable.sourceHash) {
         reusedFileCount += 1;

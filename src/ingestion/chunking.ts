@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { Document } from "@langchain/core/documents";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { OCR_LANGUAGE_DATA_VARIANT } from "../ocr/settings.js";
 
 /**
  * Version of how files become chunks: the loaders (pipeline.ts), text normalization and the splitter below.
@@ -64,15 +65,26 @@ let fingerprint: string | null = null;
  * "1;@langchain/textsplitters@1.0.1;…". Recorded in the index snapshot; incremental re-index copies chunks only from
  * an index with the same fingerprint.
  */
-export function indexFormatFingerprint(): string {
+export function indexFormatFingerprint(options: { ocr?: boolean } = {}): string {
   fingerprint ??= [String(INDEX_FORMAT_VERSION), ...CHUNK_SHAPING_PACKAGES.map((name) => `${name}@${installedPackageVersion(name)}`)].join(";");
-  return fingerprint;
+  // tesseract.js only shapes chunks while OCR is on. It is therefore not in CHUNK_SHAPING_PACKAGES: adding it there
+  // would rebuild every existing index, including collections that never use OCR. With OCR on, its version is part
+  // of the fingerprint because a recognizer upgrade can change the text of scanned pages. tesseract.js-core (the
+  // WASM engine) has its own version range, and the language data variant is chosen in src/ocr.
+  return options.ocr
+    ? [
+      fingerprint,
+      `tesseract.js@${installedPackageVersion("tesseract.js")}`,
+      `tesseract.js-core@${installedPackageVersion("tesseract.js-core")}`,
+      `tessdata@${OCR_LANGUAGE_DATA_VARIANT}`,
+    ].join(";")
+    : fingerprint;
 }
 
 export type ChunkingOptions = { chunkSize: number; chunkOverlap: number };
 
 /** Document metadata that only guides chunking; chunks do not keep it. */
-const CHUNKING_ONLY_METADATA = ["chunking", "pageStartLines", "rowNumbers"] as const;
+const CHUNKING_ONLY_METADATA = ["chunking", "pageStartLines", "ocrPageInfo", "rowNumbers"] as const;
 
 /**
  * Splits documents into chunks (in this thread; the parsing worker runs the same function), by each document's
@@ -95,7 +107,7 @@ export async function splitDocumentsInProcess(documents: Document[], options: Ch
       parts = await splitMarkdown(document, options);
     } else {
       parts = absorbShortChunks(await new RecursiveCharacterTextSplitter(options).splitDocuments([document]), options);
-      if (typeof document.metadata.pageStartLines === "string") addPages(document.metadata.pageStartLines, parts);
+      if (typeof document.metadata.pageStartLines === "string") addPages(document.metadata.pageStartLines, parts, document.metadata.ocrPageInfo);
     }
     for (const part of parts) {
       for (const key of CHUNKING_ONLY_METADATA) delete part.metadata[key];
@@ -187,10 +199,11 @@ function joinChunks(first: Document, second: Document, chunkOverlap: number): Do
 }
 
 /** "12:3" pairs (line a page starts on : page number) → the page of a chunk's first and last line. */
-function addPages(pageStartLines: string, chunks: Document[]): void {
+function addPages(pageStartLines: string, chunks: Document[], ocrPageInfo?: unknown): void {
   const starts = pageStartLines.split(",")
     .map((pair) => pair.split(":").map(Number))
     .filter(([line, page]) => Number.isInteger(line) && Number.isInteger(page));
+  const ocrPages = parseOcrPageInfo(ocrPageInfo);
   const pageAt = (line: number) => {
     let page: number | undefined;
     for (const [start, number] of starts) {
@@ -207,6 +220,35 @@ function addPages(pageStartLines: string, chunks: Document[]): void {
     if (first !== undefined) chunk.metadata.pageNumber = first;
     else delete chunk.metadata.pageNumber;
     if (last !== undefined && first !== undefined && last > first) chunk.metadata.pageEnd = last;
+    if (first !== undefined) {
+      const end = last ?? first;
+      const readByOcr = ocrPages.filter((page) => page.page >= first && page.page <= end);
+      if (readByOcr.length > 0) {
+        chunk.metadata.ocr = true;
+        const confidences = readByOcr.map((page) => page.confidence).filter((confidence): confidence is number => typeof confidence === "number");
+        // The lowest confidence of the OCR'd pages the chunk touches: a chunk is only as certain as its weakest page.
+        if (confidences.length > 0) chunk.metadata.ocrConfidence = Math.min(...confidences);
+      }
+    }
+  }
+}
+
+/** `ocrPageInfo` is JSON written by pipeline.joinPages: [{ page, confidence? }]. Invalid metadata is ignored. */
+function parseOcrPageInfo(value: unknown): Array<{ page: number; confidence?: number }> {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+      const page = (entry as { page?: unknown }).page;
+      const confidence = (entry as { confidence?: unknown }).confidence;
+      return typeof page === "number" && Number.isInteger(page) && page > 0
+        ? [{ page, ...(typeof confidence === "number" && Number.isFinite(confidence) ? { confidence } : {}) }]
+        : [];
+    });
+  } catch {
+    return [];
   }
 }
 

@@ -27,6 +27,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string]> = [
   ["collections", "keyword_weight"],
   ["collections", "neighbour_passages"],
   ["collections", "neighbour_window"],
+  ["collections", "ocr"],
+  ["collections", "ocr_languages"],
   ["operational_logs", "access_key_id"],
   ["operational_logs", "client_ip"],
 ];
@@ -109,6 +111,8 @@ describe("a registry created by the last release", () => {
       const migrated = await registry.getVisibleCollection(context, serverCollection.id);
       // No service is made up for it: it reports that its embedding service is missing until one is chosen.
       assert.equal(migrated?.embeddingServiceId ?? null, null);
+      assert.equal(migrated?.ocr, false);
+      assert.deepEqual(migrated?.ocrLanguages, ["eng"]);
       // It read a server folder (the last release's default kind): its own folder is empty, so it asks for a re-index.
       assert.equal(migrated?.documentsChanged, true);
       assert.equal(migrated?.indexState?.documentsChanged, true);

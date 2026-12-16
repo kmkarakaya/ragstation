@@ -39,7 +39,7 @@ describe("format registry", () => {
   it("lists the formats in the documented order", () => {
     assert.deepEqual(
       FILE_FORMATS.map((format) => format.extension),
-      [".txt", ".md", ".pdf", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
+      [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".csv", ".xlsx"],
     );
   });
 });
@@ -47,7 +47,10 @@ describe("format registry", () => {
 describe("corpus files", () => {
   const questions = (JSON.parse(
     readFileSync(path.resolve("test/eval/questions.json"), "utf8"),
-  ) as Question[]).filter((question) => question.expect !== null && !question.expect.file.endsWith(".pdf"));
+  ) as Question[]).filter((question) => question.expect !== null
+    // PDFs are checked separately because their pages are joined; images need the real OCR engine and are covered
+    // by the OCR integration test instead of this no-network reader suite.
+    && !question.expect.file.endsWith(".pdf") && !/\.(png|jpe?g)$/i.test(question.expect.file));
 
   for (const question of questions) {
     const expected = question.expect!;

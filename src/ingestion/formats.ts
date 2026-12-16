@@ -7,6 +7,8 @@ import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
 import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
+import { readImage } from "./readers/image.js";
+import type { OcrReadOptions } from "../ocr/tesseract.js";
 
 /**
  * The file formats RAGStation reads: one entry per extension. Everything else derives from this list: the upload
@@ -28,7 +30,7 @@ import { readXlsx } from "./readers/xlsx.js";
 export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd";
 
 /** Something about a file that is indexed but may need attention (a FILE_WARNING job event). */
-export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8";
+export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
 export type FileWarning = { code: FileWarningCode; message: string };
 
 /**
@@ -41,6 +43,12 @@ export type ChunkingMode = "text" | "markdown" | "rows";
 
 export type FileReadResult = { documents: Document[]; warnings?: FileWarning[] };
 
+/** Per-file reading options that must be serializable: they cross into the parsing worker with the file request. */
+export type FileReadOptions = {
+  /** OCR of scanned PDF pages and image files; absent = pixels are never turned into text. */
+  ocr?: OcrReadOptions;
+};
+
 export type FileFormat = {
   extension: string;
   sourceType: string;
@@ -51,7 +59,11 @@ export type FileFormat = {
   joinPages?: boolean;
   /** Hyphenated line breaks ("infor-\nmation") are joined: right for PDF text, wrong for typed text ("e-\nmail"). */
   joinHyphenatedLineBreaks?: boolean;
-  read(filePath: string): Promise<FileReadResult>;
+  read(filePath: string, options?: FileReadOptions): Promise<FileReadResult>;
+  /** OCR can turn this format's pixels into text (scanned PDF pages or an image file). */
+  ocrCapable?: boolean;
+  /** Only OCR gives this format text (an image): with OCR off the file is not even read. */
+  ocrOnly?: boolean;
 };
 
 export const FILE_FORMATS: readonly FileFormat[] = [
@@ -79,7 +91,38 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     chunking: "text",
     joinPages: true,
     joinHyphenatedLineBreaks: true,
+    ocrCapable: true,
     read: readPdf,
+  },
+  {
+    extension: ".png",
+    sourceType: "image",
+    label: "PNG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
+  },
+  {
+    extension: ".jpg",
+    sourceType: "image",
+    label: "JPEG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
+  },
+  {
+    extension: ".jpeg",
+    sourceType: "image",
+    label: "JPEG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
   },
   {
     extension: ".doc",

@@ -4,6 +4,7 @@ import type { IndexedChunk } from "../vectorStores/types.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";
+import { normalizeOcrLanguages } from "../ocr/settings.js";
 
 /**
  * Incremental re-index: files whose bytes did not change (same path, same SHA-256) are not read, chunked or
@@ -27,6 +28,9 @@ export function decideIndexMode(input: {
   formatFingerprint?: string;
   /** openai-compatible: the normalized base URL this build embeds with; when given, the snapshot must match. */
   embeddingEndpoint?: string | null;
+  /** Whether this build OCRs scanned pages/images, and its languages when on. */
+  ocr: boolean;
+  ocrLanguages: readonly string[] | null;
 }): IndexModeDecision {
   const full = (fullReason: FullReindexReason): IndexModeDecision => ({ mode: "full", fullReason });
   if (input.requestedMode === "full") return full("requested");
@@ -34,6 +38,21 @@ export function decideIndexMode(input: {
   const snapshot = input.activeSnapshot;
   if (!snapshot) return full("snapshot_missing");
   if (snapshot.formatVersion !== (input.formatVersion ?? INDEX_FORMAT_VERSION)) return full("format_version_changed");
+  const snapshotOcr = snapshot.ocr === true;
+  let snapshotLanguages: string[] | null;
+  try {
+    snapshotLanguages = snapshotOcr ? normalizeOcrLanguages(snapshot.ocrLanguages) : null;
+  } catch {
+    // Stored data can come from another version whose language rules differ. Treat it as not reusable;
+    // live collection settings are validated before they reach this decision and may still throw.
+    return full("ocr_changed");
+  }
+  const desiredLanguages = input.ocr ? normalizeOcrLanguages(input.ocrLanguages) : null;
+  // OCR changes what the same unchanged bytes become. Copying chunks here would silently keep scanned pages empty
+  // (when switched on) or keep OCR text that no longer applies (when switched off or languages changed).
+  if (snapshotOcr !== input.ocr || JSON.stringify(snapshotLanguages) !== JSON.stringify(desiredLanguages)) {
+    return full("ocr_changed");
+  }
   // A loader or splitter upgrade can turn the same file into other chunks (snapshots without a fingerprint: rebuild).
   if (input.formatFingerprint !== undefined && snapshot.formatFingerprint !== input.formatFingerprint) {
     return full("format_version_changed");

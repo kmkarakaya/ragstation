@@ -316,6 +316,15 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Takes effect immediately"));
     assert.ok(js.includes("function isDependencyBlocker(issue)"));
     assert.ok(js.includes('"A service is not available"'));
+    assert.ok(html.includes('id="editOcr"'));
+    assert.ok(html.includes('id="editOcrLanguages"'));
+    assert.ok(html.includes('id="editOcrLanguageList"'));
+    assert.ok(js.includes('"ocr", "ocrLanguages"'));
+    assert.ok(js.includes('state.serverInfo?.ocr'));
+    assert.ok(js.includes('syncOcrOptions();'));
+    assert.ok(js.includes('elements.editOcrLanguages?.addEventListener("input"'));
+    assert.ok(js.includes('payload.ocrLanguages = createOcrLanguages'));
+    assert.ok(js.includes('payload.ocrLanguages = languages.length > 0 ? languages : null'));
     assert.ok(js.includes("function renderCollectionIndexStateBanner()"));
     // The status box shows only when something needs attention; saved vs indexed settings live in Settings.
     assert.ok(js.includes('elements.collectionIndexState.classList.add("hidden");'));
