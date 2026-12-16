@@ -1,0 +1,81 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 915 >>
+stream
+BT /F1 22 Tf 72 740 Td (RAGStation) Tj ET
+BT /F1 11 Tf 72 700 Td (A self-hosted retrieval server for your own documents) Tj ET
+BT /F1 11 Tf 72 684 Td () Tj ET
+BT /F1 15 Tf 72 668 Td (What it is) Tj ET
+BT /F1 11 Tf 72 641 Td (RAGStation indexes the documents you upload and finds the passages most) Tj ET
+BT /F1 11 Tf 72 625 Td (relevant to a question. It is LLM-agnostic: retrieval does not need a chat) Tj ET
+BT /F1 11 Tf 72 609 Td (model. Your application asks a question and receives the closest chunks,) Tj ET
+BT /F1 11 Tf 72 593 Td (each with its source file and a distance.) Tj ET
+BT /F1 11 Tf 72 577 Td () Tj ET
+BT /F1 11 Tf 72 561 Td (Generating a written answer is optional. When you turn it on, the retrieved) Tj ET
+BT /F1 11 Tf 72 545 Td (chunks are put into a prompt with the question and sent to a chat model,) Tj ET
+BT /F1 11 Tf 72 529 Td (which is instructed to answer only from that context.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 888 >>
+stream
+BT /F1 15 Tf 72 740 Td (How retrieval works) Tj ET
+BT /F1 11 Tf 72 713 Td (Indexing happens once per document set. Every supported file is read and) Tj ET
+BT /F1 11 Tf 72 697 Td (turned into plain text, the text is split into chunks, and each chunk is) Tj ET
+BT /F1 11 Tf 72 681 Td (embedded into a vector and stored in the vector database.) Tj ET
+BT /F1 11 Tf 72 665 Td () Tj ET
+BT /F1 11 Tf 72 649 Td (For every question, the question is embedded with the same model and the) Tj ET
+BT /F1 11 Tf 72 633 Td (database returns the chunks whose vectors are closest to it. Results above) Tj ET
+BT /F1 11 Tf 72 617 Td (the collection's distance threshold are dropped, so unrelated text is not) Tj ET
+BT /F1 11 Tf 72 601 Td (returned. The retrieval result is the closest chunks, with their source) Tj ET
+BT /F1 11 Tf 72 120 Td (file names and distances, so every answer can be traced to) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 514 >>
+stream
+BT /F1 11 Tf 72 740 Td (the documents it came from.) Tj ET
+BT /F1 11 Tf 72 724 Td () Tj ET
+BT /F1 15 Tf 72 708 Td (Running it) Tj ET
+BT /F1 11 Tf 72 681 Td (One command starts the server with the sample collection:) Tj ET
+BT /F1 11 Tf 72 665 Td (docker compose up -d) Tj ET
+BT /F1 11 Tf 72 649 Td () Tj ET
+BT /F1 11 Tf 72 633 Td (The admin panel at /admin manages collections, documents and searches, and) Tj ET
+BT /F1 11 Tf 72 617 Td (the public API under /v1/rag retrieves passages from your application.) Tj ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000350 00000 n 
+0000001315 00000 n 
+0000001441 00000 n 
+0000002379 00000 n 
+0000002505 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+3069
+%%EOF
