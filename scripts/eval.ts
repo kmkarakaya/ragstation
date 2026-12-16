@@ -39,6 +39,7 @@ import { buildNeighbourContext } from "../src/neighbours.js";
 import { loadRerankModelWithTransformers } from "../src/reranking/builtinReranker.js";
 import { builtinRerankModelIds, DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CANDIDATES, getBuiltinRerankModelSpec } from "../src/reranking/models.js";
 import { loadFileDocuments, sourceTypeForExtension } from "../src/ingestion/pipeline.js";
+import { matchesExpectedFile } from "./evalSource.js";
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is embedded for a chunk, exactly as the indexer does it (buildPhysicalCollection.ts): the chunk text, and
@@ -378,14 +379,14 @@ async function main(): Promise<void> {
         }
       }
       const { blocks } = buildNeighbourContext({ found: ranked.map((c) => asSource(c.index)), neighbours, window: neighbourWindow, remainingChars: null });
-      contextHit = expect !== null && blocks.some((block) => String(block.sourcePath).replace(/\\/g, "/").endsWith(expect.file) && normalise(block.content).includes(needle));
+      contextHit = expect !== null && blocks.some((block) => matchesExpectedFile(String(block.sourcePath), expect.file) && normalise(block.content).includes(needle));
       contextChars = blocks.reduce((sum, block) => sum + block.content.length, 0);
     }
     const retrieved: Retrieved[] = ranked.map(({ chunk, distance, rerankScore }) => ({
       file: chunk.file,
       distance,
       ...(rerankScore !== undefined ? { rerankScore } : {}),
-      hit: expect !== null && chunk.sourcePath.replace(/\\/g, "/").endsWith(expect.file) && normalise(chunk.text).includes(needle),
+      hit: expect !== null && matchesExpectedFile(chunk.sourcePath, expect.file) && normalise(chunk.text).includes(needle),
       location: locationOf(chunk.metadata),
       snippet: chunk.text.replace(/\s+/g, " ").slice(0, 120),
     }));
