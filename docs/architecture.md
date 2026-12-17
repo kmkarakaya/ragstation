@@ -90,13 +90,13 @@ This diagram has two main lines:
 
 The real multi-collection behavior in this repo is built on these control-plane rules:
 
-1. The source of truth for logical collections is the SQLite registry. The `collections`, `index_jobs` and `physical_collections` tables keep the user-facing logical identity, the job state and the physical Chroma lifecycle separate.
-2. The public `collectionId` is tenant-scoped and stable. The request context is built from the `x-tenant-id`, `x-user-id` and `x-request-id` headers; for requests that carry an access key (`Authorization: Bearer rsk_...`) the key decides the tenant and these headers are ignored (`src/http/ragAccess.ts`); the physical collection name inside Chroma is separate from this public identity.
-3. Every rebuild creates a new versioned physical Chroma collection. `targetPhysicalCollection` and `targetVersion` are kept in the registry job record.
+1. The source of truth for logical collections is the SQLite registry. The `collections`, `index_jobs` and `physical_collections` tables keep the user-facing logical identity, the job state and the physical collection lifecycle separate.
+2. The public `collectionId` is tenant-scoped and stable. The request context is built from the `x-tenant-id`, `x-user-id` and `x-request-id` headers; for requests that carry an access key (`Authorization: Bearer rsk_...`) the key decides the tenant and these headers are ignored (`src/http/ragAccess.ts`); the physical collection name inside the vector database is separate from this public identity.
+3. Every rebuild creates a new versioned physical collection in the vector database. `targetPhysicalCollection` and `targetVersion` are kept in the registry job record.
 4. The job lifecycle is tracked explicitly with the states `queued -> running -> succeeded|failed|cancelled`. The source of truth for jobs is the SQLite registry; the in-process runner only manages the lifecycle of the background promise.
 5. After a successful build, the active pointer is switched atomically to the new physical collection inside a transaction. So if there is an old active version, query/retrieve is not interrupted during the rebuild.
 6. The previous active physical collection is not deleted at once. It is moved to the `delete_pending` state in the registry, `delete_after = now + retiredIndexRetentionMinutes` is set (Settings > Housekeeping; default 60 min, minimum 5) and it is deleted in the due cleanup step. `cleanup_failed` records can be retried later. If the storage delete returns "not found", cleanup counts it as idempotent success and the record is marked `deleted`; a target physical record that failed during the build stays `failed_build` and does not enter retention cleanup.
-7. `GET /ready` is registry-aware, but it is not collection-aware. It checks the registry, Chroma and the optional chat LLM; there is no default embedding, and the embedding of each collection is checked on its own `/ready` route. It does not fail just because there is no default collection.
+7. `GET /ready` is registry-aware, but it is not collection-aware. It checks the registry, the vector store and the optional chat LLM; there is no default embedding, and the embedding of each collection is checked on its own `/ready` route. It does not fail just because there is no default collection.
 8. `GET /v1/rag/collections/:collectionId/ready` returns the `activeJob`, `activeVersion`, `vectorStoreReadable`, `vectorStoreChunkCount` and capability fields of the chosen logical collection.
 9. Access control separates `403` from `404`. If the collection exists globally but the request's tenant cannot see it, the response is `403 COLLECTION_FORBIDDEN`; if it does not exist at all, it is `404 COLLECTION_NOT_FOUND`.
 10. In the HTTP layer the request rate limiter runs as central middleware; the limit key is made of `tenantId`, `userId`, `collectionId` and the operation (`query`, `retrieve`, `reindex`); for requests with an access key there is a single bucket per key (every `/v1/rag` request counts, including listing and reads, with the key's own limit). The access layer (key and CORS) runs before the request log, the body parser and the rate limiter. On the model side, backpressure is in two places: searches wait in the embedding scheduler's queue (there is no separate limit; requests that wait together are merged 16 at a time), and answer generation runs as many requests at once as each chat service's `maxParallelRequests` value, the rest wait in RAGStation's queue and the waiting tenants advance in turn. A request that waits longer than the queue wait time (`queueTimeoutMs`, default 30 s) gets `503 MODEL_BACKPRESSURE` and `Retry-After`. The server-wide settings (queue wait time, index jobs at once, requests per minute, step timeout) are changed in the admin panel under **Settings** > Load and apply at once; the CPU thread count of the built-in model is a machine setting (`.env`, `RAG_EMBEDDING_BUILTIN_THREADS`). `maxParallelRequests` per service is changed through the API and the panel. Because the LLM runs outside RAGStation, the speed and parallelism of answer generation depend on the LLM server; this limit is stated clearly in the API (`server-info` → `generation.note`), in the docs and in the panel.
@@ -166,7 +166,7 @@ The admin surface in this repo is hardened with a sign-in layer that is always o
 Purpose:
 
 - To list the logical collection records that the user can see within their tenant.
-- To give fast collection discovery without running an expensive Chroma/embedding probe.
+- To give fast collection discovery without running an expensive vector store / embedding probe.
 
 Output:
 
@@ -225,7 +225,7 @@ Output:
 
 Behavior:
 
-- This endpoint does not check Chroma, the embedding provider or the collection state.
+- This endpoint does not check the vector store, the embedding provider or the collection state.
 - The aim is only to show whether the backend process responds.
 
 This distinction matters, because liveness and readiness are not the same problem.
@@ -288,14 +288,14 @@ Readiness semantics:
 
 - `ready = retrieveReady && indexReady && (!queryEnabled || queryReady)`. A setup without a chat LLM (retrieve-only) can also be `ready: true`.
 - `queryReady` is always `false` if no chat LLM is configured; `querySummary` explains in this case why `/query` is off.
-- `systemReadyFor` values: `query-and-index`, `retrieve-and-index`, `query`, `retrieve`, `index`, `neither`. Example: if the registry and Chroma are ready but the tenant's chat LLM is not chosen (a retrieve-only setup), the value is `retrieve-and-index`; if Chroma is unreachable, it is `neither`.
+- `systemReadyFor` values: `query-and-index`, `retrieve-and-index`, `query`, `retrieve`, `index`, `neither`. Example: if the registry and the vector store are ready but the tenant's chat LLM is not chosen (a retrieve-only setup), the value is `retrieve-and-index`; if the vector store is unreachable, it is `neither`.
 
 HTTP status semantics:
 
 - The default `/ready` call always returns `200` and reports the real state in the `ready`, `retrieveReady`, `queryReady`, `indexReady` fields of the JSON.
 - When `strict=true` is given and the system is not ready, it returns `503`.
 
-Note: The old architecture checked a default collection. After multi-collection, this general `/ready` route measures *independently of any collection* only the system dependencies (Chroma, registry, chat LLM). For the health of a specific collection, `GET /v1/rag/collections/:collectionId/ready` is used.
+Note: The old architecture checked a default collection. After multi-collection, this general `/ready` route measures *independently of any collection* only the system dependencies (the vector store, the registry, the chat LLM). For the health of a specific collection, `GET /v1/rag/collections/:collectionId/ready` is used.
 
 #### `GET /v1/rag/collections/:collectionId/ready`
 
@@ -380,7 +380,7 @@ Example error cases:
 
 Important note:
 
-- Before leaving collection readability to LangChain, the backend confirms it by asking Chroma itself in the `resolveReadableCollection` layer (the vector store adapter's `assertReadable`). This removes the risk of accidentally creating an empty collection (zero-downtime).
+- Before leaving collection readability to LangChain, the backend confirms it by asking the vector store itself in the `resolveReadableCollection` layer (the vector store adapter's `assertReadable`). This removes the risk of accidentally creating an empty collection (zero-downtime).
 
 This endpoint is the main product endpoint of the repo. It is the most critical API surface for the goal of a Vanilla RAG backend.
 
@@ -463,8 +463,8 @@ Implementation in the repo:
 
 This layer does these things in order:
 
-1. The HTTP layer completes the collection resolution with `resolveReadableCollection`; the RAG flow is not entered before Chroma readability is verified.
-2. `retrieveSources(...)` embeds the question with the collection's active embedding provider/model pair (`embedQuery`) and calls `similaritySearchVectorWithScore` on the vector store bound to the collection. If Chroma reports a vector dimension mismatch, `409 EMBEDDING_DIMENSION_MISMATCH` is produced.
+1. The HTTP layer completes the collection resolution with `resolveReadableCollection`; the RAG flow is not entered before the vector store's readability is verified.
+2. `retrieveSources(...)` embeds the question with the collection's active embedding provider/model pair (`embedQuery`) and calls `similaritySearchVectorWithScore` on the vector store bound to the collection. If the vector store reports a vector dimension mismatch, `409 EMBEDDING_DIMENSION_MISMATCH` is produced.
 3. The results are sorted in increasing `distanceScore` order and the ones above the collection-specific `retrievalDistanceThreshold` are removed.
 4. On the query side, if `maxContextTokens` (Settings > Answers) is set, chunks are chosen so as to fit this budget; if it is not set, all retrieved chunks are sent (`retrievalK x chunkSize` already limits the context).
 5. The retrieved chunks are arranged inside the system prompt.
@@ -488,7 +488,7 @@ Theoretical role:
 
 Implementation in the repo:
 
-- Retrieval is done over the Chroma vector store in [src/rag.ts](../src/rag.ts).
+- Retrieval is done over the vector store in [src/rag.ts](../src/rag.ts): whichever database `RAG_VECTOR_STORE` names (Chroma by default).
 - The vector store is RAGStation's own `ChromaVectorStore` on LangChain's `VectorStore` base class plus a `VectorStoreAdapter` per database ([src/vectorStores/](../src/vectorStores/)); `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel, embeddingTarget?, vectorStoreAdapter? })` returns it for the collection's embedding, through the adapter's `vectorStore()`. See [Vector store adapter](#vector-store-adapter).
 - The retrieval step is a similarity search, optionally merged with a keyword search ([hybrid search](#hybrid-search)), with an optional rerank of its top passages.
 - `/retrieve` and `/query` optionally add the chunks around each passage found, in the same file, as `context` (what the chat model gets in `/query`; the terms are in [Neighbouring passages](./user_api_endpoints.md#terms)); the passages found, their order and scores do not change; each gains `contextChunkStart`/`contextChunkEnd` when it was merged.
@@ -599,7 +599,7 @@ Hybrid search is a switch per collection, **on for new collections** (the settin
 - **Why not Chroma's own hybrid search.** Chroma's Search API (hybrid, Reciprocal Rank Fusion, sparse/BM25 vectors) is Chroma Cloud only; for a local single-node Chroma it is only planned ([Chroma docs](https://docs.trychroma.com/cloud/search-api/overview)).
 - **Why not LangChain's `BM25Retriever`.** It keeps every document in memory and builds its index on each call, with no persistence, which does not fit collections that are indexed once and searched many times. `SqliteKeywordRetriever` is a LangChain `BaseRetriever` over the FTS5 table instead.
 - **Fusion is LangChain's `EnsembleRetriever`** (`@langchain/classic`): weighted Reciprocal Rank Fusion, constant 60, over two retrievers (the already computed vector results and the keyword retriever). RRF needs no common scale for the two scores, which BM25 and a vector distance do not have.
-- **Passages found only by keyword get their real vector distance** from Chroma (a `query` with their `ids`; passages the vector search already returned keep the distance it gave, so when the keyword search finds nothing new there is no extra query), so the distance threshold means the same for every passage and `distanceScore` is always a vector distance.
+- **Passages found only by keyword get their real vector distance** from the vector store (the adapter's `distancesByIds`; passages the vector search already returned keep the distance it gave, so when the keyword search finds nothing new there is no extra query), so the distance threshold means the same for every passage and `distanceScore` is always a vector distance.
 - **Turkish.** FTS5 has no Turkish stemming; the text is normalized (`ı`/`i`, `ş`/`s`, ... and case) and words are matched by prefix from 3 characters; this partly makes up for the missing stemming.
 - **An incremental re-index builds the keyword index without embedding again.** A collection indexed before hybrid search has no keyword index; the unchanged files are copied from the active index, and their keyword rows are written from the copied chunks. Until then the search falls back to the vector search with `keyword.applied: false`.
 - **Measured** with `npm run eval -- --hybrid` (the corpus then had 65 questions, 15 of them for exact terms): hit@1 92% to 97% on all questions and 80% to 87% on the exact-term ones, built-in model, weight 1; with the reranker both are about the same with and without hybrid search.
@@ -609,7 +609,7 @@ Hybrid search is a switch per collection, **on for new collections** (the settin
 
 Neighbouring passages is a switch per collection, **on for new collections** (the setting `neighbourPassages`; existing collections keep `false`): when `/retrieve` or `/query` builds its result, the chunks just before and after each passage found, in the same file, are returned too (`context`; `/query` gives it to the chat model), because an answer often continues across a chunk boundary. The fields and the behaviour are in [Neighbouring passages](./user_api_endpoints.md#neighbouring-passages) (search) and [Neighbouring passages](./admin_api_endpoints.md#neighbouring-passages) (collection fields); this section gives the reasons for the design.
 
-- **The neighbours are found by `chunkIndex`, not by id.** Every chunk stores its `chunkIndex`, consecutive within a file (see [Terms](./user_api_endpoints.md#terms)), so the neighbours are one Chroma `get` with a `{ chunkIndex: { $in: [...] } }` filter ([src/neighbours.ts](../src/neighbours.ts)). Ids cannot be used: they contain the `documentId`, which changes on every index.
+- **The neighbours are found by `chunkIndex`, not by id.** Every chunk stores its `chunkIndex`, consecutive within a file (see [Terms](./user_api_endpoints.md#terms)), so the neighbours are one read by `chunkIndex` through the adapter (`chunksByIndexes`, [src/neighbours.ts](../src/neighbours.ts)). Ids cannot be used: they contain the `documentId`, which changes on every index.
 - **Retrieve too, with `context` beside `sources`.** Search quality is measured by hit@k and the neighbouring chunks do not change it: `sources` (the passages found, their order and count) stay the citations. But apps that call `retrieve` feed their own LLM and have the same chunk-boundary problem, so `retrieve` also returns `context`, the context passages (each a found passage merged with its neighbouring chunks); `context` is what to give a model, and `query` gives its chat model the same thing.
 - **The passages found keep priority.** With the setting `maxContextTokens`, neighbouring chunks are added only while the budget allows, nearest first and best passage first; without it every one is added (with k = 5 and neighbourWindow 1, up to 10 neighbouring chunks are added and the context holds at most 15 chunks).
 - **Existing collections stay off.** An update must not silently change their answers, so the column defaults to off like `hybridSearch`.
@@ -683,7 +683,7 @@ Implementation in the repo:
 - Each chunk is embedded together with a title (the words of the file name, then sheet and section); the stored text has no title.
 - The chunks are embedded with the job's target embedding pair (`targetEmbeddingProvider` / `targetEmbeddingModel`). If the `builtin` model is not yet in the cache, the first job downloads it once before embedding (~346 MB); if it cannot be downloaded, the job fails and the old active snapshot is kept.
 - Metadata, `chunkIndex`, `collectionVersion` and `physicalCollection` are added to each chunk.
-- The active physical Chroma collection is not reset; instead a new versioned physical collection is created and the pointer swap is done after a successful build.
+- The active physical collection is not reset; instead a new versioned physical collection is created and the pointer swap is done after a successful build.
 - Re-index is incremental by default ([src/indexing/incremental.ts](../src/indexing/incremental.ts)): the chunks and vectors of files whose path and SHA-256 have not changed are copied from the active index, and only changed and new files are read and embedded. If the embedding (provider, model, service or its address), the chunk settings, the distance metric, OCR or the OCR languages (while OCR is on), or the reading/chunking version (`INDEX_FORMAT_VERSION` and the related package versions) changed, or if the active index is read incompletely, the job is fully rebuilt and the reason is written to the `fullReason` field.
 
 **Folder sources** (a collection reads a subfolder of a server folder instead of uploads, [src/documents/collectionFiles.ts](../src/documents/collectionFiles.ts), [src/indexing/folderScan.ts](../src/indexing/folderScan.ts)): `sourcePath` was removed because any operator could point a collection at any folder of the server. Folder sources keep the boundary in five ways: only admins choose a folder (`manageSourceFolders`); there is one root, set by the machine owner in `.env` (`RAG_SOURCE_FOLDERS_DIR`), and a folder is stored relative to it; the real path (symlinks resolved) must stay inside the root; in Docker the root is a read-only mount, so the server cannot change or delete the files even by mistake (a delete of the collection never touches it, and uploads to it are refused); and API responses never contain an absolute server path (`sources[].sourcePath` is relative to the root). Changes are found by polling, not by `fs.watch`: bind mounts and network shares do not deliver file events reliably, so the 1-minute maintenance tick compares a cheap fingerprint of names, sizes and modification times instead ([how it runs](./operations.md#index-lifecycle-and-cleanup)).
@@ -734,7 +734,7 @@ When a client calls `POST /v1/rag/collections/:collectionId/query`, this chain o
 4. Express parses the JSON body.
 5. The central rate limiter limits query/retrieve/reindex requests: with the `tenantId:userId:collectionId:operation` key for requests without a key, and with a single bucket per key for requests with an access key (including read requests, with the key's own limit); when exceeded, `429 RATE_LIMIT_EXCEEDED` is returned.
 6. Zod validates that the `question` field is a non-empty string (otherwise `400 INVALID_REQUEST_BODY`).
-7. `resolveReadableCollection` checks registry + tenant + active physical + Chroma readability.
+7. `resolveReadableCollection` checks registry + tenant + active physical + vector store readability.
 8. If the collection is visible but not authorized, `403 COLLECTION_FORBIDDEN`; if it does not exist at all, `404 COLLECTION_NOT_FOUND` is returned.
 9. If the tenant's chat LLM is not chosen, the request ends here with `503 CHAT_NOT_CONFIGURED` (after the body validation and the collection resolution).
 10. `answerQuestion(question, { collectionName, retrievalK, embeddingProvider, embeddingModel, ... })` is called with the collection's active embedding pair.
@@ -758,10 +758,10 @@ When the indexing command runs, this chain of events happens in this repo:
 3. A versioned target physical collection is chosen for the job and recorded as `building` in the `physical_collections` table.
 4. The data source is read, the documents are parsed and split into chunks.
 5. `collectionId`, `collectionVersion`, `physicalCollection` are added to the chunk metadata.
-6. The new physical Chroma collection is created with the configuration in the registry and the chunks are written to this collection.
+6. The new physical collection is created in the vector store with the configuration in the registry and the chunks are written to this collection.
 7. If the build succeeds, the active pointer swap is done inside a registry transaction.
 8. If there is a previous active physical collection, it is moved to the `delete_pending` state and `delete_after` is assigned.
-9. At startup and in due cleanup calls, expired `delete_pending`/`cleanup_failed` records are deleted from Chroma and moved to the `deleted` state. After a successful delete `deleted_at` is written and `cleanup_error` is cleared. If the Chroma side returns "not found", this counts as idempotent success. `building`, `active`, `retired`, `deleted` and `failed_build` records do not enter the due cleanup list.
+9. At startup and in due cleanup calls, expired `delete_pending`/`cleanup_failed` records are deleted from the vector store and moved to the `deleted` state. After a successful delete `deleted_at` is written and `cleanup_error` is cleared. If the Chroma side returns "not found", this counts as idempotent success. `building`, `active`, `retired`, `deleted` and `failed_build` records do not enter the due cleanup list.
 
 What this flow means in the backend architecture:
 
@@ -930,10 +930,10 @@ We can say that the basic backend points below are implemented:
 - There is a separate indexing pipeline.
 - There is chunking.
 - There is embedding.
-- There is Chroma-based vector retrieval.
+- There is vector retrieval through the vector store adapter.
 - There is optional, provider-independent LLM generation (any OpenAI-compatible chat API; retrieve-only if there is no chat LLM).
 - There is including the retrieved sources in the API response.
-- There is timeout/abort hardening for Chroma readability/vector search and chat LLM generation across the query path.
+- There is timeout/abort hardening for vector store readability/vector search and chat LLM generation across the query path.
 - There is structured operational logging.
 
 For this reason the system falls into the class of "a Vanilla RAG that works as a backend".
@@ -979,8 +979,8 @@ In the repo, retrieval/generation latency is visible in two places: the structur
 
 The repo now has a separate readiness layer and it does these checks at two levels:
 
-- `GET /ready` (system): whether the registry is reachable, whether Chroma is reachable and the tenant's chat LLM (if chosen: whether the provider is reachable, whether the API key is accepted, whether the model is in the `GET /models` list). There is no default embedding; the embedding is not checked here.
-- `GET /v1/rag/collections/:collectionId/ready` (collection): whether there is an active index, whether it is readable from Chroma, and whether the collection's own embedding is usable (`builtin`: whether the model is in the catalog and downloaded; `openai-compatible`: whether the service is configured and reachable, whether the API key is accepted, whether the model is in the `GET /models` list); if a chat LLM is chosen, its state is added too
+- `GET /ready` (system): whether the registry is reachable, whether the vector store is reachable (`dependencies.vectorStore`, whose `type` names the database in use), and the tenant's chat LLM (if chosen: whether the provider is reachable, whether the API key is accepted, whether the model is in the `GET /models` list). There is no default embedding; the embedding is not checked here.
+- `GET /v1/rag/collections/:collectionId/ready` (collection): whether there is an active index, whether it is readable in the vector store (`vectorStoreReadable`), and whether the collection's own embedding is usable (`builtin`: whether the model is in the catalog and downloaded; `openai-compatible`: whether the service is configured and reachable, whether the API key is accepted, whether the model is in the `GET /models` list); if a chat LLM is chosen, its state is added too
 
 This is an important maturity gain. But the current readiness layer still does not guarantee the real `POST /v1/rag/collections/:collectionId/query` flow one to one.
 
@@ -1003,7 +1003,7 @@ Every re-index builds a new physical collection, but by default it is incrementa
 
 This means:
 
-- When a single file changes, the re-index takes as long as that file + one Chroma copy
+- When a single file changes, the re-index takes as long as that file + one vector store copy
 - The result of copying is exactly the same as a full re-index (id, text, metadata, vector); the tests check this
 
 The active collection is not deleted in place; all operations are built on a newly created versioned physical collection (a zero-downtime pointer swap), on success the pointer changes, and the old target is cleaned up automatically after `retiredIndexRetentionMinutes` (Settings > Housekeeping; default 60 min, minimum 5).
