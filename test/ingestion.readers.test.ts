@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import JSZip from "jszip";
 import { loadFileDocuments, type LoadedFile } from "../src/ingestion/pipeline.js";
 import { fileFormatFor, FILE_FORMATS } from "../src/ingestion/formats.js";
-import { ZIP_MAX_ENTRIES, ZIP_MAX_UNCOMPRESSED_BYTES } from "../src/ingestion/readers/zipFile.js";
+import { loadZipFile, ZIP_MAX_ENTRIES, ZIP_MAX_UNCOMPRESSED_BYTES } from "../src/ingestion/readers/zipFile.js";
 
 const CORPUS = path.resolve("test/eval/corpus");
 
@@ -464,6 +464,14 @@ describe("archive limits", () => {
     );
   });
 
+  it("refuses an entry whose size JSZip does not report, instead of counting it as nothing", async () => {
+    const filePath = await writeEpub("no-size.epub");
+    const archive = await loadZipFile(filePath);
+    // What a JSZip that renamed the private field would leave behind: the size is simply not there.
+    const data = (archive.zip.files["OEBPS/Text/ch2.xhtml"] as unknown as { _data: Record<string, unknown> })._data;
+    delete data.uncompressedSize;
+    await assert.rejects(() => archive.readText("OEBPS/Text/ch2.xhtml"), /does not say how large/);
+  });
 });
 
 describe("text encodings", () => {

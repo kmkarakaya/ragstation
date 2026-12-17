@@ -33,10 +33,16 @@ export type ZipArchive = {
   readText(name: string): Promise<string | null>;
 };
 
-/** What an entry declares it unpacks to; JSZip keeps that in a private field (its own typings call it that). */
-function declaredUncompressedSize(entry: JSZip.JSZipObject): number {
+/**
+ * What an entry declares it unpacks to. JSZip keeps that in a private field (its own typings call it that); a JSZip
+ * that no longer has it would make the size limit count nothing at all, so a missing size is an error, not 0.
+ */
+function declaredUncompressedSize(entry: JSZip.JSZipObject, name: string): number {
   const data = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data;
-  return typeof data?.uncompressedSize === "number" ? data.uncompressedSize : 0;
+  if (typeof data?.uncompressedSize !== "number") {
+    throw new Error(`JSZip does not say how large "${name}" unpacks to, so the archive size limit cannot be checked; the file is not read.`);
+  }
+  return data.uncompressedSize;
 }
 
 /** Opens an archive and checks how many entries it has, before anything in it is inflated. */
@@ -53,7 +59,7 @@ export async function loadZipFile(filePath: string): Promise<ZipArchive> {
     readText: async (name) => {
       const entry = zip.file(name);
       if (!entry) return null;
-      const declared = declaredUncompressedSize(entry);
+      const declared = declaredUncompressedSize(entry, name);
       if (unpacked + declared > ZIP_MAX_UNCOMPRESSED_BYTES) {
         throw new Error(`Reading this archive would unpack more than ${ZIP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)} MB; it is not read.`);
       }
