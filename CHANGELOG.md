@@ -8,7 +8,7 @@ Before 1.0, a release may change the API or settings in ways that need action; i
 
 EPUB e-books.
 
-- **New format: EPUB.** An `.epub` e-book is indexed chapter by chapter: each chapter of the book's spine becomes one Markdown text, so a passage carries its `section` (the headings above it) like in a DOCX or HTML file. A book whose chapters hold no text (a scan of pages, say) gives the usual `FILE_HAS_NO_TEXT` warning; a DRM-protected book cannot be opened at all, so that file is reported as not indexed (`FILE_SKIPPED`) and the job goes on; a broken file fails that file only, as with the other formats. An e-book archive with more than 2000 entries, or one that unpacks to more than 256 MB, is refused before it is read.
+- **New format: EPUB.** An `.epub` e-book is indexed chapter by chapter: each chapter of the book's spine becomes one Markdown text, so a passage carries its `section` (the headings above it) like in a DOCX or HTML file. A book whose chapters hold no text (a scan of pages, say) gives the usual `FILE_HAS_NO_TEXT` warning; a DRM-protected book cannot be opened at all, so that file is reported as not indexed (`FILE_SKIPPED`) and the job goes on; a broken file fails that file only, as with the other formats. An e-book archive with more than 2000 entries, or one that unpacks to more than 256 MB, is refused before it is read. Contributed by [@omerhayyam](https://github.com/omerhayyam) in [#18](https://github.com/kmkarakaya/ragstation/pull/18).
 
 ## 0.12.0 (2026-12-17)
 
