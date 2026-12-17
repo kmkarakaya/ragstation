@@ -1,14 +1,8 @@
 # Roadmap: planned features
 
-What we plan to build, in four parts: work that has an open pull request, what comes next, what comes later, and what is left out on purpose. Within each group the items are roughly in order of priority. There are no dates: a feature ships when it is ready, and each release lists what it added in [CHANGELOG.md](../CHANGELOG.md). Ideas and requests are welcome as [GitHub issues](https://github.com/kmkarakaya/ragstation/issues).
+What we plan to build, in three parts: what comes next, what comes later, and what is left out on purpose. Within each group the items are roughly in order of priority. There are no dates: a feature ships when it is ready, and each release lists what it added in [CHANGELOG.md](../CHANGELOG.md). Ideas and requests are welcome as [GitHub issues](https://github.com/kmkarakaya/ragstation/issues).
 
-An item here says what we want, not how it will be built. Before you write code for one, open an issue and agree on its design with the maintainer ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)); a pull request without that agreement may not be merged.
-
-## In progress
-
-Contributors have opened pull requests for these; they are being reviewed.
-
-- **Upload progress.** In the Documents tab, one progress bar for the whole upload and one per file, with each file's result (done, or why it was refused) ([#2](https://github.com/kmkarakaya/ragstation/issues/2), pull request [#19](https://github.com/kmkarakaya/ragstation/pull/19)).
+An item here says what we want, not how it will be built. Before you write code for one, open an issue and agree on its design with the maintainer ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)); a pull request without that agreement may not be merged. A feature leaves this page when it ships; its release entry is its new home.
 
 ## Next
 
