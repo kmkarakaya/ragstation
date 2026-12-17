@@ -8,7 +8,6 @@ An item here says what we want, not how it will be built. Before you write code 
 
 Contributors have opened pull requests for these; they are being reviewed.
 
-- **EPUB e-books.** Index `.epub` files chapter by chapter in reading order, with the headings as `section`, like DOCX and HTML ([#1](https://github.com/kmkarakaya/ragstation/issues/1), pull request [#18](https://github.com/kmkarakaya/ragstation/pull/18)).
 - **Upload progress.** In the Documents tab, one progress bar for the whole upload and one per file, with each file's result (done, or why it was refused) ([#2](https://github.com/kmkarakaya/ragstation/issues/2), pull request [#19](https://github.com/kmkarakaya/ragstation/pull/19)).
 
 ## Next
