@@ -1,10 +1,9 @@
 import path from "node:path";
-import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
 import { htmlToMarkdown } from "./html.js";
-import { loadZipFile } from "./zipFile.js";
+import { loadZipFile, type ZipArchive } from "./zipFile.js";
 import type { FileReadResult } from "../formats.js";
 
 const OPF_MEDIA_TYPE = "application/oebps-package+xml";
@@ -57,16 +56,6 @@ function resolvePath(baseDir: string, encoded: string): string {
   return path.posix.normalize(decoded.startsWith("/") ? decoded.slice(1) : path.posix.join(baseDir, decoded));
 }
 
-/**
- * An entry as text. The bytes are decoded as UTF-8 and the encoding a chapter's prolog declares is not read: the
- * XML and the EPUB specs require UTF-8 or UTF-16 for a content document, and a book that declares windows-1252
- * (or anything else outside them) is indexed as its UTF-8 decoding, mojibake and all.
- */
-async function readEntry(zip: JSZip, name: string): Promise<string | null> {
-  const entry = zip.file(name);
-  return entry ? entry.async("string") : null;
-}
-
 /** A spine item that holds text: by its media type, or by its extension when the item names none. */
 function isTextPart(item: { path: string; mediaType: string }): boolean {
   return TEXT_MEDIA_TYPES.has(item.mediaType)
@@ -74,13 +63,13 @@ function isTextPart(item: { path: string; mediaType: string }): boolean {
 }
 
 /** The book's text files in reading order, from the spine of the package file (EPUB 2 and 3 both require one). */
-async function chapterPaths(zip: JSZip): Promise<string[]> {
-  const containerXml = await readEntry(zip, "META-INF/container.xml");
+async function chapterPaths(archive: ZipArchive): Promise<string[]> {
+  const containerXml = await archive.readText("META-INF/container.xml");
   if (!containerXml) throw new Error("Not an EPUB: META-INF/container.xml is missing.");
   const rootfiles = descendantsNamed(parseXml(containerXml), "rootfile");
   const rootfile = rootfiles.find((candidate) => attribute(candidate, "media-type") === OPF_MEDIA_TYPE) ?? rootfiles[0];
   const opfPath = rootfile ? resolvePath("", attribute(rootfile, "full-path")) : "";
-  const opfXml = opfPath ? await readEntry(zip, opfPath) : null;
+  const opfXml = opfPath ? await archive.readText(opfPath) : null;
   if (!opfXml) throw new Error("Not an EPUB: the package file named by container.xml is missing.");
 
   const opf = parseXml(opfXml);
@@ -92,21 +81,27 @@ async function chapterPaths(zip: JSZip): Promise<string[]> {
   return descendantsNamed(opf, "itemref")
     .map((itemref) => itemById.get(attribute(itemref, "idref")))
     .filter((item): item is { path: string; mediaType: string } => item !== undefined)
-    .filter((item) => isTextPart(item) && zip.file(item.path) !== null)
+    .filter((item) => isTextPart(item) && archive.has(item.path))
     .map((item) => item.path);
 }
 
-/** An EPUB e-book: one Markdown document per chapter of the book's reading order; headings become sections. */
+/**
+ * An EPUB e-book: one Markdown document per chapter of the book's reading order; headings become sections.
+ *
+ * An entry is read as text: its bytes are decoded as UTF-8 and the encoding a chapter's prolog declares is not
+ * read, because the XML and the EPUB specs require UTF-8 or UTF-16 for a content document, and a book that
+ * declares windows-1252 (or anything else outside them) is indexed as its UTF-8 decoding, mojibake and all.
+ */
 export class EpubLoader extends BaseDocumentLoader {
   constructor(private readonly filePath: string) {
     super();
   }
 
   async load(): Promise<Document[]> {
-    const zip = await loadZipFile(this.filePath);
+    const archive = await loadZipFile(this.filePath);
     const documents: Document[] = [];
-    for (const chapterPath of await chapterPaths(zip)) {
-      const xml = await readEntry(zip, chapterPath);
+    for (const chapterPath of await chapterPaths(archive)) {
+      const xml = await archive.readText(chapterPath);
       if (!xml) continue;
       const markdown = htmlToMarkdown(xml);
       if (markdown.trim().length === 0) continue;

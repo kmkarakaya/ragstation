@@ -37,6 +37,27 @@ async function writeTemp(name: string, content: Buffer | string): Promise<string
   return filePath;
 }
 
+/**
+ * Writes `declared` as the uncompressed size one entry claims in the zip's central directory, which is what the
+ * archive limits read (readers/zipFile.ts). A zip bomb is a small file that claims a huge expansion, so the tests
+ * make one the same way: the record is edited after the archive is written.
+ */
+async function declareUncompressedSize(filePath: string, entryName: string, declared: number): Promise<void> {
+  const bytes = Buffer.from(await fs.readFile(filePath));
+  const signature = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
+  let record = bytes.indexOf(signature);
+  while (record >= 0) {
+    const nameLength = bytes.readUInt16LE(record + 28);
+    if (bytes.subarray(record + 46, record + 46 + nameLength).toString("utf8") === entryName) {
+      bytes.writeBigUInt64LE(BigInt(declared), record + 24);
+      await fs.writeFile(filePath, bytes);
+      return;
+    }
+    record = bytes.indexOf(signature, record + 46 + nameLength);
+  }
+  assert.fail(`the archive has no central directory record for ${entryName}`);
+}
+
 describe("format registry", () => {
   it("lists the formats in the documented order", () => {
     assert.deepEqual(
@@ -199,6 +220,8 @@ async function writeEpub(
     opfPath?: string;
     /** Where the chapter files sit; empty writes them at the archive root. */
     chapterPrefix?: string;
+    /** Entries the spine never reads: images, fonts, and anything else an illustrated book carries. */
+    extraEntries?: Array<{ name: string; data: string | Buffer }>;
   } = {},
 ): Promise<string> {
   const chapters = options.chapters ?? [
@@ -241,6 +264,7 @@ async function writeEpub(
   for (const chapter of chapters) {
     zip.file(`${chapterPrefix}${decodeURIComponent(chapter.href.replace(/^\//, ""))}`, chapter.body);
   }
+  for (const entry of options.extraEntries ?? []) zip.file(entry.name, entry.data);
   return writeTemp(name, await zip.generateAsync({ type: "nodebuffer" }));
 }
 
@@ -335,7 +359,42 @@ describe("broken files", () => {
   }
 });
 
-/** An archive is untrusted input, so both zip readers refuse one that would cost too much memory (readers/zipFile.ts). */
+/** A minimal presentation: `slides` in presentation order, plus whatever entries the test asks for. */
+async function writePptx(
+  name: string,
+  slides: string[],
+  extraEntries: Array<{ name: string; data: string | Buffer }> = [],
+): Promise<string> {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`);
+  zip.file("_rels/.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+  </Relationships>`);
+  zip.file("ppt/presentation.xml", `<?xml version="1.0"?>
+    <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <p:sldIdLst>${slides.map((_slide, index) => `<p:sldId id="${256 + index}" r:id="rId${index + 1}"/>`).join("")}</p:sldIdLst>
+    </p:presentation>`);
+  zip.file("ppt/_rels/presentation.xml.rels", `<?xml version="1.0"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      ${slides.map((_slide, index) => `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${index + 1}.xml"/>`).join("")}
+    </Relationships>`);
+  slides.forEach((body, index) => zip.file(`ppt/slides/slide${index + 1}.xml`, body));
+  for (const entry of extraEntries) zip.file(entry.name, entry.data);
+  return writeTemp(name, await zip.generateAsync({ type: "nodebuffer" }));
+}
+
+function slideXml(title: string, text: string): string {
+  const shape = (type: string, value: string): string => `<p:sp>
+    <p:nvSpPr><p:cNvPr id="1" name="${type}"/><p:nvPr><p:ph type="${type}"/></p:nvPr></p:nvSpPr>
+    <p:txBody><a:p><a:r><a:t>${value}</a:t></a:r></a:p></p:txBody>
+  </p:sp>`;
+  return `<?xml version="1.0"?>
+    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree>${shape("title", title)}${shape("body", text)}</p:spTree></p:cSld>
+    </p:sld>`;
+}
+
+/** The two readers that open a zip with JSZip (EPUB and PPTX) refuse an archive that would cost too much memory. */
 describe("archive limits", () => {
   const epubWithExtraEntries = async (): Promise<string> => {
     const zip = new JSZip();
@@ -351,27 +410,60 @@ describe("archive limits", () => {
     await assert.rejects(() => load(filePath), new RegExp(`more than the limit of ${ZIP_MAX_ENTRIES}`));
   });
 
-  it("refuses an archive whose entries declare more unpacked text than the limit", async () => {
-    const zip = new JSZip();
-    zip.file("mimetype", "application/epub+zip");
-    zip.file("OEBPS/content.opf", `<?xml version="1.0"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
-        <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
-        <spine><itemref idref="c1"/></spine>
-      </package>`);
-    zip.file("OEBPS/ch1.xhtml", `<html><body><h1>Small</h1><p>A few bytes.</p></body></html>`);
-    const bytes = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
-    // A zip bomb is a small file whose central directory claims a huge expansion: the uncompressed size of the last
-    // central record (signature PK\x01\x02) sits 24 bytes in, and JSZip reads it before it inflates anything.
-    const record = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
-    assert.ok(record >= 0, "the archive has a central directory record");
-    bytes.writeUInt32LE(ZIP_MAX_UNCOMPRESSED_BYTES + 1, record + 24);
-    const filePath = await writeTemp("bomb.epub", bytes);
+  it("refuses an e-book whose chapter declares more than the limit unpacks to", async () => {
+    const filePath = await writeEpub("bomb.epub");
+    await declareUncompressedSize(filePath, "OEBPS/Text/ch2.xhtml", ZIP_MAX_UNCOMPRESSED_BYTES + 1);
     await assert.rejects(
       () => load(filePath),
       new RegExp(`more than ${ZIP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)} MB`),
     );
   });
+
+  it("reads an illustrated e-book whose images and fonts declare more than the limit", async () => {
+    const filePath = await writeEpub("illustrated.epub", {
+      chapters: [{ href: "Text/ch1.xhtml", body: `<html><body><h1>Chapter One</h1><p>It was a bright cold day.</p></body></html>` }],
+      extraEntries: [
+        { name: "OEBPS/Images/cover.png", data: Buffer.alloc(4096, 7) },
+        { name: "OEBPS/Fonts/Book.woff2", data: Buffer.alloc(4096, 9) },
+      ],
+    });
+    for (const entry of ["OEBPS/Images/cover.png", "OEBPS/Fonts/Book.woff2"]) {
+      await declareUncompressedSize(filePath, entry, ZIP_MAX_UNCOMPRESSED_BYTES);
+    }
+    const { documents, warnings } = await load(filePath);
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /bright cold day/);
+  });
+
+  it("reads a presentation whose media declare more than the limit", async () => {
+    const filePath = await writePptx("media.pptx", [slideXml("Targets", "Renewals exceed 91 percent.")], [
+      { name: "ppt/media/video1.mp4", data: Buffer.alloc(4096, 7) },
+    ]);
+    await declareUncompressedSize(filePath, "ppt/media/video1.mp4", ZIP_MAX_UNCOMPRESSED_BYTES);
+    const { documents } = await load(filePath);
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /Renewals exceed 91 percent/);
+  });
+
+  it("refuses a presentation with more entries than the limit", async () => {
+    const extraEntries = Array.from({ length: ZIP_MAX_ENTRIES }, (_unused, index) => ({
+      name: `ppt/media/part${index}.bin`,
+      data: Buffer.alloc(16, 3),
+    }));
+    const filePath = await writePptx("many-entries.pptx", [slideXml("Targets", "Renewals.")], extraEntries);
+    await assert.rejects(() => load(filePath), new RegExp(`more than the limit of ${ZIP_MAX_ENTRIES}`));
+  });
+
+  it("refuses a presentation whose slide declares more than the limit unpacks to", async () => {
+    const filePath = await writePptx("bomb.pptx", [slideXml("Targets", "Renewals exceed 91 percent.")]);
+    await declareUncompressedSize(filePath, "ppt/slides/slide1.xml", ZIP_MAX_UNCOMPRESSED_BYTES + 1);
+    await assert.rejects(
+      () => load(filePath),
+      new RegExp(`more than ${ZIP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)} MB`),
+    );
+  });
+
 });
 
 describe("text encodings", () => {
