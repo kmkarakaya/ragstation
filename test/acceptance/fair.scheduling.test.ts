@@ -192,6 +192,7 @@ describe("external embedding service through the scheduler", () => {
   });
 
   it("cancels the request to the service when its only search gives up", async () => {
+    clearEmbeddingInstances();
     const embeddings = getEmbeddings(runtimeConfig, {
       provider: "openai-compatible",
       model: "fake-model",

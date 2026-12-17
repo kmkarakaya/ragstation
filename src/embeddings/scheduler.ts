@@ -120,6 +120,8 @@ export type QueryRequestOptions = {
    * QueueTimeoutError (waitedMs counted from `startedAt`).
    */
   queueTimeout?: { startedAt: number; timeoutMs: number };
+  getCached?: () => number[] | undefined;
+  onResolved?: (vector: number[]) => void;
 };
 
 export type DocumentRequestOptions = {
@@ -154,6 +156,8 @@ type Pending<T> = Settleable & {
 type QueryItem = Pending<number[]> & {
   text: string;
   onStart?: () => void;
+  getCached?: () => number[] | undefined;
+  onResolved?: (vector: number[]) => void;
 };
 
 type DocumentItem = Pending<number[][]> & {
@@ -222,7 +226,16 @@ export class EmbeddingScheduler {
   embedQuery(text: string, options: QueryRequestOptions = {}): Promise<number[]> {
     if (options.signal?.aborted) return Promise.reject(abortError());
     return new Promise<number[]>((resolve, reject) => {
-      const item: QueryItem = { text, resolve, reject, signal: options.signal, onStart: options.onStart, settled: false };
+      const item: QueryItem = {
+        text,
+        resolve,
+        reject,
+        signal: options.signal,
+        onStart: options.onStart,
+        getCached: options.getCached,
+        onResolved: options.onResolved,
+        settled: false,
+      };
       this.watchAbort(item, () => {
         const index = this.queries.indexOf(item);
         if (index !== -1) this.queries.splice(index, 1);
@@ -323,8 +336,17 @@ export class EmbeddingScheduler {
   }
 
   private sendQueries(): void {
-    const batch = this.queries.splice(0, this.maxMerged);
-    if (batch.length === 0) return;
+    const queued = this.queries.splice(0, this.maxMerged);
+    const batch: QueryItem[] = [];
+    for (const item of queued) {
+      const cached = item.getCached?.();
+      if (cached) this.settle(item, () => item.resolve(cached));
+      else batch.push(item);
+    }
+    if (batch.length === 0) {
+      queueMicrotask(() => this.pump());
+      return;
+    }
     const controller = new AbortController();
     let abandoned = 0;
     for (const item of batch) {
@@ -345,13 +367,23 @@ export class EmbeddingScheduler {
         // A stage callback must never break the queue.
       }
     }
+    const texts = [...new Set(batch.map((item) => item.text))];
+    const indexes = new Map(texts.map((text, index) => [text, index]));
     this.queryCallsInFlight += 1;
-    this.call(batch.map((item) => item.text), "query", controller.signal)
+    this.call(texts, "query", controller.signal)
       .then((vectors) => {
-        batch.forEach((item, index) => this.settle(item, () => {
-          const vector = vectors[index];
-          if (vector) item.resolve(vector);
-          else item.reject(new Error("The embedding call returned fewer vectors than texts."));
+        batch.forEach((item) => this.settle(item, () => {
+          const vector = vectors[indexes.get(item.text)!];
+          if (!vector) {
+            item.reject(new Error("The embedding call returned fewer vectors than texts."));
+            return;
+          }
+          try {
+            item.onResolved?.(vector);
+          } catch {
+            // A cache callback must never break the queue.
+          }
+          item.resolve(vector);
         }));
       }, (error: unknown) => {
         const failure = error instanceof Error ? error : new Error(String(error));

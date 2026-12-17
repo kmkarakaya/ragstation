@@ -29,6 +29,7 @@ import {
 
 export { EmbeddingHttpError, OpenAICompatibleEmbeddings } from "./openaiCompatibleEmbeddings.js";
 export { BuiltinModelLoadError, builtinModelRuntimeStates, clearLoadedBuiltinModels, closeBuiltinModels, isBuiltinModelCached } from "./builtin.js";
+export { QueryEmbeddingCache } from "./queryCache.js";
 export type { BuiltinModelRuntimeState, EmbeddingWaitReason, QueryEmbeddingHooks } from "./builtin.js";
 export * from "./models.js";
 

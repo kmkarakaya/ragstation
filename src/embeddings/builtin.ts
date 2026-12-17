@@ -12,6 +12,7 @@ import {
   type DocumentRequestOptions,
   type EmbeddingSchedulerStatus,
 } from "./scheduler.js";
+import { QueryEmbeddingCache } from "./queryCache.js";
 
 /**
  * In-process embeddings (transformers.js on CPU). The model is downloaded into cacheDir on first use and
@@ -308,6 +309,7 @@ export class BuiltinEmbeddings extends Embeddings {
   private readonly loader: BuiltinModelLoader;
   private readonly batchSize: number;
   private readonly loadOptions: BuiltinModelLoadOptions;
+  private readonly queryCache = new QueryEmbeddingCache();
 
   constructor(fields: { model: string; cacheDir: string; loader?: BuiltinModelLoader; batchSize?: number; threads?: number }) {
     super({});
@@ -375,6 +377,9 @@ export class BuiltinEmbeddings extends Embeddings {
    * takes the query out of the queue.
    */
   async embedQuery(text: string, hooks: QueryEmbeddingHooks = {}): Promise<number[]> {
+    if (hooks.signal?.aborted) throw schedulerAbortError();
+    const cached = this.queryCache.get(text);
+    if (cached) return cached;
     let queueTimeout = hooks.queueTimeout;
     if (!isModelReady(this.spec, this.cacheDir)) {
       hooks.onWaiting?.("model_loading");
@@ -388,6 +393,8 @@ export class BuiltinEmbeddings extends Embeddings {
       onWaiting: hooks.onWaiting,
       onStart: hooks.onStart,
       queueTimeout,
+      getCached: () => this.queryCache.get(text),
+      onResolved: (vector) => this.queryCache.set(text, vector),
     });
   }
 }

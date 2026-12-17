@@ -1,7 +1,8 @@
 import { Embeddings } from "@langchain/core/embeddings";
 import type { FetchLike } from "../providers/openaiCompatible.js";
 import type { QueryEmbeddingHooks } from "./builtin.js";
-import type { DocumentRequestOptions, EmbeddingScheduler, EmbedKind } from "./scheduler.js";
+import { abortError, type DocumentRequestOptions, type EmbeddingScheduler, type EmbedKind } from "./scheduler.js";
+import { QueryEmbeddingCache } from "./queryCache.js";
 
 /**
  * Embeddings from any OpenAI-compatible `/v1/embeddings` API (Ollama, LM Studio, vLLM, OpenAI...). Every call
@@ -160,6 +161,7 @@ export class OpenAICompatibleEmbeddings extends Embeddings {
   readonly model: string;
   private readonly batchSize: number;
   private readonly scheduler: EmbeddingScheduler;
+  private readonly queryCache = new QueryEmbeddingCache();
 
   constructor(fields: OpenAICompatibleEmbeddingsFields) {
     super({});
@@ -192,12 +194,17 @@ export class OpenAICompatibleEmbeddings extends Embeddings {
   }
 
   /** `hooks` report the query's stage (retrieve/query); `hooks.signal` takes it out of the queue. */
-  embedQuery(text: string, hooks: QueryEmbeddingHooks = {}): Promise<number[]> {
+  async embedQuery(text: string, hooks: QueryEmbeddingHooks = {}): Promise<number[]> {
+    if (hooks.signal?.aborted) throw abortError();
+    const cached = this.queryCache.get(text);
+    if (cached) return cached;
     return this.scheduler.embedQuery(text, {
       signal: hooks.signal,
       onWaiting: hooks.onWaiting,
       onStart: hooks.onStart,
       queueTimeout: hooks.queueTimeout,
+      getCached: () => this.queryCache.get(text),
+      onResolved: (vector) => this.queryCache.set(text, vector),
     });
   }
 }
