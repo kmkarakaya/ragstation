@@ -373,8 +373,11 @@ export async function uploadCollectionDocuments(fileList) {
     if (state.files.uploading) return;
     state.files.uploading = true;
     state.files.rejected = [];
-    const maxPerRequest = Math.max(1, Number(state.serverInfo?.uploads?.maxFilesPerRequest) || 20);
-    const maxBytes = Number(state.serverInfo?.uploads?.maxFileSizeBytes) || 0;
+    // Both limits are the server's, read from GET /v1/admin/server-info; the panel keeps no copy of them.
+    // Until the server has answered (or if it could not) one file goes per request and the size check is off,
+    // so the server's own answer says what the limits are instead of a number guessed here.
+    const maxPerRequest = Number(state.serverInfo?.uploads?.maxFilesPerRequest);
+    const maxBytes = Number(state.serverInfo?.uploads?.maxFileSizeBytes);
     const entries = files.map((file) => ({ file, status: "pending", loaded: 0, total: file.size }));
     state.files.upload = { entries };
     renderCollectionFiles();
@@ -385,7 +388,7 @@ export async function uploadCollectionDocuments(fileList) {
         for (const entry of entries) {
             if (isOverSizeLimit(entry.file.size, maxBytes)) {
                 entry.status = "failed";
-                entry.reason = `Larger than the ${Math.round(maxBytes / (1024 * 1024))} MB limit`;
+                entry.reason = `Larger than the ${formatBytes(maxBytes)} limit (Settings > Uploads > Largest file).`;
                 // Reported where the server's refusals are, so the list and the toast count every file that did not go up.
                 state.files.rejected.push({ name: entry.file.name, reason: entry.reason });
             } else {

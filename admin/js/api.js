@@ -383,6 +383,8 @@ export async function adminMutationRequest(url, options = {}) {
  * Like adminMutationRequest for an upload, but sent with XMLHttpRequest so the browser can report how much of
  * the body is on its way: onProgress receives loaded and total bytes. The response and errors are read exactly
  * like apiRequest reads them (401 ends the session, the error envelope is normalized).
+ *
+ * Always a POST: it exists for one thing, sending a multipart form, and mints its action token for that method.
  */
 export async function adminUploadRequest(url, form, { onProgress } = {}) {
     const token = await requestAdminActionToken("POST", normalizeAdminActionPath(url));

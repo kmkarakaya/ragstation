@@ -89,7 +89,10 @@ describe("admin panel static contract", () => {
     // Uploads go in batches of up to the server's per-request limit through XMLHttpRequest, so one request carries
     // several files and each file's progress is derived from the request's byte offsets. The bookkeeping itself
     // lives in admin/js/uploads.js and has its own tests (test/admin.uploads.test.ts); here only the wiring.
-    assert.ok(js.includes("const maxPerRequest = Math.max(1, Number(state.serverInfo?.uploads?.maxFilesPerRequest) || 20);"));
+    // The batch size is the server's, not a number the panel keeps: no fallback of its own, and no limit
+    // printed in the panel's own words either (the size comes from the API, formatted with formatBytes).
+    assert.ok(js.includes("const maxPerRequest = Number(state.serverInfo?.uploads?.maxFilesPerRequest);"));
+    assert.ok(!js.includes("Math.round(maxBytes / (1024 * 1024))"));
     assert.ok(js.includes("for (const batch of planUploadBatches(pending, maxPerRequest)) {"));
     assert.ok(js.includes("form.append(\"files\", entry.file, entry.file.name);"));
     assert.ok(js.includes("await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {"));
