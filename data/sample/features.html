@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>RAGStation - Features</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; color: #1d2733; }
+    main { max-width: 760px; margin: 32px auto; }
+  </style>
+  <script>
+    function trackClick() { /* dropped by the reader */ }
+  </script>
+</head>
+<body>
+  <nav><a href="/">Home</a></nav>
+  <main>
+    <h1>Features</h1>
+    <p>RAGStation is a self-hosted retrieval server. These are the features it ships with.</p>
+
+    <h2>Collections</h2>
+    <p>Each collection is a set of documents indexed with its own settings. A server holds many collections, and each is searched separately.</p>
+
+    <h2>Retrieval</h2>
+    <ul>
+      <li>Chunks are embedded with a built-in model that runs on the CPU.</li>
+      <li>A search returns the closest chunks, each with its source file and a distance.</li>
+      <li>Hybrid search also matches exact terms such as product codes and names.</li>
+    </ul>
+
+    <h2>Answers</h2>
+    <p>Generating a written answer is optional. When it is on, the retrieved chunks are sent to any OpenAI-compatible chat model, which answers only from that context.</p>
+
+    <h2>Access and security</h2>
+    <table>
+      <tr><th>Feature</th><th>What it does</th></tr>
+      <tr><td>Access keys</td><td>Publishable keys limit a client to one collection.</td></tr>
+      <tr><td>Users and roles</td><td>Viewer, operator and admin roles guard the panel.</td></tr>
+      <tr><td>Audit log</td><td>Records who did what, from where.</td></tr>
+    </table>
+  </main>
+  <footer>Sample document</footer>
+</body>
+</html>
