@@ -15,6 +15,7 @@ import type { FileWarning } from "./formats.js";
  *
  * Protocol (see parsingWorker.ts):
  *   main -> worker  { type: "load-file", id, file } | { type: "split", id, documents, options } | { type: "hash-file", id, filePath }
+ *   main -> worker  { type: "cancel-load-file", id }
  *   worker -> main  { type: "documents", id, documents, warnings? } | { type: "hash", id, hash } | { type: "error", id, message }
  *
  * A file that cannot be read rejects with the loader's own message, exactly as in-process, so per-file fault

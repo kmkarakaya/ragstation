@@ -31,8 +31,8 @@ export const OCR_MAX_RENDER_PIXELS = 8_000_000;
 /** The largest image file OCR decodes (width x height); a small file can declare a huge image. */
 export const OCR_MAX_IMAGE_PIXELS = 40_000_000;
 /**
- * OCR time of one file. Pages wait in one queue and the parsing worker cannot stop a file it is reading, so a long
- * scan (or a cancelled job) must not hold OCR for hours; the pages after the limit are reported as left out.
+ * OCR time of one file. Pages wait in one queue, so a long scan must not hold OCR for hours even when cancellation
+ * is not what stops it; the pages after the limit are reported as left out.
  */
 export const OCR_MAX_FILE_MS = 15 * 60_000;
 /** Conservative uncompressed size per language pack (4.0.0_best_int is typically 4-16 MB). */

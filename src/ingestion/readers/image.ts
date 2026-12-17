@@ -65,7 +65,7 @@ export class ImageDocumentLoader extends BaseDocumentLoader {
 
       let recognition: OcrRecognition;
       try {
-        recognition = await recognize(bytes);
+        recognition = await recognize(bytes, this.signal);
       } catch (error) {
         if (this.signal?.aborted) throw error;
         this.warnings.push({
