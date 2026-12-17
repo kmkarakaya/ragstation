@@ -42,7 +42,7 @@ export type AnalyzeIndexingSourceOptions = {
    * Reads, hashes and normalizes one file (default: in this thread). The index build passes the parsing worker's
    * loader, so a large PDF never stops the HTTP thread.
    */
-  loadFile?: (file: SourceFileToLoad) => Promise<LoadedFile>;
+  loadFile?: (file: SourceFileToLoad, options?: { signal?: AbortSignal }) => Promise<LoadedFile>;
   /** Checked before each file: an aborted analysis stops with "Build aborted". */
   signal?: AbortSignal;
   /** Collection OCR settings for every file; the index build usually forwards them through its custom loadFile. */
@@ -69,7 +69,8 @@ export async function analyzeIndexingSource(
   const unsupportedFiles: UnsupportedSourceFile[] = [];
   const fileWarnings: SourceFileWarning[] = [];
   const loadedDocuments: Document[] = [];
-  const loadFile = options.loadFile ?? loadFileDocuments;
+  const loadFile: (file: SourceFileToLoad, loadOptions?: { signal?: AbortSignal }) => Promise<LoadedFile> = options.loadFile
+    ?? ((file, loadOptions) => loadFileDocuments(file, loadOptions?.signal));
 
   for (const filePath of sourceFilePaths) {
     if (options.signal?.aborted) throw new Error("Build aborted");
@@ -86,7 +87,10 @@ export async function analyzeIndexingSource(
     }
 
     try {
-      const { documents, warnings } = await loadFile({ filePath, extension, sourceType, ...(options.ocr ? { ocr: options.ocr } : {}) });
+      const { documents, warnings } = await loadFile(
+        { filePath, extension, sourceType, ...(options.ocr ? { ocr: options.ocr } : {}) },
+        { signal: options.signal },
+      );
       loadedDocuments.push(...documents);
       for (const warning of warnings) fileWarnings.push({ path: filePath, ...warning });
       sourceFiles.push({
@@ -96,6 +100,7 @@ export async function analyzeIndexingSource(
         loadedDocumentCount: documents.length,
       });
     } catch (error: any) {
+      if (options.signal?.aborted) throw error;
       emitOperationalLog(options.logEvent, {
         operation: "load_file",
         status: "failed",
@@ -186,7 +191,8 @@ export async function hashSourceFile(filePath: string): Promise<string> {
  * Reads one file: its text parts as documents (normalized; metadata, document ids and the SHA-256 of the file
  * included), and warnings about it. A file without any text gives FILE_HAS_NO_TEXT and no documents.
  */
-export async function loadFileDocuments({ filePath, extension, sourceType, ocr }: SourceFileToLoad): Promise<LoadedFile> {
+export async function loadFileDocuments({ filePath, extension, sourceType, ocr }: SourceFileToLoad, signal?: AbortSignal): Promise<LoadedFile> {
+  if (signal?.aborted) throw new Error("Build aborted");
   const format = fileFormatFor(extension);
   if (!format) throw new Error(`Unsupported file extension: ${extension}`);
   if (format.ocrOnly && !ocr) {
@@ -195,7 +201,7 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr }
     return { documents: [], warnings: [noTextWarning(format, false)] };
   }
   const hash = await hashSourceFile(filePath);
-  const read = await format.read(filePath, { ...(ocr ? { ocr } : {}) });
+  const read = await format.read(filePath, { ...(ocr ? { ocr } : {}) }, signal);
   const warnings = [...(read.warnings ?? [])];
 
   let parts = read.documents
@@ -214,7 +220,10 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr }
       sourceHash: hash,
     },
   }));
-  if (documents.length === 0) warnings.push(noTextWarning(format, ocr !== undefined));
+  // When OCR failed on the file, FILE_OCR_INCOMPLETE already explains that nothing of it is searchable.
+  if (documents.length === 0 && !warnings.some((warning) => warning.code === "FILE_OCR_INCOMPLETE")) {
+    warnings.push(noTextWarning(format, ocr !== undefined));
+  }
   return { documents, warnings };
 }
 

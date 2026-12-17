@@ -13,8 +13,8 @@
  * Usage: npm run eval -- [--chunk-size N] [--chunk-overlap N] [--k N] [--threshold X] [--corpus DIR] [--questions FILE]
  *        [--no-titles] [--no-dedupe] [--embedding-model ID] [--rerank] [--rerank-model ID] [--candidates N] [--min-score X]
  *        [--hybrid] [--keyword-weight N] [--neighbours N] [--no-ocr] [--ocr-languages eng,tur]
- * --no-ocr       read the corpus the way a collection with OCR switched off does: scanned PDF pages and image
- *                 files contribute no chunks, so their questions miss.
+ * --no-ocr       read the corpus as a collection with OCR switched off does: scanned PDF pages and image files
+ *                 contribute no chunks, so their questions miss.
  * --ocr-languages  comma-separated tesseract.js-data codes; default eng,tur because the corpus has English and Turkish scans.
  * --neighbours N  also report whether the expected text is in the context /query builds: the passages found plus N
  *                 chunks on each side (1-3), joined as buildNeighbourContext does. Does not change the search.
@@ -44,6 +44,7 @@ import { builtinRerankModelIds, DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CAN
 import { loadFileDocuments, sourceTypeForExtension } from "../src/ingestion/pipeline.js";
 import { matchesExpectedFile } from "./evalSource.js";
 import { normalizeOcrLanguages } from "../src/ocr/settings.js";
+import { closeOcrWorkers } from "../src/ocr/tesseract.js";
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is embedded for a chunk, exactly as the indexer does it (buildPhysicalCollection.ts): the chunk text, and
@@ -525,5 +526,5 @@ async function main(): Promise<void> {
 try {
   await main();
 } finally {
-  await closeBuiltinModels();
+  await Promise.all([closeBuiltinModels(), closeOcrWorkers()]);
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { after, before, describe, it } from "node:test";
 import { normalizeOcrLanguages } from "../src/ocr/settings.js";
-import { ensureOcrLanguageData } from "../src/ocr/tesseract.js";
+import { assertDiskSpaceForOcrData, ensureOcrLanguageData, WarmWorkerPool } from "../src/ocr/tesseract.js";
 
 describe("OCR language settings and data cache", () => {
   let dir: string;
@@ -76,5 +76,52 @@ describe("OCR language settings and data cache", () => {
       /OCR language data for "eng" could not be downloaded \(HTTP 503\).*internet access/,
     );
     await assert.rejects(fs.stat(path.join(cacheDir, "eng.traineddata")));
+  });
+
+  it("refuses to download OCR language data when free disk space is too low", async () => {
+    const cacheDir = path.join(dir, "low-disk");
+    let fetches = 0;
+    globalThis.fetch = (async () => {
+      fetches += 1;
+      return new Response(gzipSync(Buffer.alloc(2048, 1)), { status: 200 });
+    }) as typeof fetch;
+
+    const lowDiskStatfs = async () => ({ bavail: 100n, bsize: 1024n * 1024n }); // 100 MB free
+    await assert.rejects(
+      ensureOcrLanguageData(["eng"], cacheDir, { statfs: lowDiskStatfs }),
+      /Not enough free disk space to download OCR language data/,
+    );
+    assert.equal(fetches, 0, "no network fetch when disk space is insufficient");
+
+    // A failing statfs skips the check instead of blocking downloads.
+    await assert.doesNotReject(assertDiskSpaceForOcrData(1, cacheDir, async () => { throw new Error("unsupported"); }));
+  });
+});
+
+describe("OCR warm worker pool", () => {
+  it("reuses workers per language set and evicts the least recently used idle worker", async () => {
+    type FakeWorker = { id: string; terminate(): Promise<void> };
+    const created: string[] = [];
+    const terminated: string[] = [];
+    const pool = new WarmWorkerPool<FakeWorker>(2, 60_000);
+    const acquire = async (key: string) => {
+      const { worker, entry } = await pool.acquire(key, async () => {
+        created.push(key);
+        return { id: key, terminate: async () => { terminated.push(key); } };
+      });
+      pool.release(entry);
+      return worker;
+    };
+
+    const eng = await acquire("eng");
+    await acquire("tur");
+    assert.equal(await acquire("eng"), eng, "switching languages must not recreate the English worker");
+    assert.deepEqual(created, ["eng", "tur"]);
+
+    await acquire("fra");
+    assert.deepEqual(terminated, ["tur"], "the least recently used worker is evicted at the cap");
+    await pool.close();
+    assert.deepEqual(terminated.sort(), ["eng", "fra", "tur"]);
+    assert.equal(pool.size, 0);
   });
 });

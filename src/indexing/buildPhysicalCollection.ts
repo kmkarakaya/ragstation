@@ -2,8 +2,7 @@ import path from "node:path";
 import { analyzeIndexingSource, SUPPORTED_EXTENSIONS, type LoadedFile } from "../ingestion/pipeline.js";
 import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from "../documents/collectionFiles.js";
 import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHost.js";
-import { distanceMetricOf } from "../vectorStores/chroma.js";
-import { vectorStoreAdapterFor } from "../vectorStores/index.js";
+import { chromaVectorStoreAdapter, distanceMetricOf } from "../vectorStores/chroma.js";
 import type { IndexReader, StoredChunk, VectorStoreAdapter } from "../vectorStores/types.js";
 import { assertCollectionReadable, createVectorStore } from "../rag.js";
 import type {
@@ -170,7 +169,7 @@ export async function buildPhysicalCollection(input: {
   const log = input.log ?? console.log;
   const deps = input.deps ?? {};
   const startedAt = Date.now();
-  const adapter = input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
+  const adapter = input.vectorStoreAdapter ?? chromaVectorStoreAdapter(runtimeConfig);
   const loadSource = deps.analyzeIndexingSource ?? analyzeIndexingSource;
   const createCollection = deps.createCollection ?? ((collectionInput: Parameters<VectorStoreAdapter["createCollection"]>[0]) => adapter.createCollection(collectionInput));
   const assertReadable = deps.assertReadable ?? ((readableInput: Parameters<VectorStoreAdapter["assertReadable"]>[0]) => adapter.assertReadable(readableInput));
@@ -209,8 +208,6 @@ export async function buildPhysicalCollection(input: {
       : null,
     ocr: ocrEnabled,
     ocrLanguages,
-    // The database the index is built in: recorded in the snapshot, so a server switched to another one shows it.
-    vectorStore: adapter.type,
   };
   // OCR language data lives with the other downloaded models, in its own subdirectory. It is plain data so it can
   // cross into the parsing worker with every file request.
@@ -321,7 +318,7 @@ export async function buildPhysicalCollection(input: {
     const reusedFiles = new Map<string, { file: Parameters<typeof parser.loadFile>[0]; sourceHash: string }>();
     let reusedFileCount = 0;
     let reusedChunkCount = 0;
-    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0], options?: { signal?: AbortSignal }): Promise<LoadedFile> => {
       const file = fileOcrOptions ? { ...requestedFile, ocr: fileOcrOptions } : requestedFile;
       const reusable = reusableFiles.get(file.filePath);
       if (reusable && await hashFile(file.filePath) === reusable.sourceHash) {
@@ -338,7 +335,7 @@ export async function buildPhysicalCollection(input: {
         // A copied file was read before; its warnings were reported by the job that read it.
         return { documents, warnings: [] };
       }
-      return parser.loadFile(file);
+      return parser.loadFile(file, options);
     };
 
     // The collection's own folder of uploaded documents (it does not exist until the first upload), or the
@@ -528,7 +525,7 @@ export async function buildPhysicalCollection(input: {
     });
     await input.onPlan?.({ mode: decision.mode, fullReason: decision.fullReason, reusedFileCount, reusedChunkCount });
     if (signal?.aborted) throw new Error("Build aborted");
-    log(`Split documents into ${indexedChunks.length} chunks. Indexing into the vector store...`);
+    log(`Split documents into ${indexedChunks.length} chunks. Indexing into Chroma...`);
     await onEvent?.({
       status: "running",
       stage: "indexing",
