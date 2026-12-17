@@ -12,7 +12,7 @@ type UploadEntry = { file: { name: string; size: number }; status: string; loade
 type Uploads = {
   isOverSizeLimit(size: number, maxBytes: number): boolean;
   planUploadBatches(entries: UploadEntry[], maxPerRequest: number): UploadEntry[][];
-  applyRequestProgress(batch: UploadEntry[], loaded: number): void;
+  applyRequestProgress(batch: UploadEntry[], loaded: number, total: number): void;
   applyUploadAnswer(batch: UploadEntry[], answer: { uploaded?: { name: string }[]; rejected?: { name: string; reason: string }[]; reason?: string }):
     { uploaded: string[]; rejections: { name: string; reason: string }[] };
   uploadReportComplete(entries: UploadEntry[]): boolean;
@@ -59,15 +59,31 @@ describe("admin panel upload bookkeeping", () => {
 
   it("hands each file the bytes that arrive after the ones before it", () => {
     const batch = sending([entry("a.txt", 100), entry("b.txt", 200)]);
-    uploads.applyRequestProgress(batch, 0);
+    uploads.applyRequestProgress(batch, 0, 300);
     assert.deepEqual(batch.map((item) => item.loaded), [0, 0]);
-    uploads.applyRequestProgress(batch, 150);
+    uploads.applyRequestProgress(batch, 150, 300);
     assert.deepEqual(batch.map((item) => item.loaded), [100, 50]);
     // A file never goes past its own size, and one that has not started stays at zero.
-    uploads.applyRequestProgress(batch, 10_000);
+    uploads.applyRequestProgress(batch, 10_000, 300);
     assert.deepEqual(batch.map((item) => item.loaded), [100, 200]);
-    uploads.applyRequestProgress(batch, -5);
+    uploads.applyRequestProgress(batch, -5, 300);
     assert.deepEqual(batch.map((item) => item.loaded), [0, 0]);
+  });
+
+  it("counts the multipart body's overhead, so no bar runs ahead of its file", () => {
+    // xhr.upload.onprogress reports the whole body: boundaries and part headers are bytes too. Two 100-byte
+    // files travel in a 250-byte body, so unscaled the first bar would read 100% at byte 100 of 250.
+    const batch = sending([entry("a.txt", 100), entry("b.txt", 100)]);
+    uploads.applyRequestProgress(batch, 100, 250);
+    assert.deepEqual(batch.map((item) => item.loaded), [80, 0], "byte 100 of the body is not yet the end of the first file");
+    uploads.applyRequestProgress(batch, 125, 250);
+    assert.deepEqual(batch.map((item) => item.loaded), [100, 0], "the first file ends where its own bytes end");
+    uploads.applyRequestProgress(batch, 250, 250);
+    assert.deepEqual(batch.map((item) => item.loaded), [100, 100], "the last byte of the body is the last byte of the last file");
+    // No total to scale by (the browser could not compute one): the bytes are taken as they are.
+    const unknown = sending([entry("a.txt", 100)]);
+    uploads.applyRequestProgress(unknown, 40, 0);
+    assert.equal(unknown[0].loaded, 40);
   });
 
   it("marks the files the server stored, the ones it refused, and the ones its answer never named", () => {

@@ -34,11 +34,17 @@ export function planUploadBatches(entries, maxPerRequest) {
 /**
  * Spreads the bytes one request has sent over the files of its batch, in the order they were sent: each file
  * takes the bytes that arrive after the ones before it.
+ *
+ * `loaded` counts the whole multipart body and `total` is that body's length, boundaries and part headers
+ * included, so it is scaled onto the files' own bytes first. Unscaled, a bar reads 100% while its file still
+ * has bytes to send and the last one only reaches the end at the trailing boundary.
  */
-export function applyRequestProgress(batch, loaded) {
+export function applyRequestProgress(batch, loaded, total) {
+    const bytes = batch.reduce((sum, entry) => sum + entry.file.size, 0);
+    const scale = total > 0 ? bytes / total : 1;
     let offset = 0;
     for (const entry of batch) {
-        entry.loaded = Math.max(0, Math.min(entry.file.size, loaded - offset));
+        entry.loaded = Math.max(0, Math.min(entry.file.size, loaded * scale - offset));
         offset += entry.file.size;
     }
 }

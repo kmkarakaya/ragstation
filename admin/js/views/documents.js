@@ -404,8 +404,8 @@ export async function uploadCollectionDocuments(fileList) {
             for (const entry of batch) form.append("files", entry.file, entry.file.name);
             try {
                 const result = await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {
-                    onProgress: (loaded) => {
-                        applyRequestProgress(batch, loaded);
+                    onProgress: (loaded, total) => {
+                        applyRequestProgress(batch, loaded, total);
                         scheduleUploadProgressRender();
                     },
                 });

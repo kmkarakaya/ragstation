@@ -93,8 +93,8 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("for (const batch of planUploadBatches(pending, maxPerRequest)) {"));
     assert.ok(js.includes("form.append(\"files\", entry.file, entry.file.name);"));
     assert.ok(js.includes("await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {"));
-    assert.ok(js.includes("onProgress: (loaded) => {"));
-    assert.ok(js.includes("applyRequestProgress(batch, loaded);"));
+    assert.ok(js.includes("onProgress: (loaded, total) => {"));
+    assert.ok(js.includes("applyRequestProgress(batch, loaded, total);"));
     assert.ok(js.includes("applyUploadAnswer(batch,"), "the server's answer is applied to the batch's entries");
     assert.ok(html.includes('id="filesUploadProgress"'), "the upload progress panel exists");
     assert.ok(js.includes("export function renderUploadProgress()"));
