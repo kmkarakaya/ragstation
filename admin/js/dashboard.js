@@ -10,7 +10,7 @@ import { emptyChatSettingsState, loadChatServicesView, loadChatSettings, resetDe
 import { resetChatbotTab } from "./views/chatbot.js";
 import { emptyDefaultPromptState } from "./views/promptEditor.js";
 import { loadCollections } from "./views/collections.js";
-import { loadCollectionFiles } from "./views/documents.js";
+import { abandonActiveUpload, loadCollectionFiles } from "./views/documents.js";
 import { emptyModelDiscovery, loadConfigDefaults, loadModelDiscovery } from "./views/editor.js";
 import { loadHealth } from "./views/health.js";
 import { resetReadinessAndPlayground, updateReadinessTab } from "./views/inspector.js";
@@ -79,7 +79,9 @@ export function resetDashboardState() {
     state.auditAccessKeys = [];
     state.auditAccessKeysError = null;
     state.jobListStatusFilter = "all";
-    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [] };
+    // An upload still in flight belongs to the collection that is closing; its answer is not reported over the login screen.
+    abandonActiveUpload();
+    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
     state.modelDiscovery = emptyModelDiscovery();
     state.configDefaults = { loaded: false, collectionDefaults: null, modelDefaults: null, chat: null };
     state.jobDetailId = null;

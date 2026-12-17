@@ -101,6 +101,10 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("applyUploadAnswer(batch,"), "the server's answer is applied to the batch's entries");
     assert.ok(html.includes('id="filesUploadProgress"'), "the upload progress panel exists");
     assert.ok(js.includes("export function renderUploadProgress()"));
+    // An upload in flight is tracked outside state.files, which a collection switch replaces: its answer is not
+    // reported over the collection that is open afterwards.
+    assert.ok(js.includes("let activeUpload = null;"));
+    assert.ok(js.includes("if (activeUpload !== upload) return;"));
     assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id, fileName), { method: "DELETE" })'));
     // The removed free-form server path (sourcePath/sourceKind) never comes back; server folders are chosen with the
     // admin-only picker under RAG_SOURCE_FOLDERS_DIR instead.

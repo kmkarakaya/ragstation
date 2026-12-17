@@ -11,9 +11,19 @@ import { settingValues } from "./settings.js";
 
 // ---- Documents tab (a client of the files API) ----
 
+// The upload that is in flight is tracked here and not in state.files: resetFilesTab() replaces that object
+// whenever the selection changes, and an upload started in one collection must not report into the next one's.
+let activeUpload = null;
+
+/** Gives up on the upload in flight (its files still go to the collection it was started in); used when the dashboard resets. */
+export function abandonActiveUpload() {
+    activeUpload = null;
+}
+
 export function resetFilesTab() {
-  state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
-  renderCollectionFiles();
+    abandonActiveUpload();
+    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
+    renderCollectionFiles();
 }
 
 export function setFilesUploadStatus(text) {
@@ -143,6 +153,10 @@ function renderFolderIndexStatus(folderIndex, fileCount) {
 
 export function renderCollectionFiles() {
     if (!elements.tabFiles) return;
+    // Drawn before anything else: this function returns early for a collection with no documents yet and for one
+    // still loading, and the upload report has to disappear or stay in those cases too. The panel is a sibling
+    // of the file list, not a child of it, so clearing the list does not touch it.
+    renderUploadProgress();
     const files = state.files || {};
     const data = files.data;
     const canManage = canAdminAction("manageDocuments");
@@ -252,7 +266,6 @@ export function renderCollectionFiles() {
     if (pendingRemoved.length > 0) {
         elements.filesList.appendChild(createEl("p", "mt-3 text-xs text-slate-600", `Removed from the folder, still in the index: ${pendingRemoved.join(", ")}`));
     }
-    renderUploadProgress();
 }
 
 /** A progress bar: a track with a colored fill at the given width (0 to 100). */
@@ -370,7 +383,11 @@ export async function uploadCollectionDocuments(fileList) {
         showToast("Your role cannot upload documents.", "error");
         return;
     }
-    if (state.files.uploading) return;
+    // One upload at a time, and the token outlives a replaced state.files: selecting another collection while a
+    // request is running must not let a second one start and mix the two reports.
+    if (activeUpload) return;
+    const upload = { collectionId: collection.id };
+    activeUpload = upload;
     state.files.uploading = true;
     state.files.rejected = [];
     // Both limits are the server's, read from GET /v1/admin/server-info; the panel keeps no copy of them.
@@ -412,6 +429,9 @@ export async function uploadCollectionDocuments(fileList) {
                         scheduleUploadProgressRender();
                     },
                 });
+                // The selection changed while the request was running: its files went to the collection it was
+                // started in, whose tab is no longer open. Nothing it answers belongs to what is on screen now.
+                if (activeUpload !== upload) return;
                 const answer = applyUploadAnswer(batch, result);
                 uploaded.push(...answer.uploaded);
                 state.files.rejected.push(...answer.rejections);
@@ -427,6 +447,8 @@ export async function uploadCollectionDocuments(fileList) {
                 }
             }
             renderUploadProgress();
+            // A refused batch goes on to the next one; not when the tab it belongs to is already gone.
+            if (activeUpload !== upload) return;
         }
         if (uploaded.length > 0) {
             showToast(uploaded.length === 1 ? "Uploaded 1 document. Re-index to make it searchable." : `Uploaded ${uploaded.length} documents. Re-index to make them searchable.`, "success");
@@ -435,6 +457,8 @@ export async function uploadCollectionDocuments(fileList) {
             showToast(`${state.files.rejected.length} file(s) were not uploaded. See the Documents tab.`, "error");
         }
     } catch (error) {
+        // Another collection is open: this upload's error is not reported over it.
+        if (activeUpload !== upload) return;
         showErrorToast(error, "Upload failed");
         // What happened stays on screen: the file that failed, and the ones never tried.
         for (const entry of state.files.upload?.entries || []) {
@@ -443,6 +467,9 @@ export async function uploadCollectionDocuments(fileList) {
         }
         renderUploadProgress();
     } finally {
+        // Left behind by a collection switch: the new tab is already drawn and this upload says nothing about it.
+        if (activeUpload !== upload) return;
+        activeUpload = null;
         state.files.uploading = false;
         setFilesUploadStatus("");
         // A clean upload hands over to the document list; a report of refused or unsent files stays until the next upload.
