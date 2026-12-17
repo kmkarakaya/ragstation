@@ -87,13 +87,15 @@ describe("admin panel static contract", () => {
     assert.ok(html.includes('id="filesInput" type="file" multiple'));
     assert.ok(js.includes("`${API.admin}/collections/${id}/files`"));
     // Uploads go in batches of up to the server's per-request limit through XMLHttpRequest, so one request carries
-    // several files and each file's progress is derived from the request's byte offsets.
+    // several files and each file's progress is derived from the request's byte offsets. The bookkeeping itself
+    // lives in admin/js/uploads.js and has its own tests (test/admin.uploads.test.ts); here only the wiring.
     assert.ok(js.includes("const maxPerRequest = Math.max(1, Number(state.serverInfo?.uploads?.maxFilesPerRequest) || 20);"));
-    assert.ok(js.includes("for (let start = 0; start < pending.length; start += maxPerRequest) {"));
+    assert.ok(js.includes("for (const batch of planUploadBatches(pending, maxPerRequest)) {"));
     assert.ok(js.includes("form.append(\"files\", entry.file, entry.file.name);"));
     assert.ok(js.includes("await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {"));
     assert.ok(js.includes("onProgress: (loaded) => {"));
-    assert.ok(js.includes("entry.loaded = Math.max(0, Math.min(entry.file.size, loaded - offsets[index]));"));
+    assert.ok(js.includes("applyRequestProgress(batch, loaded);"));
+    assert.ok(js.includes("applyUploadAnswer(batch,"), "the server's answer is applied to the batch's entries");
     assert.ok(html.includes('id="filesUploadProgress"'), "the upload progress panel exists");
     assert.ok(js.includes("export function renderUploadProgress()"));
     assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id, fileName), { method: "DELETE" })'));

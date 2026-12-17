@@ -4,6 +4,7 @@ import { confirmDialog } from "../dialog.js";
 import { SLOW_SERVER_TEXT, appendChildren, appendText, clearNode, createBadge, createButton, createEl, formatBytes, formatCount, formatDateTime, showErrorToast, showToast, startSlowNotice } from "../dom.js";
 import { describeUploadLimits } from "../serverInfo.js";
 import { elements, state } from "../state.js";
+import { applyRequestProgress, applyUploadAnswer, isOverSizeLimit, planUploadBatches, shouldClearUploadReport } from "../uploads.js";
 import { loadAdminCollectionDetail, mergeCollectionIntoState } from "./collections.js";
 import { reindexCollection, renderCollectionIndexStateBanner } from "./inspector.js";
 import { settingValues } from "./settings.js";
@@ -382,7 +383,7 @@ export async function uploadCollectionDocuments(fileList) {
         // Files over the size limit are marked without being sent; the rest go in batches the server accepts.
         const pending = [];
         for (const entry of entries) {
-            if (maxBytes > 0 && entry.file.size > maxBytes) {
+            if (isOverSizeLimit(entry.file.size, maxBytes)) {
                 entry.status = "failed";
                 entry.reason = `Larger than the ${Math.round(maxBytes / (1024 * 1024))} MB limit`;
             } else {
@@ -391,85 +392,31 @@ export async function uploadCollectionDocuments(fileList) {
         }
         renderUploadProgress();
 
-        for (let start = 0; start < pending.length; start += maxPerRequest) {
-            const batch = pending.slice(start, start + maxPerRequest);
-            // The progress event reports the whole request's bytes, multipart headers included; each file's slice follows the one before it.
-            const offsets = [];
-            let offset = 0;
+        for (const batch of planUploadBatches(pending, maxPerRequest)) {
             for (const entry of batch) {
-                offsets.push(offset);
-                offset += entry.file.size;
                 entry.status = "uploading";
                 entry.loaded = 0;
             }
             renderUploadProgress();
             const form = new FormData();
             for (const entry of batch) form.append("files", entry.file, entry.file.name);
-            // Two files can share a name; a name's entries are matched to its answer in the order they were sent.
-            const queues = new Map();
-            for (const entry of batch) {
-                if (!queues.has(entry.file.name)) queues.set(entry.file.name, []);
-                queues.get(entry.file.name).push(entry);
-            }
-            const take = (name) => {
-                const queue = queues.get(name);
-                return queue && queue.length > 0 ? queue.shift() : null;
-            };
             try {
                 const result = await adminUploadRequest(adminCollectionFilesUrl(collection.id), form, {
                     onProgress: (loaded) => {
-                        batch.forEach((entry, index) => {
-                            entry.loaded = Math.max(0, Math.min(entry.file.size, loaded - offsets[index]));
-                        });
+                        applyRequestProgress(batch, loaded);
                         scheduleUploadProgressRender();
                     },
                 });
-                for (const item of result?.uploaded || []) {
-                    const entry = take(item.name);
-                    if (entry) {
-                        entry.status = "done";
-                        entry.loaded = entry.total;
-                        uploaded.push(item.name);
-                    }
-                }
-                for (const rejection of result?.rejected || []) {
-                    const entry = take(rejection.name);
-                    if (entry) {
-                        entry.status = "rejected";
-                        entry.reason = rejection.reason;
-                        entry.loaded = entry.total;
-                    }
-                    state.files.rejected.push({ name: rejection.name, reason: rejection.reason });
-                }
-                for (const entry of batch) {
-                    if (entry.status === "uploading") {
-                        entry.status = "failed";
-                        entry.reason = entry.reason || "Not uploaded";
-                    }
-                }
+                const answer = applyUploadAnswer(batch, result);
+                uploaded.push(...answer.uploaded);
+                state.files.rejected.push(...answer.rejections);
             } catch (error) {
                 // A file the server refuses (its type, its name, its size) is reported on its bar; the upload goes on.
                 if (Array.isArray(error?.details?.rejected)) {
-                    for (const rejection of error.details.rejected) {
-                        const entry = take(rejection.name);
-                        if (entry) {
-                            entry.status = "rejected";
-                            entry.reason = rejection.reason;
-                            entry.loaded = entry.total;
-                        }
-                        state.files.rejected.push({ name: rejection.name, reason: rejection.reason });
-                    }
-                    for (const entry of batch) {
-                        if (entry.status === "uploading") {
-                            entry.status = "failed";
-                            entry.reason = entry.reason || "Not uploaded";
-                        }
-                    }
+                    const answer = applyUploadAnswer(batch, { rejected: error.details.rejected });
+                    state.files.rejected.push(...answer.rejections);
                 } else if (error?.status === 413) {
-                    for (const entry of batch) {
-                        entry.status = "failed";
-                        entry.reason = error.message;
-                    }
+                    applyUploadAnswer(batch, { reason: error.message });
                 } else {
                     throw error;
                 }
@@ -494,7 +441,7 @@ export async function uploadCollectionDocuments(fileList) {
         state.files.uploading = false;
         setFilesUploadStatus("");
         // A clean upload hands over to the document list; a report of refused or failed files stays until the next upload.
-        if (uploaded.length > 0 && state.files.rejected.length === 0) state.files.upload = null;
+        if (shouldClearUploadReport(uploaded.length, state.files.rejected.length)) state.files.upload = null;
         await refreshSelectedCollectionAfterFileChange();
         renderCollectionFiles();
     }
