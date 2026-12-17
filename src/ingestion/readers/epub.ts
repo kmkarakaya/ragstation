@@ -4,9 +4,12 @@ import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
 import { htmlToMarkdown } from "./html.js";
 import { loadZipFile, type ZipArchive } from "./zipFile.js";
-import type { FileReadResult } from "../formats.js";
+import type { FileReadResult, FileWarning } from "../formats.js";
 
 const OPF_MEDIA_TYPE = "application/oebps-package+xml";
+
+/** The IDPF font obfuscation (EPUB 3.3 §4.4.5), the one `encryption.xml` algorithm that is not encryption. */
+const FONT_OBFUSCATION_ALGORITHM = "http://www.idpf.org/2008/embedding";
 
 /** Spine items that hold text; covers, images and other parts of the book are skipped. */
 const TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "text/html"]);
@@ -86,21 +89,63 @@ async function chapterPaths(archive: ZipArchive): Promise<string[]> {
 }
 
 /**
+ * The resources `META-INF/encryption.xml` names, as zip entry names; empty for a book that declares no encryption.
+ *
+ * The DRM schemes used for e-books (Adobe ADEPT, Readium LCP, Apple) all follow the OCF rule — "OCF encryption
+ * supports only the encryption of entire files within the container, not parts of files", and the ciphertext
+ * replaces the resource in the zip — so the entries themselves are readable and only their bytes are not. Each
+ * protected resource has an `EncryptedData` naming it in `CipherData/CipherReference/@URI`. An entry whose
+ * algorithm is the font obfuscation is left out: it rewrites a font's first 1040 bytes and keeps the rest, and a
+ * font is not a chapter.
+ */
+async function encryptedResourcePaths(archive: ZipArchive): Promise<Set<string>> {
+  const xml = await archive.readText("META-INF/encryption.xml");
+  if (!xml) return new Set();
+  const paths = new Set<string>();
+  for (const encryptedData of descendantsNamed(parseXml(xml), "EncryptedData")) {
+    if (attribute(descendantsNamed(encryptedData, "EncryptionMethod")[0], "Algorithm") === FONT_OBFUSCATION_ALGORITHM) continue;
+    // A fragment names a part of a file, so the file is what stands before the "#".
+    const uri = attribute(descendantsNamed(encryptedData, "CipherReference")[0], "URI").split("#")[0];
+    if (uri) paths.add(resolvePath("", uri));
+  }
+  return paths;
+}
+
+/**
  * An EPUB e-book: one Markdown document per chapter of the book's reading order; headings become sections.
  *
  * An entry is read as text: its bytes are decoded as UTF-8 and the encoding a chapter's prolog declares is not
  * read, because the XML and the EPUB specs require UTF-8 or UTF-16 for a content document, and a book that
  * declares windows-1252 (or anything else outside them) is indexed as its UTF-8 decoding, mojibake and all.
+ *
+ * A chapter `META-INF/encryption.xml` names as encrypted holds ciphertext, and reading it would index that
+ * ciphertext as text. Such a chapter is skipped: the book is refused when nothing else is left to read, and the
+ * skipped chapters are a warning when some chapters could be read.
  */
 export class EpubLoader extends BaseDocumentLoader {
+  warnings: FileWarning[] = [];
+
   constructor(private readonly filePath: string) {
     super();
   }
 
   async load(): Promise<Document[]> {
     const archive = await loadZipFile(this.filePath);
+    const encrypted = await encryptedResourcePaths(archive);
+    const chapters = await chapterPaths(archive);
+    const locked = chapters.filter((chapter) => encrypted.has(chapter));
+    const readable = chapters.filter((chapter) => !encrypted.has(chapter));
+    if (locked.length > 0 && readable.length === 0) {
+      throw new Error(`This e-book's ${locked.length} ${locked.length === 1 ? "chapter is" : "chapters are"} encrypted, so its text cannot be read; nothing of it is indexed.`);
+    }
+    if (locked.length > 0) {
+      this.warnings = [{
+        code: "FILE_ENCRYPTED_PARTS",
+        message: `${locked.length} of this e-book's ${chapters.length} chapters are encrypted and cannot be read; the other ${readable.length} are in the index.`,
+      }];
+    }
     const documents: Document[] = [];
-    for (const chapterPath of await chapterPaths(archive)) {
+    for (const chapterPath of readable) {
       const xml = await archive.readText(chapterPath);
       if (!xml) continue;
       const markdown = htmlToMarkdown(xml);
@@ -112,5 +157,7 @@ export class EpubLoader extends BaseDocumentLoader {
 }
 
 export async function readEpub(filePath: string): Promise<FileReadResult> {
-  return { documents: await new EpubLoader(filePath).load() };
+  const loader = new EpubLoader(filePath);
+  const documents = await loader.load();
+  return { documents, warnings: loader.warnings };
 }

@@ -1544,7 +1544,7 @@ Notes:
 - `details` contains stage-specific metrics such as parsed document count, chunk count, unsupported file count, and the target physical collection name.
 - **Files that need attention** get their own events during `loading_source`, at most 50 per job (`SOURCE_ANALYSIS_COMPLETED` still counts all of them):
   - `FILE_SKIPPED` (`level: "error"`, `details: { file, reason }`): the file could not be read and is not in the index; the job goes on with the other files.
-  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the job continues, but `code` says what to check: `FILE_HAS_NO_TEXT` (no readable text, for example a scanned PDF while OCR is off; nothing of it is searchable), `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong), `FILE_OCR_INCOMPLETE` (some scanned pages or an image could not be OCR'd) or `FILE_OCR_LOW_CONFIDENCE` (the OCR text may contain mistakes).
+  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the job continues, but `code` says what to check: `FILE_HAS_NO_TEXT` (no readable text, for example a scanned PDF while OCR is off; nothing of it is searchable), `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong), `FILE_ENCRYPTED_PARTS` (an e-book declares some of its chapters encrypted, so they are not in the index), `FILE_OCR_INCOMPLETE` (some scanned pages or an image could not be OCR'd) or `FILE_OCR_LOW_CONFIDENCE` (the OCR text may contain mistakes).
   - `level` is `info`, `warning` or `error`. `SOURCE_ANALYSIS_COMPLETED` has `details.fileWarningCount` (all warnings, also those beyond 50).
 - Response includes `Cache-Control: no-store`.
 

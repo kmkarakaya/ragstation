@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -347,6 +347,113 @@ describe("EPUB", () => {
     assert.deepEqual(warnings, []);
     assert.equal(documents.length, 1);
     assert.match(documents[0].pageContent, /Text at the root\./);
+  });
+});
+
+/**
+ * A book a DRM scheme stores: the entry holds AES-256-CBC ciphertext of the chapter (stored, not deflated, as the
+ * OCF spec advises) and `META-INF/encryption.xml` names it, the way LCP, Adobe and Apple write it. `references`
+ * overrides the `CipherReference` when a test needs another shape of the same entry.
+ */
+async function writeProtectedEpub(
+  name: string,
+  encrypted: string[],
+  references?: string[],
+): Promise<string> {
+  const chapters = [
+    { href: "Text/ch1.xhtml", body: `<html><body><h1>Chapter One</h1><p>It was a bright cold day in April.</p></body></html>` },
+    { href: "Text/ch2.xhtml", body: `<html><body><h1>Chapter Two</h1><p>Winston Smith worked in the Records Department.</p></body></html>` },
+  ];
+  const key = randomBytes(32);
+  const entries = chapters.map((chapter) => {
+    if (!encrypted.includes(chapter.href)) return { name: `OEBPS/${chapter.href}`, data: chapter.body };
+    const iv = randomBytes(16);
+    const cipher = createCipheriv("aes-256-cbc", key, iv);
+    const ciphertext = Buffer.concat([cipher.update(chapter.body, "utf8"), cipher.final()]);
+    return { name: `OEBPS/${chapter.href}`, data: Buffer.concat([iv, ciphertext]) };
+  });
+  const encryption = (references ?? encrypted.map((href) =>
+    `<enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>`
+    + `<ds:KeyInfo><ds:RetrievalMethod URI="license.lcpl#/encryption/content_key" Type="http://readium.org/2014/01/lcp#EncryptedContentKey"/></ds:KeyInfo>`
+    + `<enc:CipherData><enc:CipherReference URI="OEBPS/${href}"/></enc:CipherData></enc:EncryptedData>`)).join("");
+  return writeEpub(name, {
+    chapters,
+    extraEntries: [
+      ...entries,
+      {
+        name: "META-INF/encryption.xml",
+        data: `<?xml version="1.0"?>
+          <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#" xmlns:ds="http://www.w3.org/2000/09/xmldsig#">${encryption}</encryption>`,
+      },
+      { name: "META-INF/license.lcpl", data: `{"id":"urn:uuid:protected","links":{}}` },
+    ],
+  });
+}
+
+/** A book whose font is obfuscated the way EPUB 3.3 §4.4 says: the first 1040 bytes XORed with the SHA-1 key. */
+async function writeFontObfuscatedEpub(name: string): Promise<string> {
+  const key = createHash("sha1").update("urn:uuid:font-book", "utf8").digest();
+  const raw = Buffer.from(Array.from({ length: 2000 }, (_unused, index) => (index * 7 + 3) % 256));
+  const obfuscated = Buffer.from(raw);
+  for (let index = 0; index < 1040; index++) obfuscated[index] = raw[index] ^ key[index % 20];
+  return writeEpub(name, {
+    chapters: [{ href: "Text/ch1.xhtml", body: `<html><body><h1>Chapter One</h1><p>It was a bright cold day in April.</p></body></html>` }],
+    extraEntries: [
+      { name: "OEBPS/Fonts/Book.woff2", data: obfuscated },
+      {
+        name: "META-INF/encryption.xml",
+        data: `<?xml version="1.0"?>
+          <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+            <enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+            <enc:CipherData><enc:CipherReference URI="OEBPS/Fonts/Book.woff2"/></enc:CipherData></enc:EncryptedData>
+          </encryption>`,
+      },
+    ],
+  });
+}
+
+describe("protected e-books", () => {
+  it("indexes the readable chapters of a DRM book and warns about the encrypted one, never its ciphertext", async () => {
+    const { documents, warnings } = await load(await writeProtectedEpub("drm.epub", ["Text/ch2.xhtml"]));
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /bright cold day in April/);
+    assert.ok(!documents.some((document) => document.pageContent.includes("Records Department")), "the ciphertext chapter is not indexed");
+    assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_ENCRYPTED_PARTS"]);
+    assert.match(warnings[0].message, /1 of this e-book's 2 chapters are encrypted/);
+  });
+
+  it("refuses a DRM book whose every chapter is encrypted, instead of indexing its ciphertext", async () => {
+    const filePath = await writeProtectedEpub("drm-all.epub", ["Text/ch1.xhtml", "Text/ch2.xhtml"]);
+    await assert.rejects(() => load(filePath), /2 chapters are encrypted, so its text cannot be read/);
+  });
+
+  it("counts a chapter named by a fragment URI as encrypted too", async () => {
+    const { documents, warnings } = await load(await writeProtectedEpub("drm-fragment.epub", ["Text/ch2.xhtml"], [
+      `<enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>`
+      + `<enc:CipherData><enc:CipherReference URI="OEBPS/Text/ch2.xhtml#xpointer(id('p1'))"/></enc:CipherData></enc:EncryptedData>`,
+    ]));
+    assert.equal(documents.length, 1);
+    assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_ENCRYPTED_PARTS"]);
+  });
+
+  it("reads a book whose only protection is an obfuscated font", async () => {
+    const { documents, warnings } = await load(await writeFontObfuscatedEpub("obfuscated-font.epub"));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /bright cold day in April/);
+  });
+
+  it("refuses an archive whose entries are encrypted with a password", async () => {
+    const filePath = await writeEpub("password.epub");
+    const bytes = Buffer.from(await fs.readFile(filePath));
+    const signature = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
+    let record = bytes.indexOf(signature);
+    while (record >= 0) {
+      bytes.writeUInt16LE(bytes.readUInt16LE(record + 8) | 0x0001, record + 8);
+      record = bytes.indexOf(signature, record + 46 + bytes.readUInt16LE(record + 28));
+    }
+    const patched = await writeTemp("password.epub", bytes);
+    await assert.rejects(() => load(patched), /Encrypted zip are not supported/);
   });
 });
 

@@ -31,7 +31,7 @@ import type { OcrReadOptions } from "../ocr/tesseract.js";
 export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd";
 
 /** Something about a file that is indexed but may need attention (a FILE_WARNING job event). */
-export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
+export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_ENCRYPTED_PARTS" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
 export type FileWarning = { code: FileWarningCode; message: string };
 
 /**
