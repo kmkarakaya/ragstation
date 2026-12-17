@@ -57,6 +57,11 @@ function resolvePath(baseDir: string, encoded: string): string {
   return path.posix.normalize(decoded.startsWith("/") ? decoded.slice(1) : path.posix.join(baseDir, decoded));
 }
 
+/**
+ * An entry as text. The bytes are decoded as UTF-8 and the encoding a chapter's prolog declares is not read: the
+ * XML and the EPUB specs require UTF-8 or UTF-16 for a content document, and a book that declares windows-1252
+ * (or anything else outside them) is indexed as its UTF-8 decoding, mojibake and all.
+ */
 async function readEntry(zip: JSZip, name: string): Promise<string | null> {
   const entry = zip.file(name);
   return entry ? entry.async("string") : null;
