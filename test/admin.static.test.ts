@@ -108,14 +108,16 @@ describe("admin panel static contract", () => {
     // The uploads in flight are tracked outside state.files, which a collection switch replaces, so an upload
     // keeps sending to the collection it was started in and only the tab that still shows it draws or reports.
     // A sign-out is what stops one, and it reaches all of them.
-    assert.ok(js.includes("const uploadsInFlight = new Set();"));
+    assert.ok(js.includes("const uploads = new Set();"));
     assert.ok(js.includes("return state.files.upload?.entries === upload.entries;"));
-    assert.ok(js.includes("for (const upload of uploadsInFlight) upload.stopped = true;"));
+    assert.ok(js.includes("for (const upload of uploads) upload.stopped = true;"));
     assert.ok(!js.includes("abandonActiveUpload"));
     // Opening another collection is not the end of an upload: its remaining batches still go to the collection
-    // the files were picked for. Only the sign-out stops them, and the dashboard is where that happens.
+    // the files were picked for, and opening that collection again puts the upload back on screen. Only the
+    // sign-out stops them, and the dashboard is where that happens.
     const resetFilesTab = documents.slice(documents.indexOf("export function resetFilesTab()"), documents.indexOf("export function setFilesUploadStatus"));
     assert.ok(resetFilesTab.includes("stopUploadsInFlight") === false, "a collection switch must not stop the upload in flight");
+    assert.ok(resetFilesTab.includes("showUploadOf(state.selectedCollection?.id);"), "the collection opened again shows its upload again");
     assert.ok(dashboard.includes("stopUploadsInFlight();"), "signing out stops every upload in flight");
     assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id, fileName), { method: "DELETE" })'));
     // The removed free-form server path (sourcePath/sourceKind) never comes back; server folders are chosen with the

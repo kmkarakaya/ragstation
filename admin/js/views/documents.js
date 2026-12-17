@@ -11,31 +11,60 @@ import { settingValues } from "./settings.js";
 
 // ---- Documents tab (a client of the files API) ----
 
-// The uploads in flight, tracked here and not in state.files: resetFilesTab() replaces that object whenever
-// the selection changes, so an upload keeps its own entries and only the tab that still shows them draws them.
-// A set and not one variable because a collection switch leaves its upload running while another one may start
-// in the collection opened, and a sign-out has to reach every one of them.
-const uploadsInFlight = new Set();
+// The uploads of the session, tracked here and not in state.files: resetFilesTab() replaces that object
+// whenever the selection changes, so an upload keeps its own entries and the collection it was started in finds
+// it again when it is opened. An upload that ended stays while a file did not go in, so that opening the
+// collection shows its report; one that ended with every file stored is dropped, the document list saying all
+// of it. A set and not one variable because a collection switch leaves its upload running while another one may
+// start in the collection opened, and a sign-out has to reach every one of them. A collection has at most one
+// upload of its own at a time: the tab refuses a second while it shows the first (uploadCollectionDocuments).
+const uploads = new Set();
 
 /**
- * Stops the uploads in flight: the session has ended (sign-out), so no further batch is sent. What already went
- * up stays in the collection it went to; the files still to come are reported as not sent.
+ * The session has ended (sign-out): no further batch of an upload still sending goes out, and the ones that have
+ * ended leave the screen with it. What already went up stays in the collection it went to; the files still to
+ * come are reported as not sent, and the next sign-in sees neither that upload nor its report.
  */
 export function stopUploadsInFlight() {
-    for (const upload of uploadsInFlight) upload.stopped = true;
+    for (const upload of uploads) upload.stopped = true;
 }
 
 export function resetFilesTab() {
     // An upload started in the collection that is closing is not stopped here: the user picked those files for
-    // that collection, so its remaining batches still go there. It only stops drawing, because the state.files
-    // it drew into is replaced below and uploadIsOnScreen() then says no.
+    // that collection, so its remaining batches still go there. It only stops drawing until that collection is
+    // opened again, because the state.files it drew into is replaced below.
     state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
+    showUploadOf(state.selectedCollection?.id);
     renderCollectionFiles();
 }
 
 /**
+ * Shows the collection's upload in the tab just built: the one still sending, whose bars move and which no
+ * second upload may run beside, or the last one that ended with a file that did not go in. A collection with
+ * neither shows no upload. The entries are the upload's own array, which is what makes uploadIsOnScreen() true
+ * again, so the upload goes on as if the user had never left.
+ */
+function showUploadOf(collectionId) {
+    if (!collectionId) return;
+    let ended = null;
+    for (const upload of uploads) {
+        if (upload.collectionId !== collectionId || upload.stopped) continue;
+        if (!upload.done) {
+            state.files.upload = { entries: upload.entries };
+            state.files.uploading = true;
+            return;
+        }
+        ended = upload;
+    }
+    if (!ended) return;
+    state.files.upload = { entries: ended.entries };
+    state.files.rejected = [...ended.report.rejected, ...ended.report.notSent];
+}
+
+/**
  * True while the tab on screen still shows this upload. A collection switch or a sign-out replaces state.files,
- * so an upload that is no longer the one the tab shows neither draws into it nor writes to it.
+ * so an upload that is no longer the one the tab shows neither draws into it nor writes to it; opening the
+ * collection it was started in again puts it back (showUploadOf), and the tab shows it once more.
  */
 function uploadIsOnScreen(upload) {
     return state.files.upload?.entries === upload.entries;
@@ -398,14 +427,21 @@ export async function uploadCollectionDocuments(fileList) {
         showToast("Your role cannot upload documents.", "error");
         return;
     }
-    // One upload at a time in this tab: a second one while a batch is running would mix the two reports. An
-    // upload a collection switch left running belongs to another tab and does not block a new one here.
+    // One upload at a time in this tab: a second one while a batch is running would mix the two reports. This
+    // is also what keeps an upload of the collection open from being started twice: showUploadOf() set the flag
+    // when the tab came back to it. An upload of another collection does not block one here.
     if (state.files.uploading) return;
     const entries = files.map((file) => ({ file, status: "pending", loaded: 0, total: file.size }));
     // The name the toast uses when this tab is gone: the collection these files were picked for, which is not
     // the one open when the upload ends. It is taken now, while the selection is still the one that picked them.
     const upload = { collectionId: collection.id, collectionName: collection.displayName || collection.id, entries, stopped: false };
-    uploadsInFlight.add(upload);
+    // These files replace what this collection's tab showed before: a report of an earlier upload is not shown
+    // again once the user has moved on to a new one. (An upload of the collection still sending cannot be here,
+    // the guard above refuses it.)
+    for (const earlier of uploads) {
+        if (earlier.collectionId === collection.id && earlier.done) uploads.delete(earlier);
+    }
+    uploads.add(upload);
     state.files.uploading = true;
     state.files.rejected = [];
     // Both limits are the server's, read from GET /v1/admin/server-info; the panel keeps no copy of them.
@@ -415,8 +451,9 @@ export async function uploadCollectionDocuments(fileList) {
     const maxBytes = Number(state.serverInfo?.uploads?.maxFileSizeBytes);
     state.files.upload = { entries };
     renderCollectionFiles();
+    let report = null;
     try {
-        const report = await runUpload({
+        report = await runUpload({
             entries,
             maxPerRequest,
             maxBytes,
@@ -455,15 +492,28 @@ export async function uploadCollectionDocuments(fileList) {
         }
         // Stopped means the session ended: the report would land over the login screen, so it is not shown.
     } finally {
-        uploadsInFlight.delete(upload);
+        endUpload(upload, report);
         await finishUploadOnScreen(upload);
     }
 }
 
 /**
+ * The upload has ended. It stays with the collection only while it has something to show there: the report of
+ * the files that did not go in, which the "Not uploaded" list gives with their reasons and a toast that has
+ * gone away does not. A clean upload is dropped — its documents are in the list — and so is a stopped one
+ * (sign-out): the session is over and its reports go with it.
+ */
+function endUpload(upload, report) {
+    upload.done = true;
+    upload.report = report;
+    if (!report || upload.stopped || uploadReportComplete(upload.entries)) uploads.delete(upload);
+}
+
+/**
  * Ends the upload in the tab that shows it: the drop zone is usable again and a clean report hands over to the
  * document list. An upload left behind by a collection switch or by a sign-out is not in that tab any more, so
- * it says nothing about the one that is open now.
+ * it says nothing about the one that is open now; the collection it belongs to finds it again through
+ * showUploadOf(), while its upload is running or its report is one worth keeping.
  */
 async function finishUploadOnScreen(upload) {
     if (!uploadIsOnScreen(upload)) return;

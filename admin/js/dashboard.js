@@ -79,8 +79,9 @@ export function resetDashboardState() {
     state.auditAccessKeys = [];
     state.auditAccessKeysError = null;
     state.jobListStatusFilter = "all";
-    // The session is over: no batch of an upload still in flight goes out. What already went up stays in the
-    // collection it went to; the files still to come are reported as not sent, in a toast.
+    // The session is over: no batch of an upload still sending goes out, and the reports of the ones that ended
+    // leave the screen with it, so the next sign-in sees neither. What already went up stays in the collection
+    // it went to; the files still to come are reported as not sent, in a toast.
     stopUploadsInFlight();
     state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
     state.modelDiscovery = emptyModelDiscovery();
