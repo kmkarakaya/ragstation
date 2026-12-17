@@ -7,8 +7,6 @@ import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
 import { htmlToMarkdown } from "./html.js";
 import type { FileReadResult } from "../formats.js";
 
-const CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container";
-const OPF_NS = "http://www.idpf.org/2007/opf";
 const OPF_MEDIA_TYPE = "application/oebps-package+xml";
 
 /** Spine items that hold text; covers, images and other parts of the book are skipped. */
@@ -22,8 +20,22 @@ function parseXml(xml: string): XmlElement {
   return root;
 }
 
-function elementsIn(parent: XmlElement, namespace: string, name: string): XmlElement[] {
-  return Array.from(parent.getElementsByTagNameNS(namespace, name)) as XmlElement[];
+/**
+ * Every descendant with this local name, whatever its namespace: an EPUB 3 package file is in
+ * `http://www.idpf.org/2007/opf`, an EPUB 2 one carries no namespace at all, and both must be read.
+ */
+function descendantsNamed(parent: XmlElement, name: string): XmlElement[] {
+  const found: XmlElement[] = [];
+  const visit = (node: XmlElement): void => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType !== 1) continue;
+      const element = child as XmlElement;
+      if (element.localName === name) found.push(element);
+      visit(element);
+    }
+  };
+  visit(parent);
+  return found;
 }
 
 function attribute(element: XmlElement | undefined, name: string): string {
@@ -56,7 +68,7 @@ function isTextPart(item: { path: string; mediaType: string }): boolean {
 async function chapterPaths(zip: JSZip): Promise<string[]> {
   const containerXml = await readEntry(zip, "META-INF/container.xml");
   if (!containerXml) throw new Error("Not an EPUB: META-INF/container.xml is missing.");
-  const rootfiles = elementsIn(parseXml(containerXml), CONTAINER_NS, "rootfile");
+  const rootfiles = descendantsNamed(parseXml(containerXml), "rootfile");
   const rootfile = rootfiles.find((candidate) => attribute(candidate, "media-type") === OPF_MEDIA_TYPE) ?? rootfiles[0];
   const opfPath = attribute(rootfile, "full-path");
   const opfXml = opfPath ? await readEntry(zip, opfPath) : null;
@@ -65,10 +77,10 @@ async function chapterPaths(zip: JSZip): Promise<string[]> {
   const opf = parseXml(opfXml);
   const baseDir = path.posix.dirname(opfPath);
   const itemById = new Map<string, { path: string; mediaType: string }>();
-  for (const item of elementsIn(opf, OPF_NS, "item")) {
+  for (const item of descendantsNamed(opf, "item")) {
     itemById.set(attribute(item, "id"), { path: resolveHref(baseDir, attribute(item, "href")), mediaType: attribute(item, "media-type") });
   }
-  return elementsIn(opf, OPF_NS, "itemref")
+  return descendantsNamed(opf, "itemref")
     .map((itemref) => itemById.get(attribute(itemref, "idref")))
     .filter((item): item is { path: string; mediaType: string } => item !== undefined)
     .filter((item) => isTextPart(item) && zip.file(item.path) !== null)

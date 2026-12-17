@@ -188,7 +188,13 @@ describe("Excel", () => {
 /** A minimal EPUB: a package file in OEBPS/, chapters under Text/, and the given spine item order. */
 async function writeEpub(
   name: string,
-  options: { chapters?: Array<{ href: string; mediaType?: string; body: string }>; spine?: string[] } = {},
+  options: {
+    chapters?: Array<{ href: string; mediaType?: string; body: string }>;
+    spine?: string[];
+    /** `null` writes the package file without a namespace, the shape of an EPUB 2 book. */
+    opfNamespace?: string | null;
+    opfVersion?: string;
+  } = {},
 ): Promise<string> {
   const chapters = options.chapters ?? [
     {
@@ -215,8 +221,9 @@ async function writeEpub(
     const mediaType = chapter.mediaType ?? "application/xhtml+xml";
     return `<item id="ch${index + 1}" href="${chapter.href}" media-type="${mediaType}"/>`;
   }).join("\n            ");
+  const namespace = options.opfNamespace === null ? "" : ` xmlns="${options.opfNamespace ?? "http://www.idpf.org/2007/opf"}"`;
   zip.file("OEBPS/content.opf", `<?xml version="1.0"?>
-    <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+    <package${namespace} version="${options.opfVersion ?? "3.0"}" unique-identifier="id">
       <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Book</dc:title><dc:identifier id="id">test-book</dc:identifier></metadata>
       <manifest>
             ${manifest}
@@ -262,6 +269,14 @@ describe("EPUB", () => {
     }));
     assert.equal(documents.length, 0);
     assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_HAS_NO_TEXT"]);
+  });
+
+  it("reads an EPUB 2 book, whose package file carries no namespace", async () => {
+    const { documents, warnings } = await load(await writeEpub("epub2.epub", { opfVersion: "2.0", opfNamespace: null }));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 2);
+    assert.match(documents[0].pageContent, /^# Chapter One$/m);
+    assert.match(documents[1].pageContent, /Records Department/);
   });
 
   it("reads a book whose package file sits in the zip root", async () => {
