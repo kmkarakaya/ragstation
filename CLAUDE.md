@@ -92,7 +92,7 @@ Implemented in [src/http/adminAuth.ts](src/http/adminAuth.ts), users in [src/adm
 | Readiness, rate limiting, timings, cleanup, logs, CLI scripts | `docs/operations.md` |
 | A step users run by hand | `README.md` (beginner path) and, for HTTP, `docs/http_workflows.md` |
 | How clients/AI agents should integrate | `docs/building_with_ai.md` |
-| A file format, how files are read or chunked | `src/ingestion/formats.ts` (registry) and `docs/user_api_endpoints.md` (location fields); bump `INDEX_FORMAT_VERSION`; run `npm run eval` |
+| A file format, how files are read or chunked | `src/ingestion/formats.ts` (registry) and `docs/user_api_endpoints.md` (location fields); bump `INDEX_FORMAT_VERSION` (a reading change that only some collections opt into, OCR for example, goes into the index snapshot and the fingerprint instead — [CONTRIBUTING.md](CONTRIBUTING.md#design-principles)); run `npm run eval` |
 | A planned feature shipped or agreed | `docs/roadmap.md`; user-visible changes also in `CHANGELOG.md` and the README's **Features** list |
 | How to contribute, PR/issue templates, review rules | `CONTRIBUTING.md`, `.github/` |
 
