@@ -3,8 +3,8 @@
  *
  * The "Sample documents" collection a new server creates on its first start copies the files of `data/sample`
  * (the Docker image: `/app/samples`) and indexes them, so a new user can search right away. This script writes
- * every sample except the Markdown ones: the three `data/sample/*.md` files are hand-written and committed, and
- * are left untouched here.
+ * every sample except the Markdown ones: the `data/sample/*.md` files are hand-written and committed, and are left
+ * untouched here.
  *
  * The generated files are committed; running this script again reproduces them byte for byte (no clocks, no
  * randomness; zip entries carry a fixed date). The PDF is written by hand (PDF 1.4, Helvetica) and the Office
@@ -443,6 +443,84 @@ const FEATURES_HTML = `<!DOCTYPE html>
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
+// handbook.epub (a minimal EPUB 3 package: META-INF/container.xml, the package file, three chapters)
+// ---------------------------------------------------------------------------------------------------------------
+const EPUB_CHAPTERS: Array<{ id: string; file: string; title: string; paragraphs: string[] }> = [
+  {
+    id: "ch1",
+    file: "chapter1.xhtml",
+    title: "What an e-book file is",
+    paragraphs: [
+      "An EPUB e-book is a zip archive: the text of each chapter is an XHTML file inside it, and a package file lists those chapters in the order the book reads them.",
+      "RAGStation opens the archive, walks that list and indexes every chapter that has text. Covers, stylesheets and images are left out, as they carry no sentences to search.",
+      "A DRM-protected e-book cannot be opened: its chapters are encrypted, and the file is reported as not indexed instead of failing the whole job.",
+    ],
+  },
+  {
+    id: "ch2",
+    file: "chapter2.xhtml",
+    title: "How a chapter becomes a passage",
+    paragraphs: [
+      "Each chapter is read as one Markdown text, so the headings of the book stay visible: a chapter titled " +
+        "\"Search\" gives a passage whose location says Search.",
+      "That location is the section of the passage. A search result therefore tells you not only which file matched, but which chapter and which heading inside it.",
+      "A chapter without any text is skipped, and a book whose chapters have no text at all is reported with a FILE_HAS_NO_TEXT warning in the index job.",
+    ],
+  },
+  {
+    id: "ch3",
+    file: "chapter3.xhtml",
+    title: "Searching the book",
+    paragraphs: [
+      "Upload the e-book to a collection like any other file, or put it in a folder the collection reads. The collection indexes it and the chapters become searchable passages.",
+      "A question is answered with the passages whose meaning is closest to it, whichever file they came from: an e-book sits beside the PDFs, the spreadsheets and the web pages of the same collection.",
+    ],
+  },
+];
+
+function epubChapter(chapter: (typeof EPUB_CHAPTERS)[number]): string {
+  const body = chapter.paragraphs.map((paragraph) => `    <p>${xml(paragraph)}</p>`).join("\n");
+  return `${XML_HEAD}<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+  <head><title>${xml(chapter.title)}</title></head>
+  <body>
+    <h1>${xml(chapter.title)}</h1>
+${body}
+  </body>
+</html>
+`;
+}
+
+async function buildEpub(): Promise<Buffer> {
+  const zip = new JSZip();
+  // The mimetype is the first entry and is not compressed, as the EPUB spec asks; everything else is deflated.
+  zip.file("mimetype", "application/epub+zip", { date: ZIP_DATE, compression: "STORE" });
+  zip.file("META-INF/container.xml", `${XML_HEAD}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+`, { date: ZIP_DATE });
+  const items = EPUB_CHAPTERS.map((chapter) => `<item id="${chapter.id}" href="${chapter.file}" media-type="application/xhtml+xml"/>`).join("\n    ");
+  const itemrefs = EPUB_CHAPTERS.map((chapter) => `<itemref idref="${chapter.id}"/>`).join("");
+  zip.file("OEBPS/content.opf", `${XML_HEAD}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="en">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>RAGStation: a short handbook</dc:title>
+    <dc:language>en</dc:language>
+    <dc:identifier id="bookid">urn:ragstation:sample-handbook</dc:identifier>
+  </metadata>
+  <manifest>
+    ${items}
+  </manifest>
+  <spine>${itemrefs}</spine>
+</package>
+`, { date: ZIP_DATE });
+  for (const chapter of EPUB_CHAPTERS) {
+    zip.file(`OEBPS/${chapter.file}`, epubChapter(chapter), { date: ZIP_DATE });
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // release-history.csv
 // ---------------------------------------------------------------------------------------------------------------
 const RELEASE_ROWS: Array<[string, string, string]> = [
@@ -531,6 +609,7 @@ async function main(): Promise<void> {
   write("product-brief.docx", await buildDocx());
   write("product-tour.pptx", await buildPptx());
   write("features.html", FEATURES_HTML);
+  write("handbook.epub", await buildEpub());
   write("release-history.csv", RELEASE_CSV);
   write("reference-tables.xlsx", await buildXlsx());
 }
