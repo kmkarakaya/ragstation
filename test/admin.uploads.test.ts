@@ -9,13 +9,33 @@ import { before, describe, it } from "node:test";
 
 type UploadEntry = { file: { name: string; size: number }; status: string; loaded: number; total: number; reason?: string };
 
+type UploadAnswer = { uploaded?: { name: string }[]; rejected?: { name: string; reason: string }[]; reason?: string };
+
+/** What one run of the upload reports: the names the server stored and every file that did not go in. */
+type UploadReport = {
+  uploaded: string[];
+  rejected: { name: string; reason: string }[];
+  notSent: { name: string; reason: string }[];
+  stopped: boolean;
+  error: Error | null;
+};
+
 type Uploads = {
   isOverSizeLimit(size: number, maxBytes: number): boolean;
   planUploadBatches(entries: UploadEntry[], maxPerRequest: number): UploadEntry[][];
   applyRequestProgress(batch: UploadEntry[], loaded: number, total: number): void;
-  applyUploadAnswer(batch: UploadEntry[], answer: { uploaded?: { name: string }[]; rejected?: { name: string; reason: string }[]; reason?: string }):
-    { uploaded: string[]; rejections: { name: string; reason: string }[] };
+  applyUploadAnswer(batch: UploadEntry[], answer: UploadAnswer): { uploaded: string[]; rejections: { name: string; reason: string }[] };
   uploadReportComplete(entries: UploadEntry[]): boolean;
+  runUpload(options: {
+    entries: UploadEntry[];
+    maxPerRequest: number;
+    maxBytes?: number;
+    formatSize?(size: number): string;
+    send(batch: UploadEntry[]): Promise<UploadAnswer>;
+    stopped?(): boolean;
+    onBatch?(report: UploadReport): void;
+  }): Promise<UploadReport>;
+  uploadFinishedMessage(collectionName: string, report: UploadReport, errorText?: string): string;
 };
 
 let uploads: Uploads;
@@ -136,5 +156,159 @@ describe("admin panel upload bookkeeping", () => {
     assert.equal(uploads.uploadReportComplete([stored("a.txt"), { ...entry("c.txt", 10), status: "rejected", reason: "Unsupported file type." }]), false);
     assert.equal(uploads.uploadReportComplete([stored("a.txt"), { ...entry("d.txt", 10), status: "skipped" }]), false);
     assert.equal(uploads.uploadReportComplete([]), false);
+  });
+});
+
+/**
+ * The control flow of the upload loop (runUpload), which decides what happens when the panel changes
+ * underneath it: a collection switch, a sign-out, a batch the server refuses and a request that fails. The
+ * request itself is injected, so the loop runs here with no browser and no server.
+ */
+describe("the upload loop", () => {
+  /** One file's answer for a batch that stored everything it was given. */
+  function stored(batch: UploadEntry[]): UploadAnswer {
+    return { uploaded: batch.map((item) => ({ name: item.file.name })) };
+  }
+
+  /** An error carrying the server's list of refused files, as adminUploadRequest throws it. */
+  function refusal(names: string[], reason: string): Error {
+    const error = new Error("The server refused the request.");
+    (error as Error & { details?: unknown }).details = { rejected: names.map((name) => ({ name, reason })) };
+    return error;
+  }
+
+  it("sends every batch even when the collection the files were picked for is no longer open", async () => {
+    // A collection switch replaces state.files, so the upload stops drawing there; the files still go to the
+    // collection they were picked for, which means every batch is sent, not only the one in flight.
+    const entries = Array.from({ length: 3 }, (_, index) => entry(`file-${index}.txt`, 10));
+    const sent: string[] = [];
+    const report = await uploads.runUpload({
+      entries,
+      maxPerRequest: 1,
+      send: async (batch) => {
+        sent.push(...batch.map((item) => item.file.name));
+        return stored(batch);
+      },
+    });
+    assert.deepEqual(sent, ["file-0.txt", "file-1.txt", "file-2.txt"], "all three requests went out");
+    assert.deepEqual(report.uploaded, ["file-0.txt", "file-1.txt", "file-2.txt"]);
+    assert.deepEqual(entries.map((item) => item.status), ["done", "done", "done"]);
+    assert.equal(report.error, null);
+    assert.equal(report.stopped, false);
+  });
+
+  it("sends no further batch once the upload was stopped, and reports the files it never reached", async () => {
+    // Sign-out: the session has ended, so the batch now in flight is the last one.
+    const entries = Array.from({ length: 3 }, (_, index) => entry(`file-${index}.txt`, 10));
+    const sent: string[] = [];
+    let stopped = false;
+    const report = await uploads.runUpload({
+      entries,
+      maxPerRequest: 1,
+      send: async (batch) => {
+        sent.push(...batch.map((item) => item.file.name));
+        stopped = true;
+        return stored(batch);
+      },
+      stopped: () => stopped,
+    });
+    assert.deepEqual(sent, ["file-0.txt"], "no request goes out after the stop");
+    assert.equal(report.stopped, true);
+    assert.deepEqual(report.notSent.map((item) => item.name), ["file-1.txt", "file-2.txt"]);
+    assert.deepEqual(entries.map((item) => item.status), ["done", "skipped", "skipped"]);
+  });
+
+  it("goes on to the next batch after the server refused one", async () => {
+    const entries = [entry("good.txt", 10), entry("bad.txt", 10), entry("last.txt", 10)];
+    const sent: string[] = [];
+    const report = await uploads.runUpload({
+      entries,
+      maxPerRequest: 1,
+      send: async (batch) => {
+        sent.push(...batch.map((item) => item.file.name));
+        if (batch[0].file.name === "bad.txt") throw refusal(["bad.txt"], "Unsupported file type.");
+        return stored(batch);
+      },
+    });
+    assert.deepEqual(sent, ["good.txt", "bad.txt", "last.txt"], "a refusal is reported on its file, not the end of the upload");
+    assert.deepEqual(report.uploaded, ["good.txt", "last.txt"]);
+    assert.deepEqual(report.rejected, [{ name: "bad.txt", reason: "Unsupported file type." }]);
+    assert.deepEqual(entries.map((item) => item.status), ["done", "rejected", "done"]);
+    assert.equal(report.error, null);
+  });
+
+  it("ends the upload on a request that failed, and reports the files it never reached", async () => {
+    const entries = [entry("a.txt", 10), entry("b.txt", 10), entry("c.txt", 10)];
+    let calls = 0;
+    const report = await uploads.runUpload({
+      entries,
+      maxPerRequest: 1,
+      send: async () => {
+        calls += 1;
+        throw new Error("The server did not answer.");
+      },
+    });
+    assert.equal(calls, 1, "the upload does not retry a request that failed");
+    assert.match(String(report.error?.message), /did not answer/);
+    assert.deepEqual(entries.map((item) => item.status), ["failed", "skipped", "skipped"]);
+    assert.deepEqual(report.notSent.map((item) => item.name), ["a.txt", "b.txt", "c.txt"]);
+    assert.deepEqual(report.uploaded, []);
+  });
+
+  it("marks a file over the server's size limit without sending it, and reports it as not sent", async () => {
+    const entries = [entry("small.txt", 10), entry("huge.txt", 90 * 1024 * 1024)];
+    const sent: string[] = [];
+    const report = await uploads.runUpload({
+      entries,
+      maxPerRequest: 10,
+      maxBytes: 50 * 1024 * 1024,
+      formatSize: (size) => `${Math.round(size / (1024 * 1024))} MB`,
+      send: async (batch) => {
+        sent.push(...batch.map((item) => item.file.name));
+        return stored(batch);
+      },
+    });
+    assert.deepEqual(sent, ["small.txt"], "the file over the limit never goes up");
+    assert.equal(entries[1].status, "failed");
+    assert.match(String(entries[1].reason), /Larger than the 50 MB limit/);
+    assert.deepEqual(report.notSent.map((item) => item.name), ["huge.txt"]);
+  });
+
+  it("lets the caller redraw after every change of the upload", async () => {
+    const entries = [entry("a.txt", 10), entry("b.txt", 10)];
+    let redraws = 0;
+    await uploads.runUpload({
+      entries,
+      maxPerRequest: 1,
+      send: async (batch) => stored(batch),
+      onBatch: () => { redraws += 1; },
+    });
+    // Once before each request (its files are marked as sending) and once after each answer.
+    assert.equal(redraws, 4);
+  });
+
+  it("names the collection the files went to in the toast of an upload the tab no longer shows", () => {
+    const report = (over: Partial<UploadReport>): UploadReport => ({ uploaded: [], rejected: [], notSent: [], stopped: false, error: null, ...over });
+    const switched = uploads.uploadFinishedMessage("Alpha", report({
+      uploaded: ["a.txt", "b.txt"],
+      rejected: [{ name: "c.txt", reason: "Unsupported file type." }],
+      notSent: [{ name: "d.txt", reason: "Not uploaded" }],
+      stopped: true,
+    }));
+    assert.match(switched, /"Alpha"/, "the collection the files went to, not the one open now");
+    assert.match(switched, /2 documents/);
+    assert.match(switched, /1 file refused/);
+    assert.match(switched, /1 file not sent/);
+    // One of each: a clean upload says only what was stored.
+    const clean = uploads.uploadFinishedMessage("Alpha", report({ uploaded: ["a.txt"] }));
+    assert.match(clean, /1 document/);
+    assert.doesNotMatch(clean, /refused|not sent/);
+    // Nothing stored: the message says so instead of reporting a number of documents.
+    const none = uploads.uploadFinishedMessage("Alpha", report({ rejected: [{ name: "c.txt", reason: "x" }] }));
+    assert.match(none, /No documents were uploaded to "Alpha"/);
+    // A request that failed says why, next to what it did store.
+    const failed = uploads.uploadFinishedMessage("Alpha", report({ uploaded: ["a.txt"] }), "The server did not answer.");
+    assert.match(failed, /"Alpha"/);
+    assert.match(failed, /The server did not answer\./);
   });
 });
