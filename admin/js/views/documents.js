@@ -4,7 +4,7 @@ import { confirmDialog } from "../dialog.js";
 import { SLOW_SERVER_TEXT, appendChildren, appendText, clearNode, createBadge, createButton, createEl, formatBytes, formatCount, formatDateTime, showErrorToast, showToast, startSlowNotice } from "../dom.js";
 import { describeUploadLimits } from "../serverInfo.js";
 import { elements, state } from "../state.js";
-import { applyRequestProgress, applyUploadAnswer, isOverSizeLimit, planUploadBatches, shouldClearUploadReport } from "../uploads.js";
+import { applyRequestProgress, applyUploadAnswer, isOverSizeLimit, planUploadBatches, uploadReportComplete } from "../uploads.js";
 import { loadAdminCollectionDetail, mergeCollectionIntoState } from "./collections.js";
 import { reindexCollection, renderCollectionIndexStateBanner } from "./inspector.js";
 import { settingValues } from "./settings.js";
@@ -386,6 +386,8 @@ export async function uploadCollectionDocuments(fileList) {
             if (isOverSizeLimit(entry.file.size, maxBytes)) {
                 entry.status = "failed";
                 entry.reason = `Larger than the ${Math.round(maxBytes / (1024 * 1024))} MB limit`;
+                // Reported where the server's refusals are, so the list and the toast count every file that did not go up.
+                state.files.rejected.push({ name: entry.file.name, reason: entry.reason });
             } else {
                 pending.push(entry);
             }
@@ -440,8 +442,8 @@ export async function uploadCollectionDocuments(fileList) {
     } finally {
         state.files.uploading = false;
         setFilesUploadStatus("");
-        // A clean upload hands over to the document list; a report of refused or failed files stays until the next upload.
-        if (shouldClearUploadReport(uploaded.length, state.files.rejected.length)) state.files.upload = null;
+        // A clean upload hands over to the document list; a report of refused or unsent files stays until the next upload.
+        if (uploadReportComplete(state.files.upload?.entries || [])) state.files.upload = null;
         await refreshSelectedCollectionAfterFileChange();
         renderCollectionFiles();
     }

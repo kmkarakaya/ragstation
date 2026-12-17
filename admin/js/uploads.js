@@ -89,7 +89,11 @@ export function applyUploadAnswer(batch, answer) {
     return { uploaded, rejections };
 }
 
-/** A report hands over to the document list only when nothing was refused. */
-export function shouldClearUploadReport(uploadedCount, rejectionCount) {
-    return uploadedCount > 0 && rejectionCount === 0;
+/**
+ * True when every file of the upload was stored, so the report can hand over to the document list. A file
+ * refused, one dropped for being over the size limit and one never tried all stay on screen: the user asked
+ * for those files and has to be told what happened to them.
+ */
+export function uploadReportComplete(entries) {
+    return entries.length > 0 && entries.every((entry) => entry.status === "done");
 }

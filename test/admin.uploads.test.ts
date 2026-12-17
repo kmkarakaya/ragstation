@@ -15,7 +15,7 @@ type Uploads = {
   applyRequestProgress(batch: UploadEntry[], loaded: number): void;
   applyUploadAnswer(batch: UploadEntry[], answer: { uploaded?: { name: string }[]; rejected?: { name: string; reason: string }[]; reason?: string }):
     { uploaded: string[]; rejections: { name: string; reason: string }[] };
-  shouldClearUploadReport(uploadedCount: number, rejectionCount: number): boolean;
+  uploadReportComplete(entries: UploadEntry[]): boolean;
 };
 
 let uploads: Uploads;
@@ -111,9 +111,14 @@ describe("admin panel upload bookkeeping", () => {
     assert.deepEqual(answer.uploaded, ["other.txt", "report.txt", "report.txt"]);
   });
 
-  it("hands the report over to the document list only when nothing was refused", () => {
-    assert.equal(uploads.shouldClearUploadReport(3, 0), true);
-    assert.equal(uploads.shouldClearUploadReport(3, 1), false);
-    assert.equal(uploads.shouldClearUploadReport(0, 0), false, "an upload that stored nothing has nothing to hand over");
+  it("hands the report over to the document list only when every file was stored", () => {
+    const stored = (name: string): UploadEntry => ({ ...entry(name, 10), status: "done", loaded: 10 });
+    assert.equal(uploads.uploadReportComplete([stored("a.txt"), stored("b.txt")]), true);
+    // A file dropped for being over the size limit was never sent, and a refused one was not stored: while
+    // either is in the upload, its bar has to stay on screen instead of vanishing with the rest.
+    assert.equal(uploads.uploadReportComplete([stored("a.txt"), { ...entry("big.txt", 10), status: "failed", reason: "Larger than the 50 MB limit" }]), false);
+    assert.equal(uploads.uploadReportComplete([stored("a.txt"), { ...entry("c.txt", 10), status: "rejected", reason: "Unsupported file type." }]), false);
+    assert.equal(uploads.uploadReportComplete([stored("a.txt"), { ...entry("d.txt", 10), status: "skipped" }]), false);
+    assert.equal(uploads.uploadReportComplete([]), false);
   });
 });
