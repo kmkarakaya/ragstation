@@ -8,7 +8,7 @@ import { loadFileDocuments } from "../src/ingestion/pipeline.js";
 
 // The bundled sample documents (data/sample) are what the "Sample documents" collection copies on a server's
 // first start. These tests keep that folder honest: every file must be one an upload would accept, the folder
-// must keep covering every supported format, and every file must actually be readable.
+// must keep covering every format the sample collection can read, and every file must actually be readable.
 const SAMPLE_DIR = path.resolve("data/sample");
 
 async function sampleFiles(): Promise<string[]> {
@@ -28,10 +28,14 @@ describe("the bundled sample documents", () => {
     }
   });
 
-  it("cover every supported format (.htm and .html are one format, so one covers both)", async () => {
+  it("cover every format the sample collection reads (.htm and .html are one format, so one covers both)", async () => {
     const names = await sampleFiles();
     const covered = new Set(names.map((name) => fileFormatFor(path.extname(name).toLowerCase())!.sourceType));
     for (const format of FILE_FORMATS) {
+      // An `ocrOnly` format (an image) has no sample on purpose: the sample collection is created with the
+      // defaults, OCR off, and without OCR an image is not read at all — a sample of one would be a file the
+      // new user cannot search, only a FILE_HAS_NO_TEXT warning in the first index job.
+      if (format.ocrOnly) continue;
       assert.ok(covered.has(format.sourceType), `there is a sample for the ${format.extension} (${format.sourceType}) format`);
     }
   });

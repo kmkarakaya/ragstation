@@ -12,8 +12,10 @@
  * old binary Word 97-2003 format, an OLE2 compound file written byte by byte (there is no `.doc` writer among
  * the dependencies); `word-extractor`, the reader this repo uses, reads it back.
  *
- * One sample per supported format (`FILE_FORMATS` in src/ingestion/formats.ts), each with content worth
- * searching. `.htm` and `.html` are the same format, so the single `.html` sample represents both.
+ * One sample per format the sample collection reads with the default settings (`FILE_FORMATS` in
+ * src/ingestion/formats.ts), each with content worth searching; the image formats have none, because an image is
+ * read only with OCR on and the sample collection is created with OCR off. `.htm` and `.html` are the same
+ * format, so the single `.html` sample represents both.
  */
 import fs from "node:fs";
 import path from "node:path";
