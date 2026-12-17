@@ -6,21 +6,22 @@ RAGStation indexes these file types:
 
 - Plain text (.txt)
 - Markdown (.md)
-- PDF (.pdf) with a text layer; a passage can run across a page break, and scanned images without text are not read
+- PDF (.pdf); a passage can run across a page break. A page that is only a scan (an image of text, with no text layer) is read with OCR when the collection has OCR switched on
 - Word documents (.doc and .docx); .docx keeps its headings, lists and tables
 - PowerPoint presentations (.pptx); each slide is one passage, with its speaker notes
 - Web pages (.html and .htm); the text is kept, scripts, styles, menus and footers are left out
 - Tables as CSV (.csv, separated by a comma or a semicolon) and Excel (.xlsx, every sheet); each row becomes one line such as "Name: Ada; City: Ankara"
+- Images (.png, .jpg and .jpeg); the whole image is read with OCR when the collection has OCR switched on
 
 Files of other types are refused when you upload them, and the upload reports which ones and why.
 
 ## Where in the file is a passage?
 
-Each search result tells you where its passage is: the page of a PDF, the slide of a presentation, the section (the headings above it, such as "Benefits > Leave") of a Markdown, Word or HTML file, and the sheet and rows of a table. Plain text files have no location.
+Each search result tells you where its passage is: the page of a PDF, the slide of a presentation, the section (the headings above it, such as "Benefits > Leave") of a Markdown, Word or HTML file, and the sheet and rows of a table. Plain text and image files have no location.
 
 ## What if a file cannot be searched?
 
-The job reports a warning when a file has no text, for example a scanned PDF that is only images. Nothing of such a file is searchable, because there is no text recognition (OCR) yet. Use a PDF with a text layer instead.
+The job reports a warning when a file has no text, for example a scanned PDF that is only images while the collection has OCR switched off. Turn OCR on for the collection (its Settings tab, the OCR section) and re-index it, and choose the languages of your scans; recognition takes up to five and is slower than reading a text layer. A passage that was read by OCR says so, with how sure the engine was.
 
 ## Where do my documents go?
 
@@ -32,4 +33,4 @@ Indexing reads the documents once. Re-index a collection after you upload or rep
 
 ## How long does indexing take?
 
-A few documents take seconds. The first indexing with the built-in embedding model also downloads the model (about 350 MB) once. The built-in model runs on the CPU; for large document sets, an external embedding service such as Ollama or a cloud API is faster.
+A few documents take seconds. The first indexing with the built-in embedding model also downloads the model (about 350 MB) once, and the first OCR downloads the language data of the languages you chose (a few megabytes each, once). The built-in model runs on the CPU; for large document sets, an external embedding service such as Ollama or a cloud API is faster. Reading a scan is slower than reading a text layer.
