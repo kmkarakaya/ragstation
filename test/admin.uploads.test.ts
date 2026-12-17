@@ -84,6 +84,18 @@ describe("admin panel upload bookkeeping", () => {
     assert.deepEqual(answer.rejections, [{ name: "b.txt", reason: "Unsupported file type." }]);
   });
 
+  it("finds a file whose name the server normalises before storing it", () => {
+    // The server stores and answers with checkUploadName(original) = original.normalize("NFC").trim()
+    // (src/documents/collectionFiles.ts, src/http/adminRouter.ts). A name written in NFD, the way macOS
+    // writes it, or with spaces at the ends uploads fine and comes back under a different text than the one
+    // the browser sent, so the answer has to be matched in the server's form.
+    const nfd = "cafe\u0301.txt"; // "café" as e + a combining acute accent
+    const batch = sending([entry(nfd, 10), entry("  notes.txt  ", 10)]);
+    const answer = uploads.applyUploadAnswer(batch, { uploaded: [{ name: nfd.normalize("NFC") }, { name: "notes.txt" }] });
+    assert.deepEqual(batch.map((item) => item.status), ["done", "done"], "both files were stored, so neither may be reported as failed");
+    assert.deepEqual(answer.uploaded, [nfd.normalize("NFC"), "notes.txt"], "the toast counts both");
+  });
+
   it("gives the files of one request a reason when the whole request was refused", () => {
     const batch = sending([entry("a.txt", 10), entry("b.txt", 10)]);
     const answer = uploads.applyUploadAnswer(batch, { reason: "A file is larger than the limit of 50 MB." });

@@ -6,6 +6,16 @@
  * admin/js/views/documents.js draws what comes back.
  */
 
+/**
+ * The file name the server stores and answers with. Every upload goes through the same normalisation there
+ * (`checkUploadName` in src/documents/collectionFiles.ts), so an answer has to be matched in that form: a
+ * name written in NFD, the way macOS writes it, or with spaces at the ends is stored trimmed and normalised,
+ * and would never find its own entry back under the text the browser sent.
+ */
+export function normalizeUploadName(name) {
+    return String(name ?? "").normalize("NFC").trim();
+}
+
 /** A file over the server's size limit is marked without being sent. No limit known (0) means no pre-check. */
 export function isOverSizeLimit(size, maxBytes) {
     return maxBytes > 0 && size > maxBytes;
@@ -39,18 +49,19 @@ export function applyRequestProgress(batch, loaded) {
  *
  * `answer` is `{ uploaded, rejected, reason }`: the server's own lists when it answered 201, its
  * `details.rejected` when it refused the request, and `reason` for the files of the batch that its answer
- * named in neither list — those were not stored. Two files can share a name, so a name's entries are handed
- * out in the order they were sent.
+ * named in neither list — those were not stored. Names are matched the way the server writes them
+ * (normalizeUploadName), and two files can share one, so a name's entries are handed out in the order they
+ * were sent.
  */
 export function applyUploadAnswer(batch, answer) {
     const queues = new Map();
     for (const entry of batch) {
-        const name = entry.file.name;
+        const name = normalizeUploadName(entry.file.name);
         if (!queues.has(name)) queues.set(name, []);
         queues.get(name).push(entry);
     }
     const take = (name) => {
-        const queue = queues.get(name);
+        const queue = queues.get(normalizeUploadName(name));
         return queue && queue.length > 0 ? queue.shift() : null;
     };
     const uploaded = [];
