@@ -42,15 +42,19 @@ function attribute(element: XmlElement | undefined, name: string): string {
   return element ? (element.getAttribute(name) ?? "") : "";
 }
 
-/** Resolves a manifest href (percent-encoded, relative to the package file) to a zip entry name. */
-function resolveHref(baseDir: string, href: string): string {
-  let decoded = href;
+/**
+ * Resolves a path from a package file (percent-encoded) to a zip entry name: an absolute one is counted from the
+ * archive root, as the EPUB spec says, any other from `baseDir`. Used for the manifest hrefs and for the
+ * container's `full-path` alike, so a package file with a space in its name is found too.
+ */
+function resolvePath(baseDir: string, encoded: string): string {
+  let decoded = encoded;
   try {
-    decoded = decodeURIComponent(href);
+    decoded = decodeURIComponent(encoded);
   } catch {
     // A malformed escape stays as written.
   }
-  return path.posix.normalize(path.posix.join(baseDir, decoded));
+  return path.posix.normalize(decoded.startsWith("/") ? decoded.slice(1) : path.posix.join(baseDir, decoded));
 }
 
 async function readEntry(zip: JSZip, name: string): Promise<string | null> {
@@ -70,7 +74,7 @@ async function chapterPaths(zip: JSZip): Promise<string[]> {
   if (!containerXml) throw new Error("Not an EPUB: META-INF/container.xml is missing.");
   const rootfiles = descendantsNamed(parseXml(containerXml), "rootfile");
   const rootfile = rootfiles.find((candidate) => attribute(candidate, "media-type") === OPF_MEDIA_TYPE) ?? rootfiles[0];
-  const opfPath = attribute(rootfile, "full-path");
+  const opfPath = rootfile ? resolvePath("", attribute(rootfile, "full-path")) : "";
   const opfXml = opfPath ? await readEntry(zip, opfPath) : null;
   if (!opfXml) throw new Error("Not an EPUB: the package file named by container.xml is missing.");
 
@@ -78,7 +82,7 @@ async function chapterPaths(zip: JSZip): Promise<string[]> {
   const baseDir = path.posix.dirname(opfPath);
   const itemById = new Map<string, { path: string; mediaType: string }>();
   for (const item of descendantsNamed(opf, "item")) {
-    itemById.set(attribute(item, "id"), { path: resolveHref(baseDir, attribute(item, "href")), mediaType: attribute(item, "media-type") });
+    itemById.set(attribute(item, "id"), { path: resolvePath(baseDir, attribute(item, "href")), mediaType: attribute(item, "media-type") });
   }
   return descendantsNamed(opf, "itemref")
     .map((itemref) => itemById.get(attribute(itemref, "idref")))

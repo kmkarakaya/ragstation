@@ -194,6 +194,10 @@ async function writeEpub(
     /** `null` writes the package file without a namespace, the shape of an EPUB 2 book. */
     opfNamespace?: string | null;
     opfVersion?: string;
+    /** Where the package file sits in the zip; its folder is what a relative manifest href is counted from. */
+    opfPath?: string;
+    /** Where the chapter files sit; empty writes them at the archive root. */
+    chapterPrefix?: string;
   } = {},
 ): Promise<string> {
   const chapters = options.chapters ?? [
@@ -211,18 +215,21 @@ async function writeEpub(
   ];
   const spine = options.spine ?? chapters.map((_chapter, index) => `ch${index + 1}`);
 
+  const opfPath = options.opfPath ?? "OEBPS/content.opf";
+  const chapterPrefix = options.chapterPrefix ?? "OEBPS/";
+
   const zip = new JSZip();
   zip.file("mimetype", "application/epub+zip");
   zip.file("META-INF/container.xml", `<?xml version="1.0"?>
     <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-      <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+      <rootfiles><rootfile full-path="${opfPath}" media-type="application/oebps-package+xml"/></rootfiles>
     </container>`);
   const manifest = chapters.map((chapter, index) => {
     const mediaType = chapter.mediaType ?? "application/xhtml+xml";
     return `<item id="ch${index + 1}" href="${chapter.href}" media-type="${mediaType}"/>`;
   }).join("\n            ");
   const namespace = options.opfNamespace === null ? "" : ` xmlns="${options.opfNamespace ?? "http://www.idpf.org/2007/opf"}"`;
-  zip.file("OEBPS/content.opf", `<?xml version="1.0"?>
+  zip.file(decodeURIComponent(opfPath), `<?xml version="1.0"?>
     <package${namespace} version="${options.opfVersion ?? "3.0"}" unique-identifier="id">
       <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Book</dc:title><dc:identifier id="id">test-book</dc:identifier></metadata>
       <manifest>
@@ -231,7 +238,7 @@ async function writeEpub(
       <spine>${spine.map((idref) => `<itemref idref="${idref}"/>`).join("")}</spine>
     </package>`);
   for (const chapter of chapters) {
-    zip.file(`OEBPS/${decodeURIComponent(chapter.href)}`, chapter.body);
+    zip.file(`${chapterPrefix}${decodeURIComponent(chapter.href.replace(/^\//, ""))}`, chapter.body);
   }
   return writeTemp(name, await zip.generateAsync({ type: "nodebuffer" }));
 }
@@ -277,6 +284,24 @@ describe("EPUB", () => {
     assert.equal(documents.length, 2);
     assert.match(documents[0].pageContent, /^# Chapter One$/m);
     assert.match(documents[1].pageContent, /Records Department/);
+  });
+
+  it("finds a package file whose path is percent-encoded in container.xml", async () => {
+    const { documents, warnings } = await load(await writeEpub("encoded-package.epub", { opfPath: "OEBPS/my%20book.opf" }));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 2);
+    assert.match(documents[0].pageContent, /bright cold day in April/);
+  });
+
+  it("counts an absolute manifest href from the archive root, not from the package file's folder", async () => {
+    const { documents, warnings } = await load(await writeEpub("absolute-href.epub", {
+      opfPath: "OEBPS/content.opf",
+      chapterPrefix: "",
+      chapters: [{ href: "/Text/ch1.xhtml", body: `<html><body><h1>At the root</h1><p>Text under Text/.</p></body></html>` }],
+    }));
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.match(documents[0].pageContent, /Text under Text\//);
   });
 
   it("reads a book whose package file sits in the zip root", async () => {
