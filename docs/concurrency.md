@@ -5,7 +5,7 @@ RAGStation serves many collections, tenants and users from one backend process, 
 ## What you can rely on
 
 **Collections are independent.**
-- Each collection has its own documents, its own Chroma storage and its own embedding model.
+- Each collection has its own documents, its own storage in the vector database and its own embedding model.
 - Creating, re-indexing or deleting one collection never changes another one's data.
 
 **Search keeps working while you re-index.**
@@ -16,7 +16,7 @@ RAGStation serves many collections, tenants and users from one backend process, 
 
 **The server stays responsive.**
 - Embedding with the built-in model and document parsing (PDF, Office files, spreadsheets, …) run in worker threads, not in the thread that answers HTTP requests.
-- `/health`, the admin panel and searches keep answering while large documents are read and embedded (the measured main-thread lag is below). The HTTP thread still does the folder scan and the Chroma calls; both are asynchronous I/O.
+- `/health`, the admin panel and searches keep answering while large documents are read and embedded (the measured main-thread lag is below). The HTTP thread still does the folder scan and the vector store calls; both are asynchronous I/O.
 
 **Search goes first, and indexing still finishes.**
 - Every embedding model or service has one scheduler, shared by all collections that use it.
@@ -52,10 +52,10 @@ RAGStation serves many collections, tenants and users from one backend process, 
 - **OCR has its own bounded queue inside the parsing worker.** Tesseract recognition runs in worker threads, one recognition at a time in each parsing-worker process, so a scanned PDF cannot start several CPU-heavy recognitions at once. It still shares the machine with the built-in embedding model; a scanned page is much slower than a text page. Recognizing a page and rendering it each time out after 30 s (a render that times out ends the file's OCR, because it cannot be stopped midway), and at most 100 pages and 15 minutes of OCR are spent on one file; the rest is reported as `FILE_OCR_INCOMPLETE` instead of failing the file. The parsing worker cannot stop a file it is reading, so a cancelled job's file still finishes its OCR within these limits.
 - **If the parsing worker dies** (for example one job's huge file runs it out of memory), every request that was waiting on it is sent once more to a new worker, one at a time: files of other jobs that were merely in flight are read normally, and only a request that kills the worker a second time fails ("the parsing worker stopped while reading this file"). If that happens while a job is chunking, the whole index job fails with that error. Nothing is half-indexed: the new version is never swapped in and the active index stays. Per-file failures while reading are different: they only skip that file, which is listed among the unsupported files with its reason ("Failed to load: ...").
 - **If the built-in model's worker stops** (for example out of memory), the requests waiting for it fail with a clear error and the next request starts it again.
-- **Built-in model threads** (`RAG_EMBEDDING_BUILTIN_THREADS`, rules in [configuration.md](./configuration.md#the-machine-env)): onnxruntime otherwise uses every core and competes with the HTTP thread, the parsing worker and Chroma. In a one-off micro-benchmark on a 12-thread development machine, 6 threads were the fastest for a search (about 240 ms; 10-12 threads gave 230-440 ms and were noisier) and for a document batch. Searches got markedly slower when other programs loaded the CPU; that was observed during the load test, not measured on its own.
+- **Built-in model threads** (`RAG_EMBEDDING_BUILTIN_THREADS`, rules in [configuration.md](./configuration.md#the-machine-env)): onnxruntime otherwise uses every core and competes with the HTTP thread, the parsing worker and the vector database. In a one-off micro-benchmark on a 12-thread development machine, 6 threads were the fastest for a search (about 240 ms; 10-12 threads gave 230-440 ms and were noisier) and for a document batch. Searches got markedly slower when other programs loaded the CPU; that was observed during the load test, not measured on its own.
 - **Adding a retrieval model.** A model added under **Retrieval models** ([API](./admin_api_endpoints.md#retrieval-models)) is downloaded and tested in the background in its own worker thread (an embedding model is loaded up to three times to compare poolings, one load at a time, and closed afterwards). It costs CPU and memory while it runs but never blocks searches. Each load is bounded (30 minutes) and a download can be cancelled.
-- One Chroma readability check per retrieve/query (not two).
-- **Hybrid search adds no queue.** It is on for new collections, so this is the usual cost of a search. Keyword writes (indexing) and keyword searches are synchronous SQLite calls on the main thread (milliseconds per slice of 64 chunks on small and medium collections; not measured on very large ones, where a search with many words can take longer and holds up other requests for that time; each response shows this cost in `timings.keywordSearchMs`). While `npm run index` (a separate process) writes to the same file, a search waits for the write to finish (at most 5 s, then the search falls back to vector only with reason `failed`); a hybrid search costs one extra Chroma query for the passages only the keyword search found (none when the vector search already returned them all).
+- One vector store readability check per retrieve/query (not two).
+- **Hybrid search adds no queue.** It is on for new collections, so this is the usual cost of a search. Keyword writes (indexing) and keyword searches are synchronous SQLite calls on the main thread (milliseconds per slice of 64 chunks on small and medium collections; not measured on very large ones, where a search with many words can take longer and holds up other requests for that time; each response shows this cost in `timings.keywordSearchMs`). While `npm run index` (a separate process) writes to the same file, a search waits for the write to finish (at most 5 s, then the search falls back to vector only with reason `failed`); a hybrid search costs one extra vector store query for the passages only the keyword search found (none when the vector search already returned them all).
 - **Neighbouring passages add no queue.** One read from the vector store per search or answer request.
 
 ## Reranking
@@ -127,11 +127,11 @@ Run `npm run test:load -- --quick` to measure your own machine; it uses its own 
 
 ## Limits
 
-- **Not zero delay.** The CPU, the built-in model and Chroma are physically shared: a search on a model that is indexing waits for the call that is running (a batch of 4 texts with the built-in model) and the calls ahead of it. The machine's cores are shared by the model, the server and Chroma.
+- **Not zero delay.** The CPU, the built-in model and the vector database are physically shared: a search on a model that is indexing waits for the call that is running (a batch of 4 texts with the built-in model) and the calls ahead of it. The machine's cores are shared by the model, the server and the vector database.
   - For large document sets or many users, use an external embedding service such as Ollama on a GPU or a cloud API.
   - An external service's `maxParallelRequests` lets a service that serves requests in parallel take more indexing work, also from a single job.
 - **Load from outside RAGStation** on the same embedding or chat service (for example another application using the same Ollama), or heavy CPU use by other programs on the same machine, is outside the scheduler's control: it cannot see or order those requests.
-- **Parsing a very large file** uses one CPU core in the parsing worker and competes with the model and Chroma for cores. Cancelling a job takes effect before the next file.
+- **Parsing a very large file** uses one CPU core in the parsing worker and competes with the model and the vector database for cores. Cancelling a job takes effect before the next file.
 - **One backend process.** Rate limits, sessions and queues are kept in memory; horizontal scaling over several processes is not supported yet.
 - **Uploading or deleting documents** of a collection is refused (`409`) while that collection's own index job is queued or running, so a job always reads a stable set of files.
 - **The CLI indexer** (`npm run index`) runs in its own process, outside the job queue.
