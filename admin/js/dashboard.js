@@ -81,7 +81,8 @@ export function resetDashboardState() {
     state.jobListStatusFilter = "all";
     // The session is over: no batch of an upload still sending goes out, and the reports of the ones that ended
     // leave the screen with it, so the next sign-in sees neither. What already went up stays in the collection
-    // it went to; the files still to come are reported as not sent, in a toast.
+    // it went to; the files still to come are only marked as not sent in the upload's own report, and nothing of
+    // it is shown — the stopped upload toasts nothing and draws nothing (views/documents.js).
     stopUploadsInFlight();
     state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
     state.modelDiscovery = emptyModelDiscovery();

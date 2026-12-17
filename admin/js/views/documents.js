@@ -23,7 +23,9 @@ const uploads = new Set();
 /**
  * The session has ended (sign-out): no further batch of an upload still sending goes out, and the ones that have
  * ended leave the screen with it. What already went up stays in the collection it went to; the files still to
- * come are reported as not sent, and the next sign-in sees neither that upload nor its report.
+ * come are only marked as not sent in the upload's own report, which is not shown anywhere: a stopped upload
+ * draws nothing and toasts nothing (uploadCollectionDocuments), so the next sign-in sees neither that upload
+ * nor its report.
  */
 export function stopUploadsInFlight() {
     for (const upload of uploads) upload.stopped = true;
