@@ -11,7 +11,7 @@ describe("ingestion fault tolerance", () => {
   before(async () => {
     await fs.mkdir(testDir, { recursive: true });
     await fs.writeFile(path.join(testDir, "good.txt"), "This is a good file.");
-    // DocxLoader expects a zip structure, so this should fail.
+    // The DOCX reader (mammoth) expects a zip structure, so this should fail.
     await fs.writeFile(path.join(testDir, "broken.docx"), "This is NOT a docx file.");
   });
 

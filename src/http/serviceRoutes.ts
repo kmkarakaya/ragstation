@@ -27,7 +27,8 @@ export type ServiceConnectionModels = {
   error?: string;
 };
 
-export const httpUrlSchema = z.string().trim().url().refine(
+// z.url() ignores surrounding whitespace when it validates, so the trim() here only cleans the stored value.
+export const httpUrlSchema = z.url().trim().refine(
   (value) => /^https?:\/\//i.test(value),
   "Use an http:// or https:// URL, for example http://host.docker.internal:11434/v1.",
 ).transform((value) => value.replace(/\/+$/, ""));
@@ -36,25 +37,25 @@ const apiKeySchema = z.string().trim().min(1).max(1000);
 /** How many requests the service handles at once: set by whoever runs it; RAGStation cannot check it. */
 const maxParallelRequestsSchema = z.number().int().min(1).max(MAX_PARALLEL_REQUESTS_LIMIT);
 
-const createSchema = z.object({
+const createSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
   baseUrl: httpUrlSchema,
   apiKey: apiKeySchema.optional(),
   maxParallelRequests: maxParallelRequestsSchema.optional(),
-}).strict();
+});
 
-const updateSchema = z.object({
+const updateSchema = z.strictObject({
   name: z.string().trim().min(1).max(100).optional(),
   baseUrl: httpUrlSchema.optional(),
   /** A new key; null removes it; omitted keeps it. */
   apiKey: apiKeySchema.nullable().optional(),
   /** Applies to the next request, without a restart. */
   maxParallelRequests: maxParallelRequestsSchema.optional(),
-}).strict();
+});
 
 const testSchema = z.union([
-  z.object({ serviceId: z.string().trim().min(1) }).strict(),
-  z.object({ baseUrl: httpUrlSchema, apiKey: apiKeySchema.optional() }).strict(),
+  z.strictObject({ serviceId: z.string().trim().min(1) }),
+  z.strictObject({ baseUrl: httpUrlSchema, apiKey: apiKeySchema.optional() }),
 ]);
 
 export type ServiceKind = {

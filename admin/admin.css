@@ -1,6 +1,233 @@
 /* Custom animations and overrides for Tailwind */
-.animate-in {
-    animation: fadeIn 0.2s ease-out;
+
+/*
+ * Tailwind v4 generates every rule it owns inside a cascade layer (@layer theme, base, components,
+ * utilities). A declaration outside any layer wins over a layered one whatever its specificity, so
+ * as long as this file was unlayered its rules beat the utilities even where a utility won on v3 by
+ * source order: `.auth-shell { display: flex }` beat `.hidden`, and the sign-in screen stayed up
+ * after sign-in.
+ *
+ * So the rules below live in the `admin` layer, which is ordered after Tailwind's theme, base and
+ * components and before its utilities: there the cascade is the v3 one again (layer order, then
+ * specificity, then source order), and a utility wins over these rules exactly as it did on v3.
+ * Only the overrides that have to beat a utility on the same element stay unlayered, at the end of
+ * the file.
+ */
+@layer theme, base, components, admin;
+
+@layer admin {
+    .animate-in {
+        animation: fadeIn 0.2s ease-out;
+    }
+
+    /* Custom scrollbar for a cleaner look */
+    ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background: #d1d5db;
+        border-radius: 10px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background: #9ca3af;
+    }
+
+    .auth-shell {
+        position: relative;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        background:
+            radial-gradient(circle at top left, rgba(79, 70, 229, 0.2), transparent 32%),
+            radial-gradient(circle at bottom right, rgba(15, 23, 42, 0.12), transparent 28%),
+            linear-gradient(135deg, #f8fafc 0%, #eef2ff 48%, #e2e8f0 100%);
+        padding: 1.5rem;
+    }
+
+    .auth-shell__backdrop {
+        position: absolute;
+        inset: 0;
+        background:
+            linear-gradient(120deg, rgba(15, 23, 42, 0.04), transparent 35%),
+            radial-gradient(circle at 70% 20%, rgba(99, 102, 241, 0.18), transparent 22%);
+        pointer-events: none;
+    }
+
+    .auth-shell__content {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        width: min(1120px, 100%);
+        grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+        gap: 1.5rem;
+        align-items: center;
+    }
+
+    .auth-shell__intro {
+        max-width: 36rem;
+    }
+
+    .auth-shell__eyebrow {
+        margin-bottom: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: #4f46e5;
+    }
+
+    .auth-shell__title {
+        font-size: clamp(2.5rem, 5vw, 4.5rem);
+        line-height: 0.95;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        color: #0f172a;
+    }
+
+    .auth-shell__copy {
+        margin-top: 1rem;
+        max-width: 34rem;
+        font-size: 1rem;
+        line-height: 1.7;
+        color: #475569;
+    }
+
+    .auth-panel {
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        border-radius: 1.5rem;
+        background: rgba(255, 255, 255, 0.88);
+        box-shadow: 0 30px 80px rgba(15, 23, 42, 0.12);
+        backdrop-filter: blur(14px);
+        padding: 1.5rem;
+    }
+
+    .auth-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 999px;
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        padding: 0.4rem 0.7rem;
+        white-space: nowrap;
+    }
+
+    /* --- Text wrapping for long content --- */
+    .break-all-words {
+        word-break: break-all;
+        overflow-wrap: break-word;
+    }
+
+    /* Fix for long paths/model names/job ids */
+    .text-truncate {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* --- Accessibility: Focus states --- */
+    /* A control may only cancel the ring in the state the ring is meant for, with the prefixed
+       utility (`focus:outline-none`, 0,2,0). The unprefixed `outline-none` must not be used on a
+       control: it is a utility like any other and wins over this layer, while on v3 the element
+       selector below (0,1,1) still outranked it, so the ring showed on keyboard focus. */
+    *:focus-visible {
+        outline: 2px solid #4f46e5;
+        outline-offset: 2px;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+        outline: 2px solid #4f46e5;
+        outline-offset: 2px;
+    }
+
+    /* --- Accessibility: Disabled button hints --- */
+    button[title]:disabled {
+        cursor: not-allowed;
+    }
+
+    /* --- Accessibility: Skip to main content --- */
+    .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border-width: 0;
+    }
+
+    /* --- Responsive: Table scroll on mobile --- */
+    .table-responsive {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    thead th {
+        white-space: nowrap;
+    }
+
+    /* --- Smooth transitions for tab switching --- */
+    .tab-content {
+        animation: fadeIn 0.2s ease-out;
+    }
+
+    /* =====================================================
+       Prompt 8 - UX Polish, Accessibility, Responsive
+       ===================================================== */
+
+    @media (max-width: 767px) {
+        aside nav {
+            display: flex;
+            gap: 0.5rem;
+            overflow-x: auto;
+            padding-bottom: 0.75rem;
+        }
+
+        aside nav .nav-item {
+            white-space: nowrap;
+            flex: 0 0 auto;
+        }
+
+        /* Reduce padding on mobile */
+        main {
+            padding: 1rem !important;
+        }
+
+        .auth-shell {
+            align-items: flex-start;
+        }
+
+        .auth-shell__content {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    /* --- Reduced motion for accessibility --- */
+    @media (prefers-reduced-motion: reduce) {
+        .tab-content,
+        .animate-in {
+            animation: none;
+            transition-duration: 0.01ms;
+        }
+    }
 }
 
 @keyframes fadeIn {
@@ -8,118 +235,17 @@
     to { opacity: 1; transform: scale(1); }
 }
 
-/* Custom scrollbar for a cleaner look */
-::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-
-::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-    background: #d1d5db;
-    border-radius: 10px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: #9ca3af;
-}
+/* =====================================================
+   Unlayered on purpose.
+   These selectors outrank a Tailwind utility on the same element by specificity, so a utility lost
+   to them on v3 (tailwind.css was only later in source order) and must still lose today: a rule
+   outside every layer wins over a layered one whatever its specificity. Everything a utility should
+   be able to override lives in @layer admin above.
+   ===================================================== */
 
 #playgroundResult {
     scrollbar-width: thin;
 }
-
-.auth-shell {
-    position: relative;
-    display: flex;
-    min-height: 100vh;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    background:
-        radial-gradient(circle at top left, rgba(79, 70, 229, 0.2), transparent 32%),
-        radial-gradient(circle at bottom right, rgba(15, 23, 42, 0.12), transparent 28%),
-        linear-gradient(135deg, #f8fafc 0%, #eef2ff 48%, #e2e8f0 100%);
-    padding: 1.5rem;
-}
-
-.auth-shell__backdrop {
-    position: absolute;
-    inset: 0;
-    background:
-        linear-gradient(120deg, rgba(15, 23, 42, 0.04), transparent 35%),
-        radial-gradient(circle at 70% 20%, rgba(99, 102, 241, 0.18), transparent 22%);
-    pointer-events: none;
-}
-
-.auth-shell__content {
-    position: relative;
-    z-index: 1;
-    display: grid;
-    width: min(1120px, 100%);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
-    gap: 1.5rem;
-    align-items: center;
-}
-
-.auth-shell__intro {
-    max-width: 36rem;
-}
-
-.auth-shell__eyebrow {
-    margin-bottom: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.2em;
-    font-size: 0.72rem;
-    font-weight: 800;
-    color: #4f46e5;
-}
-
-.auth-shell__title {
-    font-size: clamp(2.5rem, 5vw, 4.5rem);
-    line-height: 0.95;
-    font-weight: 800;
-    letter-spacing: -0.04em;
-    color: #0f172a;
-}
-
-.auth-shell__copy {
-    margin-top: 1rem;
-    max-width: 34rem;
-    font-size: 1rem;
-    line-height: 1.7;
-    color: #475569;
-}
-
-.auth-panel {
-    border: 1px solid rgba(148, 163, 184, 0.45);
-    border-radius: 1.5rem;
-    background: rgba(255, 255, 255, 0.88);
-    box-shadow: 0 30px 80px rgba(15, 23, 42, 0.12);
-    backdrop-filter: blur(14px);
-    padding: 1.5rem;
-}
-
-.auth-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 999px;
-    background: #0f172a;
-    color: #f8fafc;
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    padding: 0.4rem 0.7rem;
-    white-space: nowrap;
-}
-
-/* =====================================================
-   Prompt 8 - UX Polish, Accessibility, Responsive
-   ===================================================== */
 
 /* --- Responsive: Inspector full-width on mobile --- */
 @media (max-width: 767px) {
@@ -131,7 +257,7 @@
         overflow: auto;
     }
 
-    /* The sidebar becomes a bar above the content (ids win over the Tailwind utilities loaded later). */
+    /* The sidebar becomes a bar above the content (an id beats a utility on v3, unlayered beats it now). */
     #dashboardShell {
         flex-direction: column;
         height: auto;
@@ -158,94 +284,19 @@
         padding: 0.75rem 1rem;
     }
 
-    aside nav {
-        display: flex;
-        gap: 0.5rem;
-        overflow-x: auto;
-        padding-bottom: 0.75rem;
-    }
-
-    aside nav .nav-item {
-        white-space: nowrap;
-        flex: 0 0 auto;
-    }
-
-    main {
-        padding: 1rem !important;
-    }
-
     #inspectorPanel {
         max-width: 100%;
-    }
-
-    /* Form single column on mobile */
-    #colEditForm {
-        grid-template-columns: 1fr !important;
-    }
-
-    .auth-shell {
-        align-items: flex-start;
-    }
-
-    .auth-shell__content {
-        grid-template-columns: 1fr;
     }
 
     /* Reduce padding on mobile */
     #inspectorPanel .p-6 {
         padding: 1rem;
     }
-}
 
-/* --- Text wrapping for long content --- */
-.break-all-words {
-    word-break: break-all;
-    overflow-wrap: break-word;
-}
-
-/* Fix for long paths/model names/job ids */
-.text-truncate {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* --- Accessibility: Focus states --- */
-*:focus-visible {
-    outline: 2px solid #4f46e5;
-    outline-offset: 2px;
-}
-
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-    outline: 2px solid #4f46e5;
-    outline-offset: 2px;
-}
-
-/* --- Accessibility: Disabled button hints --- */
-button[title]:disabled {
-    cursor: not-allowed;
-}
-
-/* --- Accessibility: Skip to main content --- */
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border-width: 0;
-}
-
-/* --- Responsive: Table scroll on mobile --- */
-.table-responsive {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    /* Form single column on mobile */
+    #colEditForm {
+        grid-template-columns: 1fr !important;
+    }
 }
 
 /* --- Fix: Long text in job table --- */
@@ -257,10 +308,6 @@ button[title]:disabled {
 
 #jobsTableBody td:first-child {
     max-width: 140px;
-}
-
-thead th {
-    white-space: nowrap;
 }
 
 /* --- Toast improvements --- */
@@ -284,15 +331,8 @@ thead th {
     }
 }
 
-/* --- Smooth transitions for tab switching --- */
-.tab-content {
-    animation: fadeIn 0.2s ease-out;
-}
-
-/* --- Reduced motion for accessibility --- */
+/* --- Reduced motion for accessibility: the panel's slide-in, which carries duration-* utilities --- */
 @media (prefers-reduced-motion: reduce) {
-    .tab-content,
-    .animate-in,
     #inspectorPanel {
         animation: none;
         transition-duration: 0.01ms;

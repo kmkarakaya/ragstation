@@ -299,7 +299,7 @@ export function renderAuditCollectionPickerList() {
     collections.forEach((collection) => {
         const row = createEl(
             "label",
-            `flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-3 shadow-sm transition-colors hover:bg-slate-50 ${isAuditCollectionPrimary(collection) ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`,
+            `flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-3 shadow-xs transition-colors hover:bg-slate-50 ${isAuditCollectionPrimary(collection) ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`,
         );
         const checkbox = createEl("input", "mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
         checkbox.type = "checkbox";
@@ -343,7 +343,7 @@ export function renderAuditOperationPickerList() {
     }
 
     operations.forEach((option) => {
-        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm transition-colors hover:bg-slate-50");
+        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-xs transition-colors hover:bg-slate-50");
         const checkbox = createEl("input", "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
         checkbox.type = "checkbox";
         checkbox.value = option.value;
@@ -387,7 +387,7 @@ export function renderAuditAccessKeyPickerList() {
     }
 
     keys.forEach((option) => {
-        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm transition-colors hover:bg-slate-50");
+        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-xs transition-colors hover:bg-slate-50");
         const checkbox = createEl("input", "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
         checkbox.type = "checkbox";
         checkbox.value = option.value;
@@ -415,7 +415,7 @@ export function renderAuditStatusPickerList() {
     }
 
     statuses.forEach((option) => {
-        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm transition-colors hover:bg-slate-50");
+        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-xs transition-colors hover:bg-slate-50");
         const checkbox = createEl("input", "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
         checkbox.type = "checkbox";
         checkbox.value = option.value;
@@ -439,7 +439,7 @@ export function renderAuditAnswerPickerList() {
     }
 
     auditAnswerOptions().forEach((option) => {
-        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm transition-colors hover:bg-slate-50");
+        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-xs transition-colors hover:bg-slate-50");
         const checkbox = createEl("input", "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
         checkbox.type = "checkbox";
         checkbox.value = option.value;

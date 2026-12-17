@@ -908,8 +908,8 @@
           addMeta("Collection ID", body.id || "-");
           addMeta("Query Enabled", String(queryEnabled));
           addMeta("Retrieve Enabled", String(retrieveEnabled));
-          addMeta("Chroma Readable", String(Boolean(body.chromaReadable)));
-          addMeta("Chroma Count", String(body.chromaCount ?? "-"));
+          addMeta("Vector Store Readable", String(Boolean(body.vectorStoreReadable)));
+          addMeta("Vector Store Chunks", String(body.vectorStoreChunkCount ?? "-"));
           addMeta("Live Embedding", `${body.modelAvailability.embeddingProvider || "-"} / ${body.modelAvailability.embeddingModel || "-"}`);
           addMeta("Chat Model", body.modelAvailability.chatModel || "not configured (retrieve-only)");
           if (body.modelAvailability.desiredEmbeddingModel) {

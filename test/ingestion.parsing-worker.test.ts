@@ -140,9 +140,9 @@ describe("document parsing worker", () => {
       signal: controller.signal,
       deps: {
         parser,
-        createPhysicalChromaCollection: async () => undefined,
-        assertChromaCollectionReadable: async () => ({ count: 0 }),
-        deletePhysicalChromaCollection: async () => undefined,
+        createCollection: async () => undefined,
+        assertReadable: async () => ({ count: 0 }),
+        deleteCollection: async () => undefined,
         createVectorStore: () => ({ addVectors: async (_v: unknown, docs: Array<{ metadata: { documentId: string } }>) => { written.push(...docs.map((d) => d.metadata.documentId)); return []; } }) as never,
         getEmbeddings: () => embeddings,
       },
@@ -166,8 +166,8 @@ describe("document parsing worker", () => {
           ...parser,
           loadFile: async (file) => { readFiles.push(path.basename(file.filePath)); abortController.abort(); return inProcessParser.loadFile(file); },
         },
-        createPhysicalChromaCollection: async () => undefined,
-        deletePhysicalChromaCollection: async () => undefined,
+        createCollection: async () => undefined,
+        deleteCollection: async () => undefined,
       },
     }), /Build aborted/);
     assert.equal(readFiles.length, 1);

@@ -3,17 +3,15 @@ import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { ChromaClient } from "chromadb";
 import { config } from "../../src/config.js";
-import {
-  CHUNK_DISTANCE_KEY,
-  createPhysicalChromaCollection,
-  deletePhysicalChromaCollection,
-  queryChunksByIds,
-} from "../../src/collections/chromaCollections.js";
+import { createChromaVectorStoreAdapter } from "../../src/vectorStores/chroma.js";
+import { CHUNK_DISTANCE_KEY } from "../../src/vectorStores/types.js";
 
-// Hybrid search loads keyword-only hits from Chroma with `query` restricted to their ids, so that each passage keeps
-// its real vector distance and the threshold means the same for every passage. This checks it on the real server.
+// Hybrid search loads keyword-only hits from the store with `query` restricted to their ids, so that each passage
+// keeps its real vector distance and the threshold means the same for every passage. This checks it on the real
+// server, through the adapter (the old queryChunksByIds).
 const url = new URL(config.chromaUrl);
 const client = new ChromaClient({ host: url.hostname, port: Number(url.port || 80), ssl: url.protocol === "https:" });
+const adapter = createChromaVectorStoreAdapter(config);
 
 const records = {
   ids: ["doc-a:0", "doc-a:1", "doc-b:0", "doc-c:0"],
@@ -30,14 +28,14 @@ const queryVector = [0.6, 0.8, 0];
 const created: string[] = [];
 
 after(async () => {
-  for (const name of created) await deletePhysicalChromaCollection({ name, runtimeConfig: config });
+  for (const name of created) await adapter.deleteCollection({ name });
 });
 
 for (const metric of ["l2", "cosine", "ip"] as const) {
-  describe(`queryChunksByIds on Chroma (${metric})`, () => {
+  describe(`distancesByIds on Chroma (${metric})`, () => {
     it("returns exactly the asked chunks with the same distance a plain vector search gives", async () => {
       const name = `test_hybrid_${metric}_${randomUUID().slice(0, 8)}`;
-      await createPhysicalChromaCollection({ name, distanceMetric: metric, runtimeConfig: config });
+      await adapter.createCollection({ name, distanceMetric: metric });
       created.push(name);
       const collection = await client.getCollection({ name });
       await collection.add(records);
@@ -45,11 +43,10 @@ for (const metric of ["l2", "cosine", "ip"] as const) {
       const plain = await collection.query({ queryEmbeddings: [queryVector], nResults: 4, include: ["distances"] as any });
       const plainDistance = new Map(plain.ids[0].map((id, index) => [id, plain.distances![0][index] as number]));
 
-      const docs = await queryChunksByIds({
+      const docs = await adapter.distancesByIds({
         collectionName: name,
         queryVector,
         ids: ["doc-b:0", "doc-c:0"],
-        runtimeConfig: config,
       });
       assert.deepEqual(docs.map((doc) => doc.id).sort(), ["doc-b:0", "doc-c:0"]);
       for (const doc of docs) {
@@ -62,18 +59,17 @@ for (const metric of ["l2", "cosine", "ip"] as const) {
   });
 }
 
-describe("queryChunksByIds with an id that is not in the collection", () => {
+describe("distancesByIds with an id that is not in the collection", () => {
   it("leaves the unknown id out and returns the others", async () => {
     const name = `test_hybrid_unknown_${randomUUID().slice(0, 8)}`;
-    await createPhysicalChromaCollection({ name, distanceMetric: "l2", runtimeConfig: config });
+    await adapter.createCollection({ name, distanceMetric: "l2" });
     created.push(name);
     await (await client.getCollection({ name })).add(records);
 
-    const docs = await queryChunksByIds({
+    const docs = await adapter.distancesByIds({
       collectionName: name,
       queryVector,
       ids: ["doc-a:0", "gone:7"],
-      runtimeConfig: config,
     });
     assert.deepEqual(docs.map((doc) => doc.id), ["doc-a:0"]);
   });

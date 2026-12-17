@@ -111,7 +111,7 @@ The agent should follow these. Each one links to the document that holds the det
 **Errors.** Branch on `code`, not on `message`. Show the `requestId`. The classes that need different handling:
 
 - `422 NO_RELEVANT_CONTEXT` and `422 ANSWER_NOT_IN_RETRIEVED_CONTEXT` are normal outcomes. Show "nothing found" (and the sources, if any). Never invent an answer.
-- `429 RATE_LIMIT_EXCEEDED` and `503 MODEL_BACKPRESSURE` carry `Retry-After`. Wait that long. A key's limit is shared by everyone who uses the key.
+- `429 RATE_LIMIT_EXCEEDED` and a `503 MODEL_BACKPRESSURE` that came from a queue carry `Retry-After`. Wait that long. A key's limit is shared by everyone who uses the key. A `503 MODEL_BACKPRESSURE` with no `Retry-After` and no `details` is a vector store that could not be reached: retry with your own backoff.
 - `503 COLLECTION_INDEXING`, `404 COLLECTION_NOT_READY`: show a "not ready" state; poll `ready`.
 - `EMBEDDING_*` errors block search too. `409 EMBEDDING_DIMENSION_MISMATCH` means the collection needs a reindex. `CHAT_PROVIDER_*` errors affect `query` only; `retrieve` may still work.
 - `204` (delete, cancel) has no body; `202` (reindex) starts a job. Do not call `response.json()` on a `204`.

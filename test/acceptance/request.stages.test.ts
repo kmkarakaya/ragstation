@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { ChatOpenAICompletions } from "@langchain/openai";
-import { ChromaClient } from "chromadb";
 import { createApp, type AppDependencies } from "../../src/app.js";
 import { createSqliteCollectionRegistry } from "../../src/collections/sqliteRegistry.js";
 import type { CollectionRegistry, RagCollection } from "../../src/collections/types.js";
@@ -14,11 +12,13 @@ import { EmbeddingScheduler } from "../../src/embeddings/scheduler.js";
 import { HttpError } from "../../src/http/errors.js";
 import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { answerQuestion, retrieveSources } from "../../src/rag.js";
+import { EmbeddingDimensionMismatchError } from "../../src/vectorStores/types.js";
 import { chooseTestChat } from "../helpers/chatChoice.js";
+import { fakeVectorStoreAdapter } from "../helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
 
-// The real retrieveSources / answerQuestion run here; only the edges are stubbed: Chroma, the built-in query
-// embedding and the chat LLM. Nothing touches the network or downloads a model.
+// The real retrieveSources / answerQuestion run here; only the edges are stubbed: the vector store, the built-in
+// query embedding and the chat LLM. Nothing touches the network or downloads a model.
 const MODEL = "onnx-community/embeddinggemma-2-ONNX";
 const baseConfig: ResolvedConfig = {
   ...loadedConfig,
@@ -46,10 +46,13 @@ const operationalLogs: OperationalLogEvent[] = [];
 let registry: CollectionRegistry;
 
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (text: string, hooks: QueryEmbeddingHooks = {}) => embedQuery(text, hooks));
-mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 2 }) as any);
-mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => {
-  if (searchError) throw searchError;
-  return [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2]] as any;
+// The vector store the retrieval code searches: readable with two chunks, one search hit.
+const vectorStoreAdapter = fakeVectorStoreAdapter({
+  count: 2,
+  search: () => {
+    if (searchError) throw searchError;
+    return [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2]] as any;
+  },
 });
 let invoke: () => Promise<unknown> = async () => ({ content: "Alpha." });
 mock.method(ChatOpenAICompletions.prototype, "invoke", async () => invoke() as any);
@@ -65,6 +68,7 @@ async function startApp(overrides: Partial<ResolvedConfig> = {}, deps: Partial<A
     registry,
     adminAuth: openTestAdminAuth(),
     logEvent: (event) => { operationalLogs.push(event); },
+    vectorStoreAdapter,
     ragHandlers: {
       resolveReadableCollection: async (req) => {
         if (req.params.collectionId !== collection.id) throw new HttpError(404, "COLLECTION_NOT_FOUND", "Collection not found");
@@ -196,7 +200,8 @@ describe("retrieve and query report their stages and timings", () => {
   });
 
   it("an error is the same envelope in both modes; the stream ends with it", async () => {
-    searchError = new Error("Collection expecting embedding with dimension of 768, got 1024");
+    // The dimension error the vector store adapter raises (its database's message never leaves src/vectorStores/).
+    searchError = new EmbeddingDimensionMismatchError(768, 1024);
     const jsonResponse = await post(main.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "q" });
     assert.equal(jsonResponse.status, 409);
     const jsonBody = await jsonResponse.json() as any;
@@ -441,6 +446,7 @@ describe("GET /v1/admin/runtime", () => {
         },
         runtimeConfig: baseConfig,
         collectionVerified: true,
+        vectorStoreAdapter,
       }).catch(() => undefined); // only the embedding matters here
     }
     for (const chat of [chatA, chatB]) {
@@ -450,6 +456,7 @@ describe("GET /v1/admin/runtime", () => {
         embeddingModel: MODEL,
         runtimeConfig: baseConfig,
         collectionVerified: true,
+        vectorStoreAdapter,
         chatTarget: {
           source: "tenant",
           serviceId: chat.id,

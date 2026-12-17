@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import type { ChatTarget } from "../src/chat.js";
 import { config, type ResolvedConfig } from "../src/config.js";
@@ -9,6 +8,7 @@ import { clearEmbeddingInstances, getEmbeddings, type EmbeddingTarget } from "..
 import { CallSlots, EmbeddingScheduler, embeddingSchedulers, forgetEmbeddingService, setServiceDocumentLimit } from "../src/embeddings/scheduler.js";
 import { Semaphore } from "../src/http/semaphore.js";
 import { answerQuestion, clearConcurrencyLimits, concurrencyLimitStates, forgetGenerationLimit, RagQueryError, setGenerationLimit } from "../src/rag.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 /**
  * Per-service maxParallelRequests: a chat service generates at most that many answers at once (the rest wait in
@@ -23,9 +23,12 @@ mock.method(BuiltinEmbeddings.prototype, "embedQuery", async (_text: string, hoo
   hooks.onStart?.();
   return [0.1, 0.2, 0.3];
 });
-mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => (
-  [[{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2]] as any
-));
+// The vector store every request searches: one hit.
+const vectorStoreAdapter = fakeVectorStoreAdapter({
+  search: [
+    [{ metadata: { documentId: "a", chunkIndex: 0 }, pageContent: "Alpha is the first letter." }, 0.2],
+  ] as any,
+});
 
 /** The fake LLM: counts answers in progress per service URL and holds each until released. */
 const inProgress = new Map<string, number>();
@@ -59,6 +62,7 @@ function ask(target: ChatTarget, tenantId = "t1", abortSignal?: AbortSignal) {
     chatTarget: target,
     context: { tenantId, userId: "u", requestId: "r" },
     abortSignal,
+    vectorStoreAdapter,
   });
 }
 
@@ -115,6 +119,7 @@ describe("chat service maxParallelRequests", () => {
       runtimeConfig: shortConfig,
       collectionVerified: true,
       chatTarget: target,
+      vectorStoreAdapter,
     });
     await tick();
     const waiting = answerQuestion("wait", {
@@ -124,6 +129,7 @@ describe("chat service maxParallelRequests", () => {
       runtimeConfig: shortConfig,
       collectionVerified: true,
       chatTarget: target,
+      vectorStoreAdapter,
     });
     const error = await waiting.then(() => null, (caught: unknown) => caught);
     assert.ok(error instanceof RagQueryError, String(error));

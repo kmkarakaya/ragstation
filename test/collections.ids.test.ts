@@ -31,6 +31,15 @@ describe("collection ids", () => {
     assert.equal(isValidChromaCollectionName("abc-"), false);
   });
 
+  it("names the vector store, not one database, when a physical name is refused", () => {
+    // The registry builds this name on every server, whatever RAG_VECTOR_STORE is (sqliteRegistry.ts:1911),
+    // so a message that says "Chroma" would be wrong on a pgvector, Qdrant or Weaviate server.
+    assert.throws(
+      () => assertValidChromaCollectionName("ab"),
+      (error: unknown) => /Invalid vector store collection name: ab$/.test(String(error)) && !/chroma/i.test(String(error)),
+    );
+  });
+
   it("creates Chroma-safe physical collection names", () => {
     const physicalName = createPhysicalCollectionName({
       tenantId: "Default Tenant",

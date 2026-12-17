@@ -8,7 +8,7 @@ It is LLM-agnostic: retrieval does not need a chat model. Your application recei
 
 - Collections: each collection is a set of uploaded documents, indexed with its own settings.
 - A public HTTP API under /v1/rag to list collections, check readiness and retrieve passages.
-- An admin panel at /admin to create collections, upload documents, start re-indexing and try searches in the Playground, and to manage users, embedding and chat services and the server's settings. Only the machine settings (port, Chroma address, folders) are in a .env file.
+- An admin panel at /admin to create collections, upload documents, start re-indexing and try searches in the Playground, and to manage users, embedding and chat services and the server's settings. Only the machine settings (port, the vector database and its address, folders) are in a .env file.
 - Access keys and ready-made code (a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python) to use a collection from your own app or website.
 - A built-in embedding model that runs on the CPU, so no external service is needed to get started.
 

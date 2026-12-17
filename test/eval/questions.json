@@ -425,6 +425,32 @@
     "expect": null
   },
   {
+    "id": "ocr-pdf-approval-code",
+    "question": "What approval code does conference travel require?",
+    "expect": {
+      "file": "scanned-travel-guide.pdf",
+      "contains": "TRAVEL-ORCHID-42",
+      "page": 1
+    }
+  },
+  {
+    "id": "ocr-pdf-taxi-time",
+    "question": "When are taxi rides reimbursed?",
+    "expect": {
+      "file": "scanned-travel-guide.pdf",
+      "contains": "reimbursed only after 22:00",
+      "page": 2
+    }
+  },
+  {
+    "id": "ocr-png-tr-security-code",
+    "question": "Gece vardiyasında hangi güvenlik kodu kullanılır?",
+    "expect": {
+      "file": "saha-notu.png",
+      "contains": "güvenlik kodu LMN-7419 kullanılır"
+    }
+  },
+  {
     "id": "term-sku-px-3040",
     "question": "What is the price of PX-3040?",
     "expect": {

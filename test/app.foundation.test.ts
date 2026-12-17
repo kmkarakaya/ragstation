@@ -10,6 +10,7 @@ import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import type { EmbeddingTarget, EmbeddingTargetStatus } from "../src/embeddings/index.js";
 import { config as loadedConfig, type ResolvedConfig } from "../src/config.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 // Pin the embedding default to builtin: these tests must not depend on the operator's local YAML
 // (onboarding may have switched it to an external provider).
@@ -372,7 +373,7 @@ describe("app foundation", () => {
     assert.equal(typeof body.queryEnabled, "boolean");
     assert.deepEqual(body.dependencies, {
       registry: { ok: true },
-      chroma: { ok: Boolean((body.dependencies as any)?.chroma?.ok) },
+      vectorStore: { type: "chroma", ok: Boolean((body.dependencies as any)?.vectorStore?.ok) },
       chat: {
         ok: Boolean((body.dependencies as any)?.chat?.ok),
         configured: Boolean((body.dependencies as any)?.chat?.configured),
@@ -405,6 +406,29 @@ describe("app foundation", () => {
     assert.equal(typeof (body.operations as any)?.runtime?.concurrency?.maxConcurrentIndexJobs, "number");
     assert.equal(typeof (body.operations as any)?.runtime?.timeouts?.readinessMs, "number");
     assert.ok(Array.isArray(body.operationalAlerts));
+  });
+
+  it("reports the running adapter's type as dependencies.vectorStore.type, in the short and the full answer", async () => {
+    // Issue #51: the type comes from the adapter, never from a constant in the route.
+    const app = createApp({
+      registry: createHealthyRegistryStub(),
+      healthChecks: createHealthyHealthChecks(),
+      runtimeConfig: config,
+      adminAuth: openTestAdminAuth(),
+      vectorStoreAdapter: { ...fakeVectorStoreAdapter(), type: "test-store" },
+    });
+    let server!: Server;
+    await new Promise<void>((resolve) => { server = app.listen(0, () => resolve()); });
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    try {
+      const short = await (await fetch(`${baseUrl}/ready`)).json() as any;
+      const full = await (await fetch(`${baseUrl}/ready?details=true`)).json() as any;
+      assert.equal(short.dependencies.vectorStore.type, "test-store");
+      assert.equal(full.dependencies.vectorStore.type, "test-store");
+    } finally {
+      await stopServer(server);
+    }
   });
 
   it("bases index readiness on Chroma, the registry and the embedding only: no server folder is checked", async () => {

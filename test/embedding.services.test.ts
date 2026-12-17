@@ -52,7 +52,7 @@ async function completeJob(registry: CollectionRegistry, context: typeof tenantA
     tenantId: context.tenantId,
     collectionId,
     version: running.targetVersion,
-    chromaConfiguration: running.targetChromaConfiguration,
+    storeConfiguration: running.targetStoreConfiguration,
   });
   await registry.completeIndexJob(running.id, {
     activePhysicalCollection: running.targetPhysicalCollection,

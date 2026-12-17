@@ -6,6 +6,8 @@ import type { IndexJobRequestedMode } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { loadLocalModels } from "./localModels/catalog.js";
 import { keywordIndexPath, SqliteKeywordIndex, type KeywordIndex } from "./keywordIndex/index.js";
+import { createVectorStoreAdapter } from "./vectorStores/index.js";
+import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   createConsoleLogSink,
   createPersistentOperationalLogSink,
@@ -29,6 +31,8 @@ export async function runIndexing(
     logEvent?: OperationalLogSink;
     /** The keyword index (hybrid search); default: `keyword-index.sqlite` next to the registry file. */
     keywordIndex?: KeywordIndex;
+    /** The vector store adapter the index job works on; default: the Chroma one built from runtimeConfig. */
+    vectorStoreAdapter?: VectorStoreAdapter;
     deps?: {
       buildPhysicalCollection?: any;
     };
@@ -45,10 +49,13 @@ export async function runIndexing(
   const mode = options.mode ?? "auto";
   log(`Starting reindex job for logical collection "${collectionId}" (mode: ${mode})`);
 
-  const registry = createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath });
+  const registry = createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath, vectorStore: runtimeConfig.vectorStore });
   // This process writes the keyword index itself (the server has its own handle on the same file).
   const ownKeywordIndex = options.keywordIndex ? undefined : new SqliteKeywordIndex(keywordIndexPath(runtimeConfig.registryPath));
   const keywordIndex = options.keywordIndex ?? ownKeywordIndex;
+  // The vector store of the machine settings (RAG_VECTOR_STORE), closed again when this run ends.
+  const ownVectorStoreAdapter = options.vectorStoreAdapter ? undefined : createVectorStoreAdapter(runtimeConfig);
+  const vectorStoreAdapter = options.vectorStoreAdapter ?? ownVectorStoreAdapter;
   // The settings saved in the admin panel (read once: changes made while this runs are not seen).
   await loadStoredSettings(registry, runtimeConfig, log);
   // Models an admin added (Retrieval models) must be known before a collection that uses one is indexed.
@@ -64,13 +71,14 @@ export async function runIndexing(
     const job = await startReindexJob({ registry, collectionId, context, runtimeConfig, mode });
     log(`Started job ${job.id}`);
     
-    const finishedJob = await runIndexJob({ 
-      registry, 
-      jobId: job.id, 
-      runtimeConfig, 
-      log, 
+    const finishedJob = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log,
       logEvent,
       keywordIndex,
+      vectorStoreAdapter,
       deps: options.deps
     });
 
@@ -79,6 +87,7 @@ export async function runIndexing(
     }
   } finally {
     ownKeywordIndex?.close();
+    await ownVectorStoreAdapter?.close?.();
     registry.close?.();
   }
 }

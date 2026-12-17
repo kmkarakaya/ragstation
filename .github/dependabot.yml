@@ -1,0 +1,56 @@
+# Weekly dependency updates as pull requests; they go through CI and the same review as any other pull request.
+# cooldown: a version is offered only some days after its release (security updates are not delayed).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # Minor and patch updates in one pull request. Before 1.0 a minor version can break things; CI catches that.
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The types follow the Node version the project supports (engines: >=22.9), not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # Updates the pinned SHAs and their version comments together.
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    # The base image of the Dockerfile.
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      # A new Node major is a deliberate change (engines, Dockerfile), not a weekly update.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    # The Chroma image in docker-compose.yml (CI starts the same version).
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"

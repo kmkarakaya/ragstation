@@ -16,6 +16,8 @@ import { seedAdminUsers, TEST_PASSWORD } from "./helpers/authSession.js";
 import { checkUploadName } from "../src/documents/collectionFiles.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { buildKeywordQuery, SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { VectorStoreUnreachableError } from "../src/vectorStores/types.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const stubEmbeddingTarget = async () => ({
   provider: "builtin" as const,
@@ -163,7 +165,8 @@ describe("collection files API", () => {
       documentIndex: {
         deleteSourceChunks: async (input) => {
           calls.push({ name: input.name, sourcePath: input.sourcePath });
-          if (failChroma) throw new Error("connect ECONNREFUSED");
+          // What the adapter raises when Chroma is not there: the typed unreachable error.
+          if (failChroma) throw new VectorStoreUnreachableError("Failed to connect to chromadb.");
           return { chunkCount: 3, documentCount: 1 };
         },
       },
@@ -185,7 +188,7 @@ describe("collection files API", () => {
       tenantId: context.tenantId,
       collectionId: id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -223,6 +226,46 @@ describe("collection files API", () => {
     assert.equal(unknown?.chunkCount, 0);
   });
 
+  it("deletes a document's chunks on the vector store adapter the app was given", async () => {
+    const calls: Array<{ collectionName: string; sourcePath: string }> = [];
+    await start({}, undefined, {
+      vectorStoreAdapter: {
+        ...fakeVectorStoreAdapter(),
+        deleteSourceChunks: async (input) => {
+          calls.push(input);
+          return { chunkCount: 1, documentCount: 1 };
+        },
+      },
+    });
+    const context = { tenantId: "default", userId: "local-dev", requestId: "r" };
+    const id = await createCollection();
+    const folder = path.join(projectRoot, "data", "collections", id);
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
+    const queued = await registry.beginIndexJob(context, id);
+    const running = await registry.markIndexJobRunning(queued.id);
+    await registry.createPhysicalCollectionRecord({
+      name: running.targetPhysicalCollection,
+      tenantId: context.tenantId,
+      collectionId: id,
+      version: running.targetVersion,
+      storeConfiguration: running.targetStoreConfiguration,
+    });
+    await registry.completeIndexJob(running.id, {
+      activePhysicalCollection: running.targetPhysicalCollection,
+      activeVersion: running.targetVersion,
+      indexedFileCount: 1,
+      documentCount: 1,
+      chunkCount: 1,
+      retentionMs: 1000,
+    });
+
+    assert.equal((await fetch(`${baseUrl}/v1/admin/collections/${id}/files/a.md`, { method: "DELETE" })).status, 204);
+    assert.deepEqual(calls, [{
+      collectionName: running.targetPhysicalCollection,
+      sourcePath: path.join(folder, "a.md"),
+    }]);
+  });
+
   it("removes a deleted document's chunks from the keyword index too (same source path as the vector index)", async () => {
     const keywordIndex = new SqliteKeywordIndex(":memory:");
     try {
@@ -242,7 +285,7 @@ describe("collection files API", () => {
         tenantId: context.tenantId,
         collectionId: id,
         version: running.targetVersion,
-        chromaConfiguration: running.targetChromaConfiguration,
+        storeConfiguration: running.targetStoreConfiguration,
       });
       await registry.completeIndexJob(running.id, {
         activePhysicalCollection: running.targetPhysicalCollection,
@@ -272,12 +315,13 @@ describe("collection files API", () => {
 
     const mixed = await upload(id, [
       { name: "ok.md", content: "fine" },
+      { name: "scan.png", content: "png bytes" },
       { name: "virus.exe", content: "x" },
       { name: ".hidden.md", content: "x" },
     ]);
     assert.equal(mixed.status, 201);
     const mixedBody = await mixed.json() as any;
-    assert.deepEqual(mixedBody.uploaded.map((file: any) => file.name), ["ok.md"]);
+    assert.deepEqual(mixedBody.uploaded.map((file: any) => file.name), ["ok.md", "scan.png"]);
     assert.deepEqual(mixedBody.rejected.map((file: any) => [file.name, file.code]), [
       ["virus.exe", "UNSUPPORTED_FILE"],
       [".hidden.md", "INVALID_FILE_NAME"],
@@ -290,7 +334,7 @@ describe("collection files API", () => {
     const tooLarge = await upload(id, [{ name: "big.txt", content: "x".repeat(2048) }]);
     assert.equal(tooLarge.status, 413);
     assert.equal((await tooLarge.json() as any).code, "FILE_TOO_LARGE");
-    assert.deepEqual((await listFiles(id)).files.map((file: any) => file.name), ["ok.md"]);
+    assert.deepEqual((await listFiles(id)).files.map((file: any) => file.name), ["ok.md", "scan.png"]);
 
     // The limit is read per upload: a changed setting applies without a restart.
     liveConfig.uploadMaxFileSizeBytes = 4096;

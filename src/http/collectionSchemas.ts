@@ -3,6 +3,7 @@ import { MAX_RETRIEVAL_K } from "../config.js";
 import { KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/limits.js";
 import { NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
 import { EMBEDDING_PROVIDERS } from "../embeddings/models.js";
+import { isOcrLanguage, MAX_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
 import { MAX_SYSTEM_PROMPT_CHARS } from "../systemPrompts.js";
 import {
   builtinRerankModelIds,
@@ -16,8 +17,8 @@ const systemPromptSchema = z.string().trim().min(1).max(MAX_SYSTEM_PROMPT_CHARS)
 /** Optional reranker settings (query time only; null = off / default / no filter). */
 const rerankModelSchema = z.string().trim().refine(
   (model) => builtinRerankModelIds().includes(model),
-  // A function: the list includes models added at runtime (Retrieval models).
-  () => ({ message: `rerankModel must be one of: ${builtinRerankModelIds().join(", ")}.` }),
+  // Lazy (a function): the list includes models added at runtime (Retrieval models).
+  { error: () => `rerankModel must be one of: ${builtinRerankModelIds().join(", ")}.` },
 );
 const rerankCandidatesSchema = z.number().int().min(MIN_RERANK_CANDIDATES).max(MAX_RERANK_CANDIDATES);
 const rerankMinScoreSchema = z.number().min(0).max(1);
@@ -28,7 +29,14 @@ const keywordWeightSchema = z.number().min(KEYWORD_WEIGHT_MIN).max(KEYWORD_WEIGH
 /** Neighbouring passages (query time only): passages on each side of a passage found; null = the default window. */
 const neighbourWindowSchema = z.number().int().min(NEIGHBOUR_WINDOW_MIN).max(NEIGHBOUR_WINDOW_MAX);
 
-export const collectionCreateSchema = z.object({
+/** OCR at indexing time: tesseract.js-data language codes, lower case; null on update = the default list. */
+const ocrLanguagesSchema = z.array(
+  z.string().trim().toLowerCase().refine(isOcrLanguage, {
+    error: () => `ocrLanguages entries must be tesseract.js-data language codes (for example eng or tur; see GET /v1/admin/server-info ocr.languages).`,
+  }),
+).min(1).max(MAX_OCR_LANGUAGES).transform((languages) => normalizeOcrLanguages(languages));
+
+export const collectionCreateSchema = z.strictObject({
   displayName: z.string().trim().min(1),
   description: z.string().optional(),
   distanceMetric: z.enum(["l2", "cosine", "ip"]).optional(),
@@ -50,9 +58,11 @@ export const collectionCreateSchema = z.object({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
-}).strict();
+  ocr: z.boolean().optional(),
+  ocrLanguages: ocrLanguagesSchema.nullable().optional(),
+});
 
-export const collectionUpdateSchema = z.object({
+export const collectionUpdateSchema = z.strictObject({
   displayName: z.string().trim().min(1).optional(),
   description: z.string().nullable().optional(),
   distanceMetric: z.enum(["l2", "cosine", "ip"]).optional(),
@@ -74,4 +84,6 @@ export const collectionUpdateSchema = z.object({
   keywordWeight: keywordWeightSchema.nullable().optional(),
   neighbourPassages: z.boolean().optional(),
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
-}).strict();
+  ocr: z.boolean().optional(),
+  ocrLanguages: ocrLanguagesSchema.nullable().optional(),
+});

@@ -1,0 +1,19 @@
+Welcome to RAGStation
+
+RAGStation is a self-hosted retrieval server for your own documents. Upload your documents and it indexes them; then your application, script or AI assistant asks it for the passages most relevant to a question.
+
+It is LLM-agnostic: retrieval does not need a chat model. Your application receives the relevant passages and passes them to whichever language model you prefer. Generating a written answer inside RAGStation is optional and works with any OpenAI-compatible chat API.
+
+Quick start
+
+1. Start the server with the sample collection: docker compose up -d
+2. Open the admin panel at http://localhost:3010/admin and create the first admin with the setup code.
+3. Wait for the "Sample documents" collection to be indexed, then try a search in the Playground.
+4. Point your application at the public API under /v1/rag to retrieve passages.
+
+Key ideas
+
+- A collection is a set of documents indexed with its own settings.
+- Indexing reads each file, splits it into chunks, and stores an embedding of every chunk.
+- A search finds the chunks whose meaning is closest to the question, each with its source file and a distance.
+- A smaller distance means a closer match; results above the distance threshold are dropped.

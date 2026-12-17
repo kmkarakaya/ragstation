@@ -45,6 +45,64 @@ describe("machine settings (.env) and the defaults", () => {
     assert.throws(() => loadConfig({ RAG_CHROMA_URL: "chroma" }), /Invalid RAG_CHROMA_URL/);
   });
 
+  it("accepts Docker and local host names in RAG_CHROMA_URL", () => {
+    for (const url of ["http://chroma:8000", "http://localhost:8000", "http://host.docker.internal:11434/v1"]) {
+      assert.equal(loadConfig({ RAG_CHROMA_URL: url }).chromaUrl, url);
+    }
+    assert.throws(() => loadConfig({ RAG_CHROMA_URL: "not a url" }), /Invalid RAG_CHROMA_URL/);
+  });
+
+  it("chooses the vector database: chroma by default, pgvector with its connection string", () => {
+    const defaults = loadConfig({});
+    assert.equal(defaults.vectorStore, "chroma");
+    assert.equal(defaults.pgvectorUrl, null);
+    // A connection string is ignored on a Chroma server (only the chosen database's address is read).
+    assert.equal(loadConfig({ RAG_PGVECTOR_URL: "postgres://u:p@db:5432/rag" }).pgvectorUrl, null);
+
+    const pgvector = loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "postgres://u:p@db:5432/rag" });
+    assert.equal(pgvector.vectorStore, "pgvector");
+    assert.equal(pgvector.pgvectorUrl, "postgres://u:p@db:5432/rag");
+    assert.equal(loadConfig({ RAG_VECTOR_STORE: "PgVector", RAG_PGVECTOR_URL: "postgresql://db/rag" }).vectorStore, "pgvector");
+
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "milvus" }), /Invalid RAG_VECTOR_STORE: expected one of chroma, pgvector/);
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "pgvector" }), /RAG_VECTOR_STORE=pgvector needs RAG_PGVECTOR_URL/);
+    // A bad connection string is refused without echoing it: it may carry a password.
+    assert.throws(
+      () => loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "http://u:secret@db/rag" }),
+      (error: unknown) => /Invalid RAG_PGVECTOR_URL/.test(String(error)) && !String(error).includes("secret"),
+    );
+  });
+
+  it("chooses qdrant with its address, which it requires", () => {
+    const qdrant = loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "http://qdrant:6333" });
+    assert.equal(qdrant.vectorStore, "qdrant");
+    assert.equal(qdrant.qdrantUrl, "http://qdrant:6333");
+    assert.equal(qdrant.pgvectorUrl, null);
+    assert.equal(loadConfig({ RAG_QDRANT_URL: "http://qdrant:6333" }).qdrantUrl, null, "ignored on a Chroma server");
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "qdrant" }), /RAG_VECTOR_STORE=qdrant needs RAG_QDRANT_URL/);
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "qdrant:6333" }), /Invalid RAG_QDRANT_URL/);
+  });
+
+  it("chooses weaviate with its address, which it requires, and a gRPC address that defaults to port 50051", () => {
+    const weaviate = loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "http://weaviate:8080" });
+    assert.equal(weaviate.vectorStore, "weaviate");
+    assert.equal(weaviate.weaviateUrl, "http://weaviate:8080");
+    assert.equal(weaviate.weaviateGrpcUrl, "http://weaviate:50051");
+    assert.equal(weaviate.qdrantUrl, null);
+    assert.equal(
+      loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "https://[::1]:8443", RAG_WEAVIATE_GRPC_URL: "https://grpc.example:443" }).weaviateGrpcUrl,
+      "https://grpc.example:443",
+    );
+    assert.equal(loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "https://[::1]:8443" }).weaviateGrpcUrl, "https://[::1]:50051");
+    assert.equal(loadConfig({ RAG_WEAVIATE_URL: "http://weaviate:8080" }).weaviateUrl, null, "ignored on a Chroma server");
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "weaviate" }), /RAG_VECTOR_STORE=weaviate needs RAG_WEAVIATE_URL/);
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "weaviate:8080" }), /Invalid RAG_WEAVIATE_URL/);
+    assert.throws(
+      () => loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "http://weaviate:8080", RAG_WEAVIATE_GRPC_URL: "weaviate:50051" }),
+      /Invalid RAG_WEAVIATE_GRPC_URL/,
+    );
+  });
+
   it("built-in threads: 0 (the default) is automatic, half of the CPUs, 1 to 8", () => {
     assert.equal(resolveBuiltinThreads(0, 12), 6);
     assert.equal(resolveBuiltinThreads(0, 1), 1);

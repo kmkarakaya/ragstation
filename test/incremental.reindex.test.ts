@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { buildKeywordQuery, SqliteKeywordIndex, type KeywordIndex } from "../src/keywordIndex/index.js";
-import type { Document } from "@langchain/core/documents";
+import { Document } from "@langchain/core/documents";
 import { buildPhysicalCollection } from "../src/indexing/buildPhysicalCollection.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint } from "../src/indexing/incremental.js";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../src/ingestion/chunking.js";
 import { config } from "../src/config.js";
-import { createChromaIndexReader, type ActiveIndexReader, type IndexedChunk } from "../src/collections/chromaCollections.js";
+import { type IndexReader, type IndexedChunk } from "../src/vectorStores/types.js";
 import type { CollectionIndexSnapshot, CreateIndexJobEventInput, IndexJobPlan, RagCollection } from "../src/collections/types.js";
 
 const snapshot: CollectionIndexSnapshot = {
@@ -34,6 +34,8 @@ const same = {
   chunkOverlap: 20,
   distanceMetric: "l2" as const,
   formatFingerprint: indexFormatFingerprint(),
+  ocr: false,
+  ocrLanguages: null,
 };
 
 describe("decideIndexMode", () => {
@@ -58,6 +60,21 @@ describe("decideIndexMode", () => {
       [{ ...same, chunkSize: 300 }, "chunk_settings_changed"],
       [{ ...same, chunkOverlap: 0 }, "chunk_settings_changed"],
       [{ ...same, distanceMetric: "cosine" }, "distance_metric_changed"],
+      // The server now writes to another database: the active index is not there to copy from.
+      [{ ...same, vectorStore: "pgvector" }, "vector_store_changed"],
+      [{ ...same, activeSnapshot: { ...snapshot, vectorStore: "pgvector" }, vectorStore: "chroma" }, "vector_store_changed"],
+      // OCR settings shape the chunks of scanned files. A snapshot without them means OCR was off.
+      [{ ...same, ocr: true, ocrLanguages: ["eng"] }, "ocr_changed"],
+      [{
+        ...same,
+        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+      }, "ocr_changed"],
+      [{
+        ...same,
+        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+        ocr: true,
+        ocrLanguages: ["tur"],
+      }, "ocr_changed"],
       // A loader or splitter package upgrade, or a snapshot from before the fingerprint.
       [{ ...same, formatFingerprint: `${indexFormatFingerprint()};pdf-parse@99.0.0` }, "format_version_changed"],
       [{ ...same, activeSnapshot: { ...snapshot, formatFingerprint: undefined } }, "format_version_changed"],
@@ -78,6 +95,36 @@ describe("decideIndexMode", () => {
     for (const [input, reason] of cases) {
       assert.deepEqual(decideIndexMode(input), { mode: "full", fullReason: reason }, reason);
     }
+  });
+
+  it("copies from an index in the same database; a snapshot without one is chroma", () => {
+    assert.equal(decideIndexMode({ ...same, vectorStore: "chroma" }).mode, "incremental");
+    assert.equal(decideIndexMode({ ...same, activeSnapshot: { ...snapshot, vectorStore: "pgvector" }, vectorStore: "pgvector" }).mode, "incremental");
+  });
+
+  it("is incremental when OCR settings are effectively unchanged", () => {
+    assert.equal(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+      ocr: true,
+      ocrLanguages: ["ENG"],
+    }).mode, "incremental");
+    // Languages stored while OCR is off do not shape chunks and therefore do not force a rebuild.
+    assert.equal(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: false, ocrLanguages: ["tur"] },
+      ocr: false,
+      ocrLanguages: ["eng"],
+    }).mode, "incremental");
+  });
+
+  it("rebuilds fully when a stored OCR language list cannot be normalized by this version", () => {
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"] },
+      ocr: true,
+      ocrLanguages: ["eng"],
+    }), { mode: "full", fullReason: "ocr_changed" });
   });
 
   it("copies from an openai-compatible index built on the same endpoint", () => {
@@ -163,7 +210,7 @@ function storedMetadata(metadata: Record<string, any>): Record<string, unknown> 
 /** An in-memory physical collection; also the active index reader of the next build. */
 function memoryStore(records: StoredRecord[] = []) {
   const reads = { lists: 0, chunkIds: 0, largestRead: 0 };
-  const reader: ActiveIndexReader = {
+  const reader: IndexReader = {
     async listChunks() {
       reads.lists += 1;
       // Id and metadata only, as Chroma lists them for an incremental re-index.
@@ -197,6 +244,7 @@ const baseCollection = (folder: string): RagCollection => {
   tenantId: "default",
   hybridSearch: false, keywordWeight: null,
   neighbourPassages: false, neighbourWindow: null,
+  ocr: false, ocrLanguages: ["eng"],
   displayName: "Incremental",
   status: "ready",
   sourceFolder: null,
@@ -204,7 +252,7 @@ const baseCollection = (folder: string): RagCollection => {
   embeddingProvider: "builtin",
   embeddingModel: "model-a",
   distanceMetric: "l2",
-  chromaCollectionConfiguration: { hnsw: { space: "l2" } },
+  storeConfiguration: { hnsw: { space: "l2" } },
   chunkSize: 200,
   chunkOverlap: 20,
   retrievalK: 5,
@@ -225,6 +273,8 @@ async function runBuild(input: {
   /** Collects the physical collections the build deletes (a failed build deletes its target). */
   deleted?: string[];
   keywordIndex?: KeywordIndex;
+  /** Overrides the parser, for example to simulate what a reader returns when OCR is enabled. */
+  parser?: typeof inProcessParser;
   /** Makes the vector write fail (the build then fails and cleans up). */
   failWrite?: boolean;
 }) {
@@ -245,10 +295,10 @@ async function runBuild(input: {
       plans.push(plan);
     },
     deps: {
-      parser: inProcessParser,
-      createPhysicalChromaCollection: async () => {},
-      deletePhysicalChromaCollection: async ({ name }: { name: string }) => { deleted.push(name); },
-      assertChromaCollectionReadable: async () => ({ count: target.records.length }),
+      parser: input.parser ?? inProcessParser,
+      createCollection: async () => {},
+      deleteCollection: async ({ name }: { name: string }) => { deleted.push(name); },
+      assertReadable: async () => ({ count: target.records.length }),
       keywordIndex: input.keywordIndex,
       createVectorStore: () => ({
         addVectors: async (vectors: number[][], documents: Document[], options: { ids: string[] }) => {
@@ -374,7 +424,56 @@ describe("incremental re-index", () => {
       formatVersion: INDEX_FORMAT_VERSION,
       formatFingerprint: indexFormatFingerprint(),
       embeddingEndpoint: null,
+      ocr: false,
+      ocrLanguages: null,
+      // The database the build wrote to (the default adapter of this test's config).
+      vectorStore: "chroma",
     });
+  });
+
+  it("enabling OCR forces a full rebuild and the scanned text is read instead of copying the unchanged file", async () => {
+    const source = path.join(dir, "ocr-enabled");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "scan.pdf"), "not a real pdf; the parser double simulates its reader");
+    const collection = baseCollection(source);
+    const seenLanguages: Array<readonly string[] | undefined> = [];
+    const parser = {
+      ...inProcessParser,
+      loadFile: async (file: Parameters<typeof inProcessParser.loadFile>[0]) => {
+        seenLanguages.push(file.ocr?.languages);
+        const hash = createHash("sha256").update(await fs.readFile(file.filePath)).digest("hex");
+        return {
+          documents: [new Document({
+            pageContent: file.ocr ? "visible text layer page\nscanned page text" : "visible text layer page",
+            metadata: {
+              chunking: "text",
+              documentId: `file:test:0`,
+              sourcePath: file.filePath,
+              sourceType: file.sourceType,
+              sourceHash: hash,
+            },
+          })],
+          warnings: [],
+        };
+      },
+    };
+
+    const first = await runBuild({ collection, version: "v1", parser });
+    assert.ok(!first.target.records.some((record) => record.document.includes("scanned page text")));
+
+    const ocrCollection = { ...collection, ocr: true, ocrLanguages: ["tur"] };
+    const second = await runBuild({
+      collection: indexedCollection(ocrCollection, "v1"),
+      version: "v2",
+      active: memoryStore(first.target.records),
+      parser,
+    });
+
+    assert.equal(second.result.mode, "full");
+    assert.equal(second.result.fullReason, "ocr_changed");
+    assert.equal(second.result.reusedFileCount, 0);
+    assert.ok(second.target.records.some((record) => record.document.includes("scanned page text")));
+    assert.deepEqual(seenLanguages, [undefined, ["tur"]], "the collection OCR settings reach every parser call");
   });
 
   it("embeds nothing when no file changed", async () => {
@@ -639,7 +738,7 @@ describe("incremental re-index: more cases", () => {
     await fs.mkdir(source);
     await fs.writeFile(path.join(source, "a.txt"), paragraph("alpha", 2));
     // The collection says cosine now; the job's own configuration still says l2.
-    const collection = { ...baseCollection(source), distanceMetric: "cosine" as const, chromaCollectionConfiguration: { hnsw: { space: "l2" } } };
+    const collection = { ...baseCollection(source), distanceMetric: "cosine" as const, storeConfiguration: { hnsw: { space: "l2" } } };
     const run = await runBuild({ collection, version: "v1" });
     assert.equal(run.result.indexSettings.distanceMetric, "l2");
   });
@@ -663,47 +762,6 @@ describe("incremental re-index: more cases", () => {
     assert.ok(copying.length > 0, "copy progress is reported");
     assert.match(copying[0]!.message, /^Copying unchanged chunks \(\d+ of \d+\)\.$/);
     assert.equal(typeof copying[0]!.details?.chunksCopied, "number");
-  });
-});
-
-describe("createChromaIndexReader", () => {
-  it("lists ids and metadata only, page by page, and reads texts and vectors by id", async () => {
-    const all = Array.from({ length: 2500 }, (_, index) => ({ id: `c${index}`, metadata: { chunkIndex: index } }));
-    const calls: Array<{ ids?: string[]; include?: string[]; limit?: number; offset?: number }> = [];
-    const collection = {
-      async get(query: { ids?: string[]; include?: string[]; limit?: number; offset?: number }) {
-        calls.push(query);
-        if (query.ids) {
-          return {
-            ids: query.ids,
-            documents: query.ids.map((id) => `text of ${id}`),
-            embeddings: query.ids.map(() => new Float32Array([0.5, 0.25])),
-            metadatas: [],
-          };
-        }
-        const page = all.slice(query.offset ?? 0, (query.offset ?? 0) + (query.limit ?? all.length));
-        return { ids: page.map((chunk) => chunk.id), metadatas: page.map((chunk) => chunk.metadata) };
-      },
-      async count() {
-        return all.length;
-      },
-    };
-    const reader = createChromaIndexReader({
-      name: "rag_test",
-      runtimeConfig: config,
-      client: { getCollection: async () => collection } as any,
-    });
-
-    const listed = await reader.listChunks();
-    assert.equal(listed.length, 2500);
-    assert.deepEqual(listed[1234], { id: "c1234", metadata: { chunkIndex: 1234 } });
-    const listCalls = calls.filter((call) => !call.ids);
-    assert.deepEqual(listCalls.map((call) => call.offset), [0, 1000, 2000]);
-    assert.ok(listCalls.every((call) => JSON.stringify(call.include) === JSON.stringify(["metadatas"])), "no texts or vectors in the listing");
-    assert.equal(await reader.count!(), 2500);
-
-    const stored = await reader.getChunks(["c1", "c2"]);
-    assert.deepEqual(stored.get("c2"), { document: "text of c2", embedding: [0.5, 0.25] });
   });
 });
 

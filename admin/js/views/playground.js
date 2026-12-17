@@ -106,7 +106,7 @@ export function createTimingsItem(timings) {
     });
     const legend = createEl("div", "mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-slate-600");
     bars.rows.forEach((row) => {
-        const swatch = createEl("span", "inline-block h-2 w-2 shrink-0 rounded-sm");
+        const swatch = createEl("span", "inline-block h-2 w-2 shrink-0 rounded-xs");
         swatch.style.backgroundColor = row.color;
         const entry = createEl("span", "inline-flex items-center gap-1");
         entry.appendChild(swatch);

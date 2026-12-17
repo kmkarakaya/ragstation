@@ -197,7 +197,7 @@ describe("index jobs and the files route show what changed", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: old.targetVersion,
-        chromaConfiguration: old.targetChromaConfiguration,
+        storeConfiguration: old.targetStoreConfiguration,
       });
       await registry.completeIndexJob(old.id, {
         activePhysicalCollection: old.targetPhysicalCollection,
@@ -318,7 +318,7 @@ describe("index jobs and the files route show what changed", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: old.targetVersion,
-        chromaConfiguration: old.targetChromaConfiguration,
+        storeConfiguration: old.targetStoreConfiguration,
       });
       await registry.completeIndexJob(old.id, {
         activePhysicalCollection: old.targetPhysicalCollection,

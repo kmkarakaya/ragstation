@@ -2,6 +2,7 @@
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
+import { assertDatabaseWritable } from "../db/writableCheck.js";
 import type { DistanceMetric } from "../config.js";
 import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
@@ -12,6 +13,7 @@ import {
   normalizeEmbeddingServiceId,
   parseCollectionIndexSnapshot,
 } from "./indexState.js";
+import { normalizeOcrLanguages } from "../ocr/settings.js";
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
 import type { OperationalLogEvent } from "../observability/logger.js";
 import { AdminUserError, type AdminRole, type AdminUser, type AdminUserStore } from "../admin/users.js";
@@ -70,6 +72,11 @@ import { DEFAULT_MAX_PARALLEL_REQUESTS } from "./types.js";
 
 type SqliteRegistryOptions = {
   dbPath: string;
+  /**
+   * The vector database this server uses (RAG_VECTOR_STORE; default chroma): the one a collection's desired index
+   * snapshot names, so a collection whose active index was built in another shows reindex_required.
+   */
+  vectorStore?: string;
 };
 
 type CollectionRow = {
@@ -86,6 +93,8 @@ type CollectionRow = {
   keyword_weight: number | null;
   neighbour_passages: number;
   neighbour_window: number | null;
+  ocr: number | null;
+  ocr_languages: string | null;
   status: CollectionStatus;
   active_physical_collection: string | null;
   active_version: string | null;
@@ -268,7 +277,7 @@ export function createSqliteCollectionRegistry(options: SqliteRegistryOptions): 
   const db = openDatabase(options.dbPath);
   initializeSchema(db);
 
-  return new SqliteCollectionRegistry(db);
+  return new SqliteCollectionRegistry(db, options.vectorStore ?? "chroma");
 }
 
 function openDatabase(dbPath: string): SqliteDatabase {
@@ -277,6 +286,13 @@ function openDatabase(dbPath: string): SqliteDatabase {
   }
 
   const db = new Database(dbPath);
+  try {
+    // A file SQLite can open but not write (issue #37) would only fail later, in the middle of an index job.
+    assertDatabaseWritable(db, dbPath);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   db.pragma("foreign_keys = ON");
   return db;
 }
@@ -297,6 +313,8 @@ function initializeSchema(db: SqliteDatabase): void {
       keyword_weight REAL,
       neighbour_passages INTEGER NOT NULL DEFAULT 0,
       neighbour_window INTEGER,
+      ocr INTEGER NOT NULL DEFAULT 0,
+      ocr_languages TEXT,
       status TEXT NOT NULL,
       active_physical_collection TEXT,
       active_version TEXT,
@@ -552,6 +570,9 @@ function migrateSchema(db: SqliteDatabase): void {
   ensureColumn(db, "collections", "keyword_weight", "REAL");
   ensureColumn(db, "collections", "neighbour_passages", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "collections", "neighbour_window", "INTEGER");
+  // OCR of scanned PDF pages and image files at indexing time (off for collections that existed before it).
+  ensureColumn(db, "collections", "ocr", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "collections", "ocr_languages", "TEXT");
   // Incremental re-index (mode, full rebuild reason, reuse counts).
   ensureColumn(db, "index_jobs", "requested_mode", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "index_jobs", "index_mode", "TEXT");
@@ -607,7 +628,7 @@ function dropColumnIfExists(db: SqliteDatabase, tableName: string, columnName: s
 }
 
 class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, ServerSettingsStore, LocalModelStore {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(private readonly db: SqliteDatabase, private readonly vectorStore: string = "chroma") {}
 
   // ---- Server settings (admin panel: Settings; see src/settings.ts). A missing row means the default. ----
 
@@ -883,7 +904,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     const rows = this.db
       .prepare("SELECT * FROM collections WHERE source_folder IS NOT NULL AND status != 'archived' ORDER BY created_at, id")
       .all() as CollectionRow[];
-    return rows.map(mapCollectionRow);
+    return rows.map((row) => mapCollectionRow(row, this.vectorStore));
   }
 
   async listVisibleCollections(context: RequestContext): Promise<RagCollection[]> {
@@ -891,7 +912,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       .prepare("SELECT * FROM collections WHERE tenant_id = ? AND status != 'archived' ORDER BY updated_at DESC")
       .all(context.tenantId) as CollectionRow[];
 
-    return rows.map(mapCollectionRow);
+    return rows.map((row) => mapCollectionRow(row, this.vectorStore));
   }
 
   async listEmbeddingServices(context: RequestContext): Promise<ServiceConnection[]> {
@@ -1197,7 +1218,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       .prepare("SELECT * FROM collections WHERE tenant_id = ? AND id = ? AND status != 'archived'")
       .get(context.tenantId, collectionId) as CollectionRow | undefined;
 
-    return row ? mapCollectionRow(row) : null;
+    return row ? mapCollectionRow(row, this.vectorStore) : null;
   }
 
   async listPhysicalCollectionsForCollection(
@@ -1303,6 +1324,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         SUM(CASE WHEN status = 'delete_pending' THEN 1 ELSE 0 END) AS delete_pending,
         SUM(CASE WHEN status = 'cleanup_failed' THEN 1 ELSE 0 END) AS cleanup_failed,
         SUM(CASE WHEN status = 'deleted' THEN 1 ELSE 0 END) AS deleted,
+        -- The backlog is retired indexes only: the one pass over a failed build is not counted.
         SUM(
           CASE
             WHEN status IN ('delete_pending', 'cleanup_failed')
@@ -1630,7 +1652,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     const id = this.createUniqueCollectionId(input.displayName);
     const chromaConfiguration = normalizeChromaCollectionConfiguration(
       input.distanceMetric,
-      input.chromaCollectionConfiguration,
+      input.storeConfiguration,
     );
 
     this.db.prepare(`
@@ -1648,6 +1670,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         keyword_weight,
         neighbour_passages,
         neighbour_window,
+        ocr,
+        ocr_languages,
         status,
         embedding_provider,
         embedding_model,
@@ -1675,12 +1699,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @keywordWeight,
         @neighbourPassages,
         @neighbourWindow,
+        @ocr,
+        @ocrLanguages,
         'creating',
         @embeddingProvider,
         @embeddingModel,
         @embeddingServiceId,
         @distanceMetric,
-        @chromaCollectionConfigurationJson,
+        @storeConfigurationJson,
         @chunkSize,
         @chunkOverlap,
         @retrievalK,
@@ -1703,11 +1729,13 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       keywordWeight: input.keywordWeight ?? null,
       neighbourPassages: input.neighbourPassages ? 1 : 0,
       neighbourWindow: input.neighbourWindow ?? null,
+      ocr: input.ocr ? 1 : 0,
+      ocrLanguages: JSON.stringify(normalizeOcrLanguages(input.ocrLanguages)),
       embeddingProvider: input.embeddingProvider ?? "builtin",
       embeddingModel: input.embeddingModel,
       embeddingServiceId: input.embeddingProvider === "openai-compatible" ? input.embeddingServiceId ?? null : null,
       distanceMetric: input.distanceMetric,
-      chromaCollectionConfigurationJson: JSON.stringify(chromaConfiguration),
+      storeConfigurationJson: JSON.stringify(chromaConfiguration),
       chunkSize: input.chunkSize,
       chunkOverlap: input.chunkOverlap,
       retrievalK: input.retrievalK,
@@ -1759,19 +1787,27 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     addNullablePatch("keywordWeight", "keyword_weight", patch.keywordWeight, updates, values);
     addPatch("neighbourPassages", "neighbour_passages", patch.neighbourPassages === undefined ? undefined : patch.neighbourPassages ? 1 : 0, updates, values);
     addNullablePatch("neighbourWindow", "neighbour_window", patch.neighbourWindow, updates, values);
+    addPatch("ocr", "ocr", patch.ocr === undefined ? undefined : patch.ocr ? 1 : 0, updates, values);
+    addNullablePatch(
+      "ocrLanguages",
+      "ocr_languages",
+      patch.ocrLanguages === undefined ? undefined : JSON.stringify(normalizeOcrLanguages(patch.ocrLanguages)),
+      updates,
+      values,
+    );
     addPatch("status", "status", patch.status, updates, values);
     addPatch("embeddingProvider", "embedding_provider", patch.embeddingProvider, updates, values);
     addPatch("embeddingModel", "embedding_model", patch.embeddingModel, updates, values);
     addNullablePatch("embeddingServiceId", "embedding_service_id", patch.embeddingServiceId, updates, values);
     addPatch("distanceMetric", "distance_metric", patch.distanceMetric, updates, values);
-    if (patch.chromaCollectionConfiguration !== undefined || patch.distanceMetric !== undefined) {
+    if (patch.storeConfiguration !== undefined || patch.distanceMetric !== undefined) {
       const nextDistanceMetric = patch.distanceMetric ?? existing.distanceMetric;
       const nextChromaConfiguration = normalizeChromaCollectionConfiguration(
         nextDistanceMetric,
-        patch.chromaCollectionConfiguration ?? existing.chromaCollectionConfiguration,
+        patch.storeConfiguration ?? existing.storeConfiguration,
       );
-      updates.push("chroma_collection_configuration_json = @chromaCollectionConfigurationJson");
-      values.chromaCollectionConfigurationJson = JSON.stringify(nextChromaConfiguration);
+      updates.push("chroma_collection_configuration_json = @storeConfigurationJson");
+      values.storeConfigurationJson = JSON.stringify(nextChromaConfiguration);
     }
     addPatch("chunkSize", "chunk_size", patch.chunkSize, updates, values);
     addPatch("chunkOverlap", "chunk_overlap", patch.chunkOverlap, updates, values);
@@ -1861,9 +1897,9 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       const nowDate = new Date();
       const now = nowDate.toISOString();
       const version = input.targetVersion ?? this.createUniqueVersionString(context.tenantId, collectionId, nowDate);
-      const targetChromaConfiguration = normalizeChromaCollectionConfiguration(
+      const targetStoreConfiguration = normalizeChromaCollectionConfiguration(
         collection.distance_metric,
-        input.targetChromaConfiguration ?? JSON.parse(
+        input.targetStoreConfiguration ?? JSON.parse(
           collection.chroma_collection_configuration_json,
         ) as Record<string, unknown>,
       );
@@ -1881,7 +1917,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: collection.embedding_provider,
         targetEmbeddingModel: collection.embedding_model,
         targetEmbeddingServiceId: normalizeEmbeddingServiceId(collection.embedding_provider, collection.embedding_service_id) ?? undefined,
-        targetChromaConfiguration,
+        targetStoreConfiguration,
         requestedMode: input.mode ?? "auto",
         mode: null,
         fullReason: null,
@@ -1921,7 +1957,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           @targetEmbeddingProvider,
           @targetEmbeddingModel,
           @targetEmbeddingServiceId,
-          @targetChromaConfigurationJson,
+          @targetStoreConfigurationJson,
           @requestedMode,
           @requestedBy,
           @lockToken,
@@ -1938,7 +1974,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         targetEmbeddingProvider: job.targetEmbeddingProvider,
         targetEmbeddingModel: job.targetEmbeddingModel,
         targetEmbeddingServiceId: job.targetEmbeddingServiceId ?? null,
-        targetChromaConfigurationJson: JSON.stringify(job.targetChromaConfiguration),
+        targetStoreConfigurationJson: JSON.stringify(job.targetStoreConfiguration),
         requestedMode: job.requestedMode,
         requestedBy: job.requestedBy,
         lockToken: job.lockToken,
@@ -2068,20 +2104,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         createdAt: now,
       });
 
-      this.db.prepare(`
-        UPDATE physical_collections
-        SET status = 'failed_build', cleanup_error = 'Cancelled by user'
-        WHERE name = @name
-          AND tenant_id = @tenantId
-          AND collection_id = @collectionId
-          AND version = @version
-          AND status = 'building'
-      `).run({
-        name: existing.target_physical_collection,
-        tenantId: existing.tenant_id,
-        collectionId: existing.collection_id,
-        version: existing.target_version,
-      });
+      this.markTargetBuildFailed(existing, "Cancelled by user", now);
 
       const collection = this.getCollectionRow(existing.tenant_id, existing.collection_id);
       if (collection && collection.status !== "archived") {
@@ -2297,6 +2320,10 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
             embeddingModel: existing.target_embedding_model,
             embeddingServiceId: existing.target_embedding_service_id,
             sourceFolder: collection.source_folder,
+            ocr: result.indexSettings?.ocr ?? (collection.ocr === 1),
+            ocrLanguages: result.indexSettings?.ocrLanguages ?? parseOcrLanguagesJson(collection.ocr_languages),
+            // The database the build wrote to (its adapter's type); a build that reports none is in this server's.
+            vectorStore: result.indexSettings?.vectorStore ?? this.vectorStore,
           }),
           ...(result.indexSettings ? { formatVersion: result.indexSettings.formatVersion } : {}),
           ...(result.indexSettings?.formatFingerprint ? { formatFingerprint: result.indexSettings.formatFingerprint } : {}),
@@ -2414,21 +2441,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         createdAt: now,
       });
 
-      this.db.prepare(`
-        UPDATE physical_collections
-        SET status = 'failed_build', cleanup_error = @error
-        WHERE name = @name
-          AND tenant_id = @tenantId
-          AND collection_id = @collectionId
-          AND version = @version
-          AND status = 'building'
-      `).run({
-        name: existing.target_physical_collection,
-        tenantId: existing.tenant_id,
-        collectionId: existing.collection_id,
-        version: existing.target_version,
-        error,
-      });
+      this.markTargetBuildFailed(existing, error, now);
 
       const collection = this.getCollectionRow(existing.tenant_id, existing.collection_id);
       if (collection && collection.status !== "archived") {
@@ -2529,21 +2542,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
           createdAt: now,
         });
 
-        this.db.prepare(`
-          UPDATE physical_collections
-          SET status = 'failed_build', cleanup_error = @error
-          WHERE name = @name
-            AND tenant_id = @tenantId
-            AND collection_id = @collectionId
-            AND version = @version
-            AND status = 'building'
-        `).run({
-          name: job.target_physical_collection,
-          tenantId: job.tenant_id,
-          collectionId: job.collection_id,
-          version: job.target_version,
-          error: STALE_JOB_ERROR,
-        });
+        this.markTargetBuildFailed(job, STALE_JOB_ERROR, now);
 
         const collection = this.getCollectionRow(job.tenant_id, job.collection_id);
         if (collection && collection.status !== "archived") {
@@ -2566,6 +2565,31 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     return transaction();
   }
 
+  /**
+   * The index a job was building never became active (the job failed, was cancelled or went silent): its record
+   * becomes `failed_build` with the reason, and is due for one cleanup pass from now on. The build removes its
+   * half-built index itself, but only best effort: not when its vector store cannot be reached at that moment or the
+   * process died. Deleting a missing index is not an error, so the pass is harmless when nothing was left.
+   */
+  private markTargetBuildFailed(job: IndexJobRow, error: string, now: string): void {
+    this.db.prepare(`
+      UPDATE physical_collections
+      SET status = 'failed_build', cleanup_error = @error, delete_after = @now
+      WHERE name = @name
+        AND tenant_id = @tenantId
+        AND collection_id = @collectionId
+        AND version = @version
+        AND status = 'building'
+    `).run({
+      name: job.target_physical_collection,
+      tenantId: job.tenant_id,
+      collectionId: job.collection_id,
+      version: job.target_version,
+      error,
+      now,
+    });
+  }
+
   async getPhysicalCollection(name: string): Promise<PhysicalCollectionRecord | null> {
     const row = this.getPhysicalCollectionRow(name);
     return row ? mapPhysicalCollectionRow(row) : null;
@@ -2576,21 +2600,21 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     tenantId: string;
     collectionId: string;
     version: string;
-    chromaConfiguration: Record<string, unknown>;
+    storeConfiguration: Record<string, unknown>;
   }): Promise<PhysicalCollectionRecord> {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO physical_collections (
         name, tenant_id, collection_id, version, status, chroma_configuration_json, created_at
       ) VALUES (
-        @name, @tenantId, @collectionId, @version, 'building', @chromaConfigurationJson, @now
+        @name, @tenantId, @collectionId, @version, 'building', @storeConfigurationJson, @now
       )
     `).run({
       name: input.name,
       tenantId: input.tenantId,
       collectionId: input.collectionId,
       version: input.version,
-      chromaConfigurationJson: JSON.stringify(input.chromaConfiguration),
+      storeConfigurationJson: JSON.stringify(input.storeConfiguration),
       now
     });
 
@@ -2599,6 +2623,16 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   }
 
   async markPhysicalCollectionDeleted(name: string): Promise<void> {
+    // A failed build had its one pass: it stays `failed_build` with the job's error and is never due again.
+    const failedBuild = this.db.prepare(`
+      UPDATE physical_collections
+      SET delete_after = NULL
+      WHERE name = @name AND status = 'failed_build' AND delete_after IS NOT NULL
+    `).run({ name });
+    if (failedBuild.changes === 1) {
+      return;
+    }
+
     const result = this.db.prepare(`
       UPDATE physical_collections
       SET status = 'deleted', deleted_at = @now, cleanup_error = NULL
@@ -2611,10 +2645,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   }
 
   async markPhysicalCollectionCleanupFailed(name: string, error: string, retryAfter?: string): Promise<void> {
+    // A failed build keeps its status and the job's error (not the cleanup's); only the next attempt moves.
     const result = this.db.prepare(`
       UPDATE physical_collections
-      SET status = 'cleanup_failed', cleanup_error = @error, delete_after = COALESCE(@retryAfter, delete_after)
-      WHERE name = @name AND status IN ('delete_pending', 'cleanup_failed')
+      SET status = CASE WHEN status = 'failed_build' THEN status ELSE 'cleanup_failed' END,
+          cleanup_error = CASE WHEN status = 'failed_build' THEN cleanup_error ELSE @error END,
+          delete_after = COALESCE(@retryAfter, delete_after)
+      WHERE name = @name
+        AND (status IN ('delete_pending', 'cleanup_failed') OR (status = 'failed_build' AND delete_after IS NOT NULL))
     `).run({ name, error, retryAfter: retryAfter ?? null });
 
     if (result.changes !== 1) {
@@ -2625,7 +2663,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
   async listDuePhysicalCollectionsForCleanup(nowIso: string, limit: number) {
     const rows = this.db.prepare(`
       SELECT * FROM physical_collections
-      WHERE status IN ('delete_pending', 'cleanup_failed')
+      WHERE status IN ('delete_pending', 'cleanup_failed', 'failed_build')
         AND delete_after IS NOT NULL
         AND delete_after <= ?
       ORDER BY delete_after ASC, created_at ASC
@@ -2942,7 +2980,17 @@ function mapLocalModelRow(row: LocalModelRow): LocalModelRecord {
   };
 }
 
-function mapCollectionRow(row: CollectionRow): RagCollection {
+function parseOcrLanguagesJson(json: string | null): string[] {
+  if (!json) return normalizeOcrLanguages(null);
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? normalizeOcrLanguages(parsed.filter((language): language is string => typeof language === "string")) : normalizeOcrLanguages(null);
+  } catch {
+    return normalizeOcrLanguages(null);
+  }
+}
+
+function mapCollectionRow(row: CollectionRow, vectorStore: string): RagCollection {
   const activeSnapshot = parseCollectionIndexSnapshotJson(row.indexed_snapshot_json);
   const collection: RagCollection = {
     id: row.id,
@@ -2958,13 +3006,15 @@ function mapCollectionRow(row: CollectionRow): RagCollection {
     keywordWeight: row.keyword_weight ?? null,
     neighbourPassages: row.neighbour_passages === 1,
     neighbourWindow: row.neighbour_window ?? null,
+    ocr: row.ocr === 1,
+    ocrLanguages: parseOcrLanguagesJson(row.ocr_languages),
     status: row.status,
     activePhysicalCollection: row.active_physical_collection ?? undefined,
     activeVersion: row.active_version ?? undefined,
     embeddingProvider: row.embedding_provider,
     embeddingModel: row.embedding_model,
     distanceMetric: row.distance_metric,
-    chromaCollectionConfiguration: JSON.parse(row.chroma_collection_configuration_json) as Record<string, unknown>,
+    storeConfiguration: JSON.parse(row.chroma_collection_configuration_json) as Record<string, unknown>,
     chunkSize: row.chunk_size,
     chunkOverlap: row.chunk_overlap,
     retrievalK: row.retrieval_k,
@@ -2985,7 +3035,7 @@ function mapCollectionRow(row: CollectionRow): RagCollection {
 
   return {
     ...collection,
-    indexState: buildCollectionIndexState(collection, activeSnapshot),
+    indexState: buildCollectionIndexState({ ...collection, vectorStore }, activeSnapshot),
   };
 }
 
@@ -3088,7 +3138,7 @@ function mapIndexJobRow(row: IndexJobRow): IndexJob {
     targetEmbeddingProvider: row.target_embedding_provider,
     targetEmbeddingModel: row.target_embedding_model,
     targetEmbeddingServiceId: row.target_embedding_service_id ?? undefined,
-    targetChromaConfiguration: JSON.parse(row.target_chroma_configuration_json) as Record<string, unknown>,
+    targetStoreConfiguration: JSON.parse(row.target_chroma_configuration_json) as Record<string, unknown>,
     startedAt: row.started_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
     error: row.error ?? undefined,
@@ -3146,7 +3196,7 @@ function mapPhysicalCollectionRow(row: PhysicalCollectionRow): PhysicalCollectio
     collectionId: row.collection_id,
     version: row.version,
     status: row.status,
-    chromaConfiguration: JSON.parse(row.chroma_configuration_json) as Record<string, unknown>,
+    storeConfiguration: JSON.parse(row.chroma_configuration_json) as Record<string, unknown>,
     indexedFileCount: row.indexed_file_count ?? undefined,
     documentCount: row.document_count ?? undefined,
     chunkCount: row.chunk_count ?? undefined,
