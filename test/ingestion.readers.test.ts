@@ -8,6 +8,7 @@ import { after, before, describe, it } from "node:test";
 import JSZip from "jszip";
 import { loadFileDocuments, type LoadedFile } from "../src/ingestion/pipeline.js";
 import { fileFormatFor, FILE_FORMATS } from "../src/ingestion/formats.js";
+import { ZIP_MAX_ENTRIES, ZIP_MAX_UNCOMPRESSED_BYTES } from "../src/ingestion/readers/zipFile.js";
 
 const CORPUS = path.resolve("test/eval/corpus");
 
@@ -332,6 +333,45 @@ describe("broken files", () => {
       await assert.rejects(() => load(filePath));
     });
   }
+});
+
+/** An archive is untrusted input, so both zip readers refuse one that would cost too much memory (readers/zipFile.ts). */
+describe("archive limits", () => {
+  const epubWithExtraEntries = async (): Promise<string> => {
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip");
+    for (let index = 0; index <= ZIP_MAX_ENTRIES; index++) {
+      zip.file(`OEBPS/part${index}.xhtml`, `<html><body><h1>Part ${index}</h1><p>Text.</p></body></html>`);
+    }
+    return writeTemp("many-entries.epub", await zip.generateAsync({ type: "nodebuffer" }));
+  };
+
+  it("refuses an archive with more entries than the limit", async () => {
+    const filePath = await epubWithExtraEntries();
+    await assert.rejects(() => load(filePath), new RegExp(`more than the limit of ${ZIP_MAX_ENTRIES}`));
+  });
+
+  it("refuses an archive whose entries declare more unpacked text than the limit", async () => {
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip");
+    zip.file("OEBPS/content.opf", `<?xml version="1.0"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+        <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine><itemref idref="c1"/></spine>
+      </package>`);
+    zip.file("OEBPS/ch1.xhtml", `<html><body><h1>Small</h1><p>A few bytes.</p></body></html>`);
+    const bytes = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
+    // A zip bomb is a small file whose central directory claims a huge expansion: the uncompressed size of the last
+    // central record (signature PK\x01\x02) sits 24 bytes in, and JSZip reads it before it inflates anything.
+    const record = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    assert.ok(record >= 0, "the archive has a central directory record");
+    bytes.writeUInt32LE(ZIP_MAX_UNCOMPRESSED_BYTES + 1, record + 24);
+    const filePath = await writeTemp("bomb.epub", bytes);
+    await assert.rejects(
+      () => load(filePath),
+      new RegExp(`more than ${ZIP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)} MB`),
+    );
+  });
 });
 
 describe("text encodings", () => {

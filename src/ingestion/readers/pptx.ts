@@ -1,9 +1,9 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
+import { loadZipFile } from "./zipFile.js";
 import type { FileReadResult } from "../formats.js";
 
 const NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -143,7 +143,7 @@ export class PptxLoader extends BaseDocumentLoader {
   }
 
   async load(): Promise<Document[]> {
-    const zip = await JSZip.loadAsync(await fs.readFile(this.filePath));
+    const zip = await loadZipFile(this.filePath);
     const slides = await slidePaths(zip);
     if (slides.length === 0) throw new Error("Not a PowerPoint presentation: it has no slides.");
     const documents: Document[] = [];

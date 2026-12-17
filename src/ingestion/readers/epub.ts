@@ -1,10 +1,10 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
 import { htmlToMarkdown } from "./html.js";
+import { loadZipFile } from "./zipFile.js";
 import type { FileReadResult } from "../formats.js";
 
 const OPF_MEDIA_TYPE = "application/oebps-package+xml";
@@ -98,7 +98,7 @@ export class EpubLoader extends BaseDocumentLoader {
   }
 
   async load(): Promise<Document[]> {
-    const zip = await JSZip.loadAsync(await fs.readFile(this.filePath));
+    const zip = await loadZipFile(this.filePath);
     const documents: Document[] = [];
     for (const chapterPath of await chapterPaths(zip)) {
       const xml = await readEntry(zip, chapterPath);
