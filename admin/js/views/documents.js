@@ -64,7 +64,8 @@ function showUploadOf(collectionId) {
 /**
  * True while the tab on screen still shows this upload. A collection switch or a sign-out replaces state.files,
  * so an upload that is no longer the one the tab shows neither draws into it nor writes to it; opening the
- * collection it was started in again puts it back (showUploadOf), and the tab shows it once more.
+ * collection it was started in again puts it back (showUploadOf), except after a sign-out, which takes it for
+ * good: the next session sees neither the upload nor its report.
  */
 function uploadIsOnScreen(upload) {
     return state.files.upload?.entries === upload.entries;
