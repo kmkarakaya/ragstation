@@ -129,6 +129,9 @@ describe("QueryEmbeddingCache", () => {
       embeddings.embedQuery("same question"),
     ]);
     assert.deepEqual(vectors, [[1, 2, 3], [1, 2, 3]]);
+    assert.notEqual(vectors[0], vectors[1], "callers that share one backend row still get independent arrays");
+    vectors[0]![0] = 999;
+    assert.equal(vectors[1]![0], 1);
     assert.equal(calls, 1);
   });
 });

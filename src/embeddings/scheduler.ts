@@ -383,7 +383,7 @@ export class EmbeddingScheduler {
           } catch {
             // A cache callback must never break the queue.
           }
-          item.resolve(vector);
+          item.resolve(vector.slice());
         }));
       }, (error: unknown) => {
         const failure = error instanceof Error ? error : new Error(String(error));
