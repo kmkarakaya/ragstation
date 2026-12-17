@@ -112,6 +112,7 @@ export function isValidChromaCollectionName(name: string): boolean {
 
 export function assertValidChromaCollectionName(name: string): void {
   if (!isValidChromaCollectionName(name)) {
-    throw new Error(`Invalid Chroma collection name: ${name}`);
+    // The registry builds this name on every server, whatever RAG_VECTOR_STORE is: the message must not name one database.
+    throw new Error(`Invalid vector store collection name: ${name}`);
   }
 }

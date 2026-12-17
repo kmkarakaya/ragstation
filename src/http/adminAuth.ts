@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { HttpError } from "./errors.js";
 import type { RequestContext } from "./requestContext.js";
@@ -80,6 +80,10 @@ export const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 export const ADMIN_ACTION_TOKEN_TTL_MS = 5 * 60 * 1000;
 /** Failed sign-ins per client and username before a wait (then LOGIN_WINDOW_MS). */
 const MAX_FAILED_LOGINS = 10;
+/** Failed sign-ins per client over all names (guessing many names from one address), same window. */
+const MAX_FAILED_LOGINS_PER_CLIENT = 100;
+/** Wrong current passwords per user when changing one's own password, same window. */
+const MAX_FAILED_PASSWORD_CHANGES = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 /** After a wrong setup code, the next attempt waits a second (the code has about 99 bits; this keeps guessing pointless). */
 const SETUP_ATTEMPT_INTERVAL_MS = 1000;
@@ -185,7 +189,7 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "PUT", pattern: /^\/v1\/admin\/settings\/?$/, capability: "manageSettings", actionTokenRequired: true },
 ];
 
-function normalizePath(path: string): string {
+export function normalizePath(path: string): string {
   if (!path) {
     return "/";
   }
@@ -193,7 +197,10 @@ function normalizePath(path: string): string {
   if (!normalized) {
     return "/";
   }
-  return normalized.length > 1 ? normalized.replace(/\/+$/u, "") : normalized;
+  // Trailing slashes come off in one linear pass (a regex on a long run of slashes is quadratic); "/" stays "/".
+  let end = normalized.length;
+  while (end > 1 && normalized.charCodeAt(end - 1) === 47) end -= 1;
+  return end === normalized.length ? normalized : normalized.slice(0, end);
 }
 
 function createSignature(secret: string, input: string): string {
@@ -268,11 +275,13 @@ export function isAdminActionTokenRequired(method: string, path: string): boolea
   return matchAdminRoute(method, path)?.actionTokenRequired ?? false;
 }
 
-/** "ABCD-EFGH-…": about 99 random bits (20 characters of 31) in Crockford-like base32 (no 0/O, 1/I/L), easy to type from a log. */
+/**
+ * "ABCD-EFGH-…": about 99 random bits (20 characters of 31) in Crockford-like base32 (no 0/O, 1/I/L), easy to type from a log.
+ * Each character comes from `randomInt`, which draws without modulo bias (31 does not divide 256).
+ */
 export function createSetupCode(): string {
   const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-  const bytes = randomBytes(20);
-  const chars = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
+  const chars = Array.from({ length: 20 }, () => alphabet[randomInt(alphabet.length)]).join("");
   return chars.match(/.{4}/g)!.join("-");
 }
 
@@ -285,12 +294,18 @@ export interface AdminAuthService {
   /** The signed-in session of the request, checked against the user (a removed user or a changed password ends it). */
   getSessionRecordFromRequest(req: Request): Promise<AdminSessionRecord | null>;
   getSessionSummaryFromRequest(req: Request): Promise<AdminSessionSummary | null>;
-  /** Signs in, or null for a wrong name or password. 429 after too many failures from one client for one name. */
+  /** Signs in, or null for a wrong name or password. 429 after too many failures from one client for one name, or over all names. */
   login(username: string, password: string, clientKey: string): Promise<AdminSessionRecord | null>;
   /** A new session for a user (after the first admin is created, or after a password change). */
   startSession(user: AdminUser): AdminSessionRecord;
   /** Ends a user's sessions (it was deleted, or its password changed), except the one given. */
   endUserSessions(username: string, exceptSessionId?: string): void;
+  /**
+   * Counts an attempt to change one's own password and throws 429 (retryAfterMs) when the user already had too many
+   * wrong current passwords. Call it before checking the current password; call clearPasswordChangeFailures once it was right.
+   */
+  takePasswordChangeAttempt(username: string): void;
+  clearPasswordChangeFailures(username: string): void;
   logout(req: Request, res: Response): void;
   setSessionCookie(res: Response, sessionId: string): void;
   clearSessionCookie(res: Response): void;
@@ -416,22 +431,38 @@ export function createAdminAuthService(input: {
     }
   }
 
-  async function login(rawUsername: string, password: string, clientKey: string): Promise<AdminSessionRecord | null> {
-    prune();
-    // A name no user can have is still throttled, under one bounded key.
-    const username = normalizeUsername(rawUsername) ?? "(invalid name)";
-    const throttleKey = `${clientKey.slice(0, 100)}|${username}`;
-    const failures = failedLogins.get(throttleKey);
-    if (failures && failures.count >= MAX_FAILED_LOGINS) {
+  /**
+   * Throws 429 when `key` has used up `max` failures in its window; otherwise counts one more attempt and returns its
+   * entry. The attempt counts before anything is awaited, so parallel requests cannot all pass the check.
+   */
+  function takeAttempt(key: string, max: number, message: string): { count: number; firstAtMs: number } {
+    const failures = failedLogins.get(key);
+    if (failures && failures.count >= max) {
       const retryAfterMs = Math.max(0, failures.firstAtMs + LOGIN_WINDOW_MS - now());
-      throw new HttpError(429, "RATE_LIMIT_EXCEEDED", "Too many failed sign-ins for this user. Wait and try again (see Retry-After).", { retryAfterMs });
+      throw new HttpError(429, "RATE_LIMIT_EXCEEDED", message, { retryAfterMs });
     }
-    // The attempt counts before anything is awaited: parallel requests cannot all pass the check above.
     const entry = failures ?? { count: 0, firstAtMs: now() };
     entry.count += 1;
     if (!failures) {
       if (failedLogins.size >= MAX_THROTTLE_ENTRIES) failedLogins.delete(failedLogins.keys().next().value!);
-      failedLogins.set(throttleKey, entry);
+      failedLogins.set(key, entry);
+    }
+    return entry;
+  }
+
+  async function login(rawUsername: string, password: string, clientKey: string): Promise<AdminSessionRecord | null> {
+    prune();
+    // A name no user can have is still throttled, under one bounded key.
+    const username = normalizeUsername(rawUsername) ?? "(invalid name)";
+    const client = clientKey.slice(0, 100);
+    // Checked before the password is hashed, so a blocked client costs no scrypt. The prefixes keep the keys apart.
+    const clientAttempt = takeAttempt(`c|${client}`, MAX_FAILED_LOGINS_PER_CLIENT, "Too many failed sign-ins from this client. Wait and try again (see Retry-After).");
+    const throttleKey = `u|${client}|${username}`;
+    try {
+      takeAttempt(throttleKey, MAX_FAILED_LOGINS, "Too many failed sign-ins for this user. Wait and try again (see Retry-After).");
+    } catch (error) {
+      clientAttempt.count -= 1;
+      throw error;
     }
 
     const user = username === "(invalid name)" ? null : await users.getAdminUser(username);
@@ -439,9 +470,20 @@ export function createAdminAuthService(input: {
       ? await verifyPasswordHash(password, user.passwordHash).catch(() => false)
       : await dummyHash.then((hash) => verifyPasswordHash(password, hash)).then(() => false, () => false);
     if (!user || !valid) return null;
-    // A right password clears this client's failures for the name (they were all guesses or typos).
+    // A right password clears this client's failures for the name (they were all guesses or typos). The client-wide
+    // count only gives this attempt back: a valid account must not reset what the client has guessed elsewhere.
     failedLogins.delete(throttleKey);
+    clientAttempt.count = Math.max(0, clientAttempt.count - 1);
     return startSession(user);
+  }
+
+  function takePasswordChangeAttempt(username: string): void {
+    prune();
+    takeAttempt(`p|${username}`, MAX_FAILED_PASSWORD_CHANGES, "Too many wrong current passwords. Wait and try again (see Retry-After).");
+  }
+
+  function clearPasswordChangeFailures(username: string): void {
+    failedLogins.delete(`p|${username}`);
   }
 
   function cookie(value: string, maxAgeSeconds: number): string {
@@ -632,6 +674,8 @@ export function createAdminAuthService(input: {
     login,
     startSession,
     endUserSessions,
+    takePasswordChangeAttempt,
+    clearPasswordChangeFailures,
     logout(req, res) {
       const sessionId = readCookie(req);
       if (sessionId) sessions.delete(sessionId);

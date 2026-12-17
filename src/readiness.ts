@@ -1,6 +1,7 @@
 import type { ChatProviderStatus, ChatTarget } from "./chat.js";
 import type { ResolvedConfig } from "./config.js";
 import type { EmbeddingTargetStatus } from "./embeddings/index.js";
+import { SUPPORTED_EXTENSIONS } from "./ingestion/pipeline.js";
 
 export type Capability = "retrieve" | "query" | "index";
 
@@ -14,13 +15,16 @@ export type ReadinessIssue = {
 
 export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig): string | undefined {
   switch (code) {
-    case "CHROMA_UNREACHABLE":
-      return "Start Chroma and check its address (RAG_CHROMA_URL in .env; with Docker it is http://chroma:8000).";
+    case "VECTOR_STORE_UNREACHABLE":
+      if (runtimeConfig.vectorStore === "pgvector") return "Start PostgreSQL with the pgvector extension and check its connection string (RAG_PGVECTOR_URL in .env).";
+      if (runtimeConfig.vectorStore === "qdrant") return "Start Qdrant and check its address (RAG_QDRANT_URL in .env; with the Docker profile it is http://qdrant:6333).";
+      if (runtimeConfig.vectorStore === "weaviate") return "Start Weaviate and check its addresses (RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL in .env; with the Docker profile it is http://weaviate:8080).";
+      return "Start the vector store and check its address (RAG_CHROMA_URL in .env; with Docker it is http://chroma:8000).";
     case "COLLECTION_MISSING":
     case "COLLECTION_EMPTY":
-      return "Run npm run index to create or populate the Chroma collection before sending RAG queries.";
+      return "Run npm run index to create or populate the collection in the vector store before sending RAG queries.";
     case "COLLECTION_STATE_UNREADABLE":
-      return "Inspect the Chroma collection state and verify the collection can be counted.";
+      return "Inspect the collection's state in the vector store and verify the collection can be counted.";
     case "REGISTRY_UNREACHABLE":
       return "Verify SQLite registry database file path is accessible and not corrupted.";
     case "CHAT_NOT_CONFIGURED":
@@ -52,13 +56,13 @@ export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig
     case "INDEXING_SOURCE_UNREADABLE":
       return "Check that the server can read its data folder (with Docker: the ./data volume and its permissions), then try again.";
     case "NO_INDEXABLE_DOCUMENTS":
-      return "Upload documents with text in them (.txt, .md, .pdf, .doc, .docx, .pptx, .html, .htm, .csv, .xlsx) to the collection, then re-index.";
+      return `Upload documents with text in them (${SUPPORTED_EXTENSIONS.join(", ")}) to the collection, then re-index.`;
     case "COLLECTION_CHUNK_OVERLAP_INVALID":
       return "Reduce chunkOverlap so it stays smaller than chunkSize before saving or re-indexing.";
     case "COLLECTION_NO_ACTIVE_PHYSICAL_COLLECTION":
       return "Run re-index for this collection.";
     case "COLLECTION_ACTIVE_PHYSICAL_UNREADABLE":
-      return "Inspect the active physical collection in Chroma and re-index if it is stale or corrupted.";
+      return "Inspect the active physical collection in the vector store and re-index if it is stale or corrupted.";
     case "COLLECTION_INDEX_JOB_ACTIVE":
       return "Wait for the current indexing job to finish before changing settings or starting another re-index.";
     default:

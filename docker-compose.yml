@@ -8,6 +8,15 @@
 #   docker compose up -d          # everything
 #   docker compose up -d chroma   # only Chroma, for running the backend with `npm run dev`
 #
+# Chroma is the vector database by default. PostgreSQL with pgvector instead (optional, one database per server):
+# set RAG_VECTOR_STORE=pgvector and RAG_PGVECTOR_URL in .env, and either point RAG_PGVECTOR_URL at your own
+# PostgreSQL or start the `pgvector` service below with `docker compose --profile pgvector up -d` (then
+# RAG_PGVECTOR_URL=postgres://ragstation:<PGVECTOR_PASSWORD>@pgvector:5432/ragstation). Qdrant the same way:
+# RAG_VECTOR_STORE=qdrant and RAG_QDRANT_URL (your own Qdrant, or `docker compose --profile qdrant up -d` and
+# RAG_QDRANT_URL=http://qdrant:6333), and Weaviate the same way: RAG_VECTOR_STORE=weaviate and RAG_WEAVIATE_URL
+# (your own, or `docker compose --profile weaviate up -d` and RAG_WEAVIATE_URL=http://weaviate:8080). Existing
+# collections show that they need a re-index after a switch; see docs/configuration.md.
+#
 # First start: `docker compose logs backend` shows a setup code. Open http://localhost:3010/admin and create the
 # first admin with it. A "Sample documents" collection is created and indexed on the first start. Create your own
 # collections there and upload documents in their Documents tab; they are stored in ./data/collections.
@@ -36,6 +45,55 @@ services:
       - ./chroma_data:/data
     restart: unless-stopped
 
+  # Optional: only with `--profile pgvector` (see the top of this file). Not reachable from other machines: its port
+  # is published on this computer's loopback only (PGVECTOR_HOST_PORT, default 5432).
+  pgvector:
+    image: pgvector/pgvector:0.8.1-pg17
+    profiles: ["pgvector"]
+    environment:
+      POSTGRES_USER: ragstation
+      POSTGRES_DB: ragstation
+      # Set it in .env before the first start (it is fixed when the data folder is created). No default: with none
+      # set this container refuses to start and says why in its logs (`docker compose logs pgvector`), instead of
+      # running a database that everyone on this computer can read with a password printed in this file.
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${PGVECTOR_HOST_PORT:-5432}:5432"
+    volumes:
+      - ./pgvector_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # Optional: only with `--profile qdrant` (see the top of this file). Its REST port is published on this computer's
+  # loopback only (QDRANT_HOST_PORT, default 6333).
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    profiles: ["qdrant"]
+    ports:
+      - "127.0.0.1:${QDRANT_HOST_PORT:-6333}:6333"
+    volumes:
+      - ./qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  # Optional: only with `--profile weaviate` (see the top of this file). Its REST and gRPC ports are published on this
+  # computer's loopback only (WEAVIATE_HOST_PORT and WEAVIATE_GRPC_HOST_PORT, default 8080 and 50051). No vectorizer
+  # module: RAGStation sends its own vectors.
+  weaviate:
+    image: semitechnologies/weaviate:1.33.0
+    profiles: ["weaviate"]
+    ports:
+      - "127.0.0.1:${WEAVIATE_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${WEAVIATE_GRPC_HOST_PORT:-50051}:50051"
+    environment:
+      # No API key: this is Weaviate's own "run without one" setting, and the ports above are on this computer's
+      # loopback only. RAGStation does not send a key yet, so a Weaviate that requires one is not supported.
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      DEFAULT_VECTORIZER_MODULE: none
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      CLUSTER_HOSTNAME: node1
+    volumes:
+      - ./weaviate_data:/var/lib/weaviate
+    restart: unless-stopped
+
   backend:
     image: ghcr.io/kmkarakaya/ragstation:latest
     build: .
@@ -43,6 +101,13 @@ services:
       - "${BACKEND_HOST_PORT:-3010}:3010"
     environment:
       RAG_CHROMA_URL: http://chroma:8000
+      # The vector database: empty = chroma; pgvector needs RAG_PGVECTOR_URL, qdrant RAG_QDRANT_URL, weaviate
+      # RAG_WEAVIATE_URL (and RAG_WEAVIATE_GRPC_URL when gRPC is not on port 50051 of that host; see the top).
+      RAG_VECTOR_STORE: ${RAG_VECTOR_STORE:-}
+      RAG_PGVECTOR_URL: ${RAG_PGVECTOR_URL:-}
+      RAG_QDRANT_URL: ${RAG_QDRANT_URL:-}
+      RAG_WEAVIATE_URL: ${RAG_WEAVIATE_URL:-}
+      RAG_WEAVIATE_GRPC_URL: ${RAG_WEAVIATE_GRPC_URL:-}
       # CPU threads of the built-in embedding model (empty or 0 = automatic).
       RAG_EMBEDDING_BUILTIN_THREADS: ${RAG_EMBEDDING_BUILTIN_THREADS:-}
       # Set to false to skip the sample collection on the first start.

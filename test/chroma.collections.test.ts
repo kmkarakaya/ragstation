@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import {
   buildCreateCollectionRequest,
   normalizeChromaCollectionConfiguration,
-} from "../src/collections/chromaCollections.js";
+} from "../src/vectorStores/chroma.js";
 
 describe("chroma collection helpers", () => {
   it("preserves the registry chroma configuration in the create request", () => {

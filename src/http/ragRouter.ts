@@ -123,6 +123,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         collection,
         runtimeConfig,
         deps.healthChecks,
+        deps.vectorStoreAdapter,
       );
 
       // An app with an access key gets what it needs to enable its buttons; the full report (models, service
@@ -142,10 +143,10 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  const retrieveSchema = z.object({
+  const retrieveSchema = z.strictObject({
     question: z.string().trim().min(1),
     k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
-  }).strict();
+  });
 
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
   // Errors found before the work starts (body, access, readiness) are normal HTTP errors in both modes.
@@ -166,6 +167,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
       // Reads always use the embedding the active index was built with (and its service), never the default.
@@ -195,6 +197,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         ...collectionHybrid(collection),
         ...collectionNeighbours(collection),
         keywordIndex: deps.keywordIndex,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,
@@ -223,9 +226,9 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  const querySchema = z.object({
+  const querySchema = z.strictObject({
     question: z.string().trim().min(1),
-  }).strict();
+  });
 
   router.post("/collections/:collectionId/query", requireRegistry, async (req, res, next) => {
     const requestStartedAt = Date.now();
@@ -243,6 +246,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
         logEvent: deps.logEvent,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
       res.locals.collectionId = collection.id;
@@ -281,6 +285,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         ...collectionHybrid(collection),
         ...collectionNeighbours(collection),
         keywordIndex: deps.keywordIndex,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,

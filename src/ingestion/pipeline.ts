@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Document } from "@langchain/core/documents";
 import { normalizeText } from "./transformers/normalizeText.js";
-import { FILE_FORMATS, fileFormatFor, type FileFormat, type FileWarning } from "./formats.js";
+import { FILE_FORMATS, fileFormatFor, type FileFormat, type FileReadOptions, type FileWarning } from "./formats.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 
 export type UnsupportedSourceFile = {
@@ -45,12 +45,16 @@ export type AnalyzeIndexingSourceOptions = {
   loadFile?: (file: SourceFileToLoad) => Promise<LoadedFile>;
   /** Checked before each file: an aborted analysis stops with "Build aborted". */
   signal?: AbortSignal;
+  /** Collection OCR settings for every file; the index build usually forwards them through its custom loadFile. */
+  ocr?: FileReadOptions["ocr"];
 };
 
 export type SourceFileToLoad = {
   filePath: string;
   extension: string;
   sourceType: string;
+  /** Collection OCR settings, forwarded into the parsing worker (plain data only). */
+  ocr?: FileReadOptions["ocr"];
 };
 
 /** File extensions the ingestion pipeline can index (see formats.ts). */
@@ -82,7 +86,7 @@ export async function analyzeIndexingSource(
     }
 
     try {
-      const { documents, warnings } = await loadFile({ filePath, extension, sourceType });
+      const { documents, warnings } = await loadFile({ filePath, extension, sourceType, ...(options.ocr ? { ocr: options.ocr } : {}) });
       loadedDocuments.push(...documents);
       for (const warning of warnings) fileWarnings.push({ path: filePath, ...warning });
       sourceFiles.push({
@@ -182,11 +186,16 @@ export async function hashSourceFile(filePath: string): Promise<string> {
  * Reads one file: its text parts as documents (normalized; metadata, document ids and the SHA-256 of the file
  * included), and warnings about it. A file without any text gives FILE_HAS_NO_TEXT and no documents.
  */
-export async function loadFileDocuments({ filePath, extension, sourceType }: SourceFileToLoad): Promise<LoadedFile> {
+export async function loadFileDocuments({ filePath, extension, sourceType, ocr }: SourceFileToLoad): Promise<LoadedFile> {
   const format = fileFormatFor(extension);
   if (!format) throw new Error(`Unsupported file extension: ${extension}`);
+  if (format.ocrOnly && !ocr) {
+    // Not read or hashed: a server folder (a Documents folder, say) can hold many large photos, and without OCR they
+    // can never give text.
+    return { documents: [], warnings: [noTextWarning(format, false)] };
+  }
   const hash = await hashSourceFile(filePath);
-  const read = await format.read(filePath);
+  const read = await format.read(filePath, { ...(ocr ? { ocr } : {}) });
   const warnings = [...(read.warnings ?? [])];
 
   let parts = read.documents
@@ -205,15 +214,18 @@ export async function loadFileDocuments({ filePath, extension, sourceType }: Sou
       sourceHash: hash,
     },
   }));
-  if (documents.length === 0) {
-    warnings.push({
-      code: "FILE_HAS_NO_TEXT",
-      message: format.joinPages
-        ? "No text could be read from this file. It may be scanned (an image of text without a text layer); nothing of it is searchable."
-        : "No text could be read from this file; nothing of it is searchable.",
-    });
-  }
+  if (documents.length === 0) warnings.push(noTextWarning(format, ocr !== undefined));
   return { documents, warnings };
+}
+
+function noTextWarning(format: FileFormat, ocrOn: boolean): FileWarning {
+  const ocrHint = format.ocrCapable && !ocrOn ? " Turn on OCR in the collection settings to read scanned pages and images." : "";
+  return {
+    code: "FILE_HAS_NO_TEXT",
+    message: format.joinPages
+      ? `No text could be read from this file. It may be scanned (an image of text without a text layer); nothing of it is searchable.${ocrHint}`
+      : `No text could be read from this file; nothing of it is searchable.${ocrHint}`,
+  };
 }
 
 /** Normalized text and primitive metadata (a PDF page number lifted from `loc.pageNumber`), or null without text. */
@@ -238,12 +250,25 @@ function joinPages(pages: Document[]): Document {
     starts.push(`${line}:${page.metadata.pageNumber ?? starts.length + 1}`);
     line += page.pageContent.split("\n").length;
   }
-  const { pageNumber: _first, ...metadata } = pages[0].metadata;
+  // `ocr` and `ocrConfidence` belong to one page, not to the joined file. They become page-aware chunking metadata
+  // (a string, because only primitive metadata survives) and chunking marks every chunk that touches an OCR'd page.
+  const ocrPages = pages
+    .filter((page) => page.metadata.ocr === true)
+    .map((page) => ({
+      page: typeof page.metadata.pageNumber === "number" ? page.metadata.pageNumber : 0,
+      ...(typeof page.metadata.ocrConfidence === "number" && Number.isFinite(page.metadata.ocrConfidence) ? { confidence: page.metadata.ocrConfidence } : {}),
+    }))
+    .filter((page) => page.page > 0);
+  const { pageNumber: _first, ocr: _ocr, ocrConfidence: _ocrConfidence, ...metadata } = pages[0].metadata;
   return new Document({
     // A single line break, not a blank line: the splitter cuts at blank lines first, and a page break usually falls
     // inside a paragraph, often inside a sentence. Paragraph breaks within pages stay blank lines.
     pageContent: pages.map((page) => page.pageContent).join("\n"),
-    metadata: { ...metadata, pageStartLines: starts.join(",") },
+    metadata: {
+      ...metadata,
+      pageStartLines: starts.join(","),
+      ...(ocrPages.length > 0 ? { ocrPageInfo: JSON.stringify(ocrPages) } : {}),
+    },
   });
 }
 

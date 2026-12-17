@@ -42,6 +42,8 @@ export function openTestAdminAuth(): AdminAuthService {
     login: async () => null,
     startSession: () => { throw new Error("openTestAdminAuth: no sessions"); },
     endUserSessions: () => {},
+    takePasswordChangeAttempt: () => {},
+    clearPasswordChangeFailures: () => {},
     logout: () => {},
     setSessionCookie: () => {},
     clearSessionCookie: () => {},

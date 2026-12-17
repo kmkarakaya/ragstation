@@ -28,17 +28,18 @@ import { EMBEDDING_POOLINGS, LOCAL_MODEL_KINDS, type EmbeddingPooling, type Loca
 
 const MAX_PREFIX_CHARS = 300;
 
-export const localModelCheckSchema = z.object({
+export const localModelCheckSchema = z.strictObject({
   model: z.string().trim().min(1).max(200),
   kind: z.enum(LOCAL_MODEL_KINDS),
-}).strict();
+});
 
-export const localModelAddSchema = localModelCheckSchema.extend({
+export const localModelAddSchema = z.strictObject({
+  ...localModelCheckSchema.shape,
   /** Embedding only; when left out, the check's suggestions are used. */
   pooling: z.enum(EMBEDDING_POOLINGS).exclude(["model"]).optional(),
   queryPrefix: z.string().max(MAX_PREFIX_CHARS).optional(),
   documentPrefix: z.string().max(MAX_PREFIX_CHARS).optional(),
-}).strict();
+});
 
 export type LocalModelAddInput = z.infer<typeof localModelAddSchema>;
 

@@ -1,6 +1,9 @@
-# Tests on every push and pull request; on main (image tag edge) and on v* tags (latest and the
-# version) also publishes the backend image to ghcr.io, which docker-compose.yml pulls. After the first publish, make the package public once:
-# GitHub -> your profile -> Packages -> ragstation -> Package settings -> Change visibility.
+# Tests on every push and pull request: unit and acceptance tests, integration tests against Chroma and against
+# each other vector database (the versions in docker-compose.yml) and, on pull requests, a Docker image build. `ci-ok` sums them up and is the check a pull request
+# needs before it can be merged into main. On main (image tag edge) and on v* tags (latest and the version) CI also
+# publishes the backend image to ghcr.io, which docker-compose.yml pulls. After the first publish, make the package
+# public once: GitHub -> your profile -> Packages -> ragstation -> Package settings -> Change visibility.
+# Every action is pinned to a commit SHA (the comment is its release); Dependabot keeps them up to date.
 name: CI
 
 on:
@@ -12,12 +15,21 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A new push to a pull request cancels its older run. On main and tags a started run is
+  # never cancelled; a run still waiting behind it is replaced by a newer push.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    name: Unit and acceptance tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -28,29 +40,187 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run typecheck
       - run: npm run typecheck:test
+      - run: npm run build
       - run: npm test
       - name: Admin panel CSS is up to date
         # admin/tailwind.css is built from the classes in admin/ and committed; rebuild it after changing them.
         run: npm run build:admin-css && git diff --exit-code admin/tailwind.css
 
+  integration:
+    name: Integration tests (Chroma)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Built-in embedding model cache
+        # Some integration tests use the real built-in model (~331 MB); without the cache every run downloads it.
+        # A cache made on main is shared with all branches; one made in a pull request only with that pull request.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ runner.os }}-embeddinggemma-2-ONNX-v1
+      - name: Start Chroma
+        # The version comes from docker-compose.yml only (Dependabot updates it there).
+        run: docker compose up -d chroma
+      - name: Wait for Chroma
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/api/v2/heartbeat && exit 0
+            sleep 2
+          done
+          echo "Chroma did not answer within 60 seconds"
+          exit 1
+      - run: npm run test:integration
+        env:
+          RAG_CHROMA_URL: http://localhost:8000
+      - name: Chroma logs
+        if: failure()
+        run: docker compose logs chroma
+
+  integration-stores:
+    # The same integration tests with another vector database as the server's store (RAG_VECTOR_STORE), plus the
+    # conformance suite against it (test/integration/vectorStores.<store>.test.ts). Chroma runs too: the tests of the
+    # Chroma adapter itself need it. The databases come from docker-compose.yml, each from its optional profile.
+    name: Integration tests (${{ matrix.store }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - store: pgvector
+            ready: docker compose --profile pgvector exec -T pgvector pg_isready -U ragstation -d ragstation
+            env: |
+              RAG_PGVECTOR_URL=postgres://ragstation:ci-not-a-secret@localhost:5432/ragstation
+              RAG_TEST_PGVECTOR_URL=postgres://ragstation:ci-not-a-secret@localhost:5432/ragstation
+          - store: qdrant
+            ready: curl -sf http://localhost:6333/readyz
+            env: |
+              RAG_QDRANT_URL=http://localhost:6333
+              RAG_TEST_QDRANT_URL=http://localhost:6333
+          - store: weaviate
+            ready: curl -sf http://localhost:8080/v1/.well-known/ready
+            env: |
+              RAG_WEAVIATE_URL=http://localhost:8080
+              RAG_TEST_WEAVIATE_URL=http://localhost:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Built-in embedding model cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ runner.os }}-embeddinggemma-2-ONNX-v1
+      - name: Start Chroma and ${{ matrix.store }}
+        # The versions come from docker-compose.yml only (each database is its optional profile). The pgvector
+        # service has no default password; this container lives and dies with the runner.
+        env:
+          PGVECTOR_PASSWORD: ci-not-a-secret
+        run: docker compose --profile ${{ matrix.store }} up -d chroma ${{ matrix.store }}
+      - name: Wait for Chroma and ${{ matrix.store }}
+        env:
+          READY: ${{ matrix.ready }}
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/api/v2/heartbeat >/dev/null && sh -c "$READY" && exit 0
+            sleep 2
+          done
+          echo "Chroma or ${{ matrix.store }} did not answer within 60 seconds"
+          exit 1
+      - name: Store settings
+        env:
+          STORE_ENV: ${{ matrix.env }}
+        run: |
+          echo "RAG_VECTOR_STORE=${{ matrix.store }}" >> "$GITHUB_ENV"
+          printf '%s\n' "$STORE_ENV" >> "$GITHUB_ENV"
+      - run: npm run test:integration
+        env:
+          RAG_CHROMA_URL: http://localhost:8000
+      - name: Database logs
+        if: failure()
+        run: docker compose --profile ${{ matrix.store }} logs chroma ${{ matrix.store }}
+
+  docker-build:
+    name: Docker image builds
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha
+
+  ci-ok:
+    # The one required check for merging into main: green only when every job above passed
+    # (docker-build runs on pull requests only, so it may be skipped on pushes).
+    name: ci-ok
+    needs: [test, integration, integration-stores, docker-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed
+        env:
+          TEST: ${{ needs.test.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          INTEGRATION_STORES: ${{ needs.integration-stores.result }}
+          DOCKER_BUILD: ${{ needs.docker-build.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "test: $TEST, integration: $INTEGRATION, integration-stores: $INTEGRATION_STORES, docker-build: $DOCKER_BUILD ($EVENT)"
+          [ "$TEST" = success ] || exit 1
+          [ "$INTEGRATION" = success ] || exit 1
+          [ "$INTEGRATION_STORES" = success ] || exit 1
+          if [ "$EVENT" = pull_request ]; then
+            [ "$DOCKER_BUILD" = success ] || exit 1
+          else
+            [ "$DOCKER_BUILD" = success ] || [ "$DOCKER_BUILD" = skipped ] || exit 1
+          fi
+
   publish:
-    needs: test
+    needs: [test, integration, integration-stores]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           # latest = the newest release (a v* tag, not a pre-release such as v0.2.0-rc.1), which
@@ -63,7 +233,7 @@ jobs:
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -82,7 +252,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

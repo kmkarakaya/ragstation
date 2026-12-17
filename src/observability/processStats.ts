@@ -1,5 +1,5 @@
 import os from "node:os";
-import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
+import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
 
 export interface ProcessStats {
   /** Share of one core used by this process over the last ~10 s (can exceed 100 with several busy threads). */
@@ -30,7 +30,7 @@ const toMb = (bytes: number) => round1(bytes / (1024 * 1024));
  */
 export function createProcessStatsSampler() {
   let timer: NodeJS.Timeout | null = null;
-  let histogram: IntervalHistogram | null = null;
+  let histogram: ELDHistogram | null = null;
   const snapshots: Snapshot[] = [];
 
   const cpuMicros = () => {

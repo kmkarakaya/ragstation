@@ -1,8 +1,6 @@
-import { Chroma } from "@langchain/community/vectorstores/chroma";
 import { Document } from "@langchain/core/documents";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { ChromaClient, type ChromaClientArgs } from "chromadb";
-import { assertChromaCollectionReadable, CHUNK_DISTANCE_KEY, getChunksByIndexes, queryChunksByIds } from "./collections/chromaCollections.js";
+import type { VectorStore } from "@langchain/core/vectorstores";
 import { buildNeighbourContext, NEIGHBOUR_WINDOW_DEFAULT, neighbourChunkIndexes } from "./neighbours.js";
 import {
   chatNotConfiguredMessage,
@@ -14,6 +12,8 @@ import {
   type ChatTarget,
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
+import { vectorStoreAdapterFor } from "./vectorStores/index.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, isVectorStoreUnreachableError, type VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -69,6 +69,9 @@ export type RagSource = SourceLocation & {
    */
   contextChunkStart?: number;
   contextChunkEnd?: number;
+  /** True when the passage's text came from OCR; `ocrConfidence` is Tesseract's mean confidence (0-100) when known. */
+  ocr?: boolean;
+  ocrConfidence?: number;
   content: string;
 };
 
@@ -201,11 +204,27 @@ export type KeywordInfo = KeywordOutcome & {
 /** A collection's hybrid search settings, as retrieveSources takes them; present only when the collection has it on. */
 export type HybridSettings = { weight: number | null };
 
-/** Loads chunks by id with their distance (tests inject a fake); defaults to Chroma (queryChunksByIds). */
-export type KeywordChunkFetcher = typeof queryChunksByIds;
+/**
+ * Loads chunks by id with their distance (tests inject a fake); defaults to the vector store adapter
+ * (`VectorStoreAdapter.distancesByIds`, Chroma today). The shape is the one the keyword fusion calls it with.
+ */
+export type KeywordChunkFetcher = (input: {
+  collectionName: string;
+  queryVector: number[];
+  ids: string[];
+  runtimeConfig: ResolvedConfig;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}) => Promise<Document[]>;
 
-/** Loads chunks by chunkIndex (tests inject a fake); defaults to Chroma (getChunksByIndexes). */
-export type NeighbourChunkFetcher = typeof getChunksByIndexes;
+/** Loads chunks by chunkIndex (tests inject a fake); defaults to the vector store adapter (`chunksByIndexes`). */
+export type NeighbourChunkFetcher = (input: {
+  collectionName: string;
+  chunkIndexes: number[];
+  runtimeConfig: ResolvedConfig;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}) => Promise<Document[]>;
 /** The collection's neighbouring passages; window null = NEIGHBOUR_WINDOW_DEFAULT. */
 export type NeighbourSettings = { window: number | null };
 /** What the neighbouring passages did; only when the collection has them on. */
@@ -222,6 +241,9 @@ export type ContextPassage = SourceLocation & {
   documentId?: string;
   chunkStart?: number;
   chunkEnd?: number;
+  /** True when OCR text is part of the passage; confidence is the lowest OCR confidence it carries. */
+  ocr?: boolean;
+  ocrConfidence?: number;
   content: string;
 };
 
@@ -249,6 +271,8 @@ export async function addNeighbouringPassages(input: {
   runtimeConfig: ResolvedConfig;
   remainingChars: number | null;
   fetchChunks?: NeighbourChunkFetcher;
+  /** The vector store the default chunk loader reads (tests inject a fake); defaults to the Chroma adapter. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   signal?: AbortSignal;
   /** For the log line only. */
   requestId?: string;
@@ -257,7 +281,13 @@ export async function addNeighbouringPassages(input: {
   const window = input.window ?? NEIGHBOUR_WINDOW_DEFAULT;
   const startedAt = Date.now();
   try {
-    const fetchChunks = input.fetchChunks ?? getChunksByIndexes;
+    const adapter = input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
+    const fetchChunks = input.fetchChunks ?? ((fetchInput: Parameters<NeighbourChunkFetcher>[0]) => adapter.chunksByIndexes({
+      collectionName: fetchInput.collectionName,
+      chunkIndexes: fetchInput.chunkIndexes,
+      timeoutMs: fetchInput.timeoutMs ?? runtimeConfig.ragTimeoutMs,
+      signal: fetchInput.signal,
+    }));
     const fetched = await fetchChunks({
       collectionName: input.collectionName,
       chunkIndexes: neighbourChunkIndexes(sources, window),
@@ -284,6 +314,8 @@ export async function addNeighbouringPassages(input: {
         ...(block.documentId !== undefined ? { documentId: block.documentId } : {}),
         ...(range ? { chunkStart: range.start, chunkEnd: range.end } : {}),
         ...sourceLocation({ ...block }),
+        ...(block.ocr === true ? { ocr: true } : {}),
+        ...(typeof block.ocrConfidence === "number" ? { ocrConfidence: block.ocrConfidence } : {}),
         content: block.content,
       };
     });
@@ -453,38 +485,8 @@ export function isRagQueryError(error: unknown): error is RagQueryError {
   return error instanceof RagQueryError;
 }
 
-export function chromaClientParams(runtimeConfig: ResolvedConfig): Omit<ChromaClientArgs, "path"> {
-  const url = new URL(runtimeConfig.chromaUrl);
-  return {
-    host: url.hostname,
-    port: Number.parseInt(url.port || (url.protocol === "https:" ? "443" : "80"), 10),
-    ssl: url.protocol === "https:",
-  };
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isNetworkError(error: unknown): boolean {
-  const message = errorMessage(error);
-  return (
-    message.includes("fetch failed") ||
-    message.includes("ECONNREFUSED") ||
-    message.includes("ETIMEDOUT") ||
-    message.includes("ENOTFOUND")
-  );
-}
-
-function wrapNetworkError(error: unknown, context: string): never {
-  if (isNetworkError(error)) {
-    throw new RagQueryError(
-      "MODEL_BACKPRESSURE",
-      `Network error during ${context}: ${errorMessage(error)}`,
-      503,
-    );
-  }
-  throw error;
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string, abortSignal?: AbortSignal): Promise<T> {
@@ -546,25 +548,113 @@ export function clearConcurrencyLimits(): void {
   generationSemaphores.clear();
 }
 
+export type ReadableCheckInput = { name: string; timeoutMs?: number; abortSignal?: AbortSignal };
+
+/**
+ * When a store error was seen, which decides its answer:
+ * - `readability`: the check that runs before the request does its work (`assertCollectionReadable`);
+ * - `during-request`: anything that reaches the API after that check passed.
+ */
+export type VectorStoreErrorStage = "readability" | "during-request";
+
+/**
+ * The one home of "a vector store error becomes an API error". Adapters raise store-independent typed errors only
+ * (`CollectionNotFoundError` and `VectorStoreUnreachableError` from src/vectorStores/types.ts, the timeout and
+ * abort errors of src/observability/timeout.ts), never their database's own, and this is the only place that turns
+ * them into a `RagQueryError`. It returns undefined for everything else, so a conversion layer never catches too
+ * much: a dimension mismatch and a client abort keep the answer their own caller gives them.
+ *
+ * The two stages keep apart the two things a missing collection can mean:
+ * - seen by the check before the request, it is answered as it always was: COLLECTION_NOT_FOUND (404), and a
+ *   timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503);
+ * - seen while the request runs, the registry still names the physical collection active while the store has lost
+ *   it — a storage inconsistency the client can retry, so COLLECTION_STORAGE_INCONSISTENT (503). It is never a
+ *   silent create of an empty collection and never a 500.
+ *
+ * An unreachable store is the same in both stages, and its answer says so: 503 MODEL_BACKPRESSURE, the code
+ * [user_api_endpoints.md](../../docs/user_api_endpoints.md) promises for a connection error reaching the store.
+ * The message is ours and carries none of the database's words; no `details` and no `Retry-After` (the documented
+ * ones belong to a queue timeout and to a step that was cut off, neither of which happened here). A store that is
+ * **slow** is a different error and keeps its own: the caller's deadline raised it, and the search answers that
+ * 503 MODEL_BACKPRESSURE with `details.cause`.
+ *
+ * A timeout mid-request is not mapped here: the callers that have a deadline map it themselves (the vector search
+ * answers 503 MODEL_BACKPRESSURE, or 499 when the client closed), and turning an abort into a storage error would
+ * hide it. Callers outside HTTP (index jobs, the cleanup, the health checks) keep the typed error on purpose.
+ */
+export function vectorStoreErrorToRagQueryError(
+  error: unknown,
+  input: { stage: VectorStoreErrorStage; collectionName: string },
+): RagQueryError | undefined {
+  if (isCollectionNotFoundError(error)) {
+    const name = error instanceof CollectionNotFoundError ? error.collectionName : input.collectionName;
+    if (input.stage === "readability") {
+      return new RagQueryError("COLLECTION_NOT_FOUND", `Collection not found in the vector store: ${name}`, 404);
+    }
+    return new RagQueryError(
+      "COLLECTION_STORAGE_INCONSISTENT",
+      `The physical collection ${name} is missing from the vector store, so this request could not read the index. Try again; if it keeps happening, re-index the collection.`,
+      503,
+      { physicalCollection: name },
+    );
+  }
+  if (isVectorStoreUnreachableError(error)) {
+    // No details and no Retry-After: those belong to a queue timeout and to a step that was cut off, and the
+    // store's own words stay in the log (the callers outside HTTP read them), not in a client's reply.
+    return new RagQueryError(
+      "MODEL_BACKPRESSURE",
+      "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.",
+      503,
+    );
+  }
+  if (input.stage === "readability" && isTimeoutOrAbortError(error)) {
+    return new RagQueryError(
+      "COLLECTION_STORAGE_INCONSISTENT",
+      `The readability check of collection ${input.collectionName} in the vector store timed out or was aborted.`,
+      503,
+      { physicalCollection: input.collectionName },
+    );
+  }
+  return undefined;
+}
+
+/**
+ * The readability check of one physical collection, answered through the one home above: a missing collection is
+ * COLLECTION_NOT_FOUND (404), a timed-out or aborted check COLLECTION_STORAGE_INCONSISTENT (503). Every caller of
+ * `VectorStoreAdapter.assertReadable` runs the check through it (with the check itself as `readable`, so an
+ * injected fake goes through the same mapping), because a raw error escaping the adapter would answer a /v1/rag
+ * request 500 INTERNAL_ERROR instead of the codes it always was.
+ */
+export async function assertCollectionReadable(
+  readable: (input: ReadableCheckInput) => Promise<{ count: number }>,
+  input: ReadableCheckInput,
+): Promise<{ count: number }> {
+  try {
+    return await readable(input);
+  } catch (error) {
+    throw vectorStoreErrorToRagQueryError(error, { stage: "readability", collectionName: input.name }) ?? error;
+  }
+}
+
 export async function checkChromaHealth(
   runtimeConfig = config,
-  options?: { collectionName?: string },
+  options?: { collectionName?: string; vectorStoreAdapter?: VectorStoreAdapter },
 ): Promise<DependencyHealth> {
   const startedAt = Date.now();
-  const client = new ChromaClient(chromaClientParams(runtimeConfig));
+  const adapter = options?.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
   const details: ChromaHealthDetails = {
     reachable: false,
   };
 
   try {
-    await withTimeout(client.heartbeat(), runtimeConfig.readyTimeoutMs, "Chroma heartbeat");
+    await adapter.heartbeat({ timeoutMs: runtimeConfig.readyTimeoutMs });
     details.reachable = true;
 
     if (options?.collectionName) {
       try {
-        const { count } = await assertChromaCollectionReadable({
+        const { count } = await assertCollectionReadable((checkInput) => adapter.assertReadable(checkInput), {
           name: options.collectionName,
-          runtimeConfig,
+          timeoutMs: runtimeConfig.readyTimeoutMs,
         });
         details.collectionReadable = true;
         details.collectionCount = count;
@@ -602,17 +692,17 @@ export function createVectorStore(input: {
   embeddingModel: string;
   /** The resolved embedding (with its service connection); provider/model above are kept for callers and tests. */
   embeddingTarget?: EmbeddingTarget;
-}): Chroma {
+  /** The vector store the class comes from (tests inject a fake); defaults to the Chroma adapter. */
+  vectorStoreAdapter?: VectorStoreAdapter;
+}): VectorStore {
   const runtimeConfig = input.runtimeConfig;
   const embeddings = getEmbeddings(
     runtimeConfig,
     input.embeddingTarget ?? { provider: input.embeddingProvider, model: input.embeddingModel },
   );
 
-  return new Chroma(embeddings, {
-    collectionName: input.collectionName,
-    clientParams: chromaClientParams(runtimeConfig),
-  });
+  const adapter = input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
+  return adapter.vectorStore(input.collectionName, embeddings);
 }
 
 /**
@@ -658,6 +748,10 @@ export function removeOverlappingSources(sources: RagSource[]): RagSource[] {
   });
 }
 
+/**
+ * The label of a source names its file and location only. The reader type (`type=markdown`) is not in it: the file
+ * name says as much, and a small chat model answered "Which file formats can I index?" with that label.
+ */
 function formatContext(sources: RagSource[]): string {
   return sources
     .map((source, index) => {
@@ -666,7 +760,6 @@ function formatContext(sources: RagSource[]): string {
         `Source ${index + 1}`,
         source.sourcePath ? `file=${source.sourcePath}` : undefined,
         location ? `location=${location}` : undefined,
-        source.sourceType ? `type=${source.sourceType}` : undefined,
       ]
         .filter(Boolean)
         .join(" | ");
@@ -788,6 +881,8 @@ function chunkToSource(doc: Document, runtimeConfig: ResolvedConfig, distanceSco
     ...(keywordRank !== undefined ? { keywordRank } : {}),
     content: doc.pageContent,
     ...sourceLocation(doc.metadata),
+    ...(doc.metadata.ocr === true ? { ocr: true } : {}),
+    ...(typeof doc.metadata.ocrConfidence === "number" ? { ocrConfidence: doc.metadata.ocrConfidence } : {}),
   };
 }
 
@@ -817,12 +912,6 @@ const NO_ANSWER_SIGNAL_PATTERN = /[*_`"'“”]*NO[_ ]ANSWER[_ ]FROM[_ ]CONTEXT[
 
 export function stripNoAnswerSignal(value: string): string {
   return value.replace(NO_ANSWER_SIGNAL_PATTERN, "").trim();
-}
-
-/** Chroma: "Collection expecting embedding with dimension of 768, got 1024". */
-function parseDimensionMismatch(error: unknown): { expected: number; got: number } | null {
-  const match = /expecting embedding with dimension of (\d+), got (\d+)/i.exec(errorMessage(error));
-  return match ? { expected: Number(match[1]), got: Number(match[2]) } : null;
 }
 
 /** Maps a failed query embedding to a clear API error; API keys are never included. */
@@ -951,6 +1040,8 @@ export async function retrieveSources(
     /** The collection's neighbouring passages and the chunk loader (tests inject a fake); absent = none. */
     neighbours?: NeighbourSettings;
     fetchNeighbourChunks?: NeighbourChunkFetcher;
+    /** The vector store adapter (collection operations, chunk loads, the search store); defaults to the Chroma one. */
+    vectorStoreAdapter?: VectorStoreAdapter;
   },
 ): Promise<RetrievalResult & { timings: RetrievalTimings }> {
   const runtimeConfig = options.runtimeConfig;
@@ -975,10 +1066,10 @@ export async function retrieveSources(
   const reportStage = createStageReporter(options.onStage);
 
   try {
+    const adapter = options.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
     if (!options.collectionVerified) {
-      await assertChromaCollectionReadable({
+      await assertCollectionReadable((checkInput) => adapter.assertReadable(checkInput), {
         name: options.collectionName,
-        runtimeConfig,
         timeoutMs: runtimeConfig.ragTimeoutMs,
       });
     }
@@ -1034,6 +1125,7 @@ export async function retrieveSources(
       embeddingProvider: settings.embeddingProvider,
       embeddingModel: settings.embeddingModel,
       embeddingTarget: queryTarget,
+      vectorStoreAdapter: adapter,
     });
 
     reportStage({ stage: "searching" });
@@ -1044,23 +1136,26 @@ export async function retrieveSources(
         // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
         vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount)),
         runtimeConfig.ragTimeoutMs,
-        "Chroma vector search",
+        "Vector store search",
         options.abortSignal,
       );
     } catch (error) {
       if (isTimeoutOrAbortError(error)) {
         throw interruptedError("Vector search", interruptionCause(error, options.abortSignal), runtimeConfig.ragTimeoutMs, embeddingDetails);
       }
-      const mismatch = parseDimensionMismatch(error);
-      if (mismatch) {
+      // The adapter raises the typed error (it is the file that knows its database's message); this only answers it.
+      if (error instanceof EmbeddingDimensionMismatchError) {
         throw new RagQueryError(
           "EMBEDDING_DIMENSION_MISMATCH",
-          `The collection was indexed with ${mismatch.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${mismatch.got}. Re-index this collection.`,
+          `The collection was indexed with ${error.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${error.got}. Re-index this collection.`,
           409,
-          { ...embeddingDetails, expectedDimensions: mismatch.expected, gotDimensions: mismatch.got },
+          { ...embeddingDetails, expectedDimensions: error.expected, gotDimensions: error.got },
         );
       }
-      wrapNetworkError(error, "retrieval");
+      // What is left goes out as it is: a store that cannot be reached (`VectorStoreUnreachableError`, the typed
+      // error the adapter raises for it — no message is read here; the central handler answers it 503
+      // MODEL_BACKPRESSURE through `vectorStoreErrorToRagQueryError`), a rate limit, a rejected key.
+      throw error;
     }
 
     const toSource = (doc: Document, distanceScore: number | undefined, keywordRank?: number): RagSource => chunkToSource(doc, options.runtimeConfig, distanceScore, keywordRank);
@@ -1082,7 +1177,13 @@ export async function retrieveSources(
       if (!options.keywordIndex) {
         outcome = { applied: false, reason: "keyword_index_missing", matches: 0 };
       } else {
-        const fetchChunks = options.fetchKeywordChunks ?? queryChunksByIds;
+        const fetchChunks = options.fetchKeywordChunks ?? ((fetchInput: Parameters<KeywordChunkFetcher>[0]) => adapter.distancesByIds({
+          collectionName: fetchInput.collectionName,
+          queryVector: fetchInput.queryVector,
+          ids: fetchInput.ids,
+          timeoutMs: fetchInput.timeoutMs ?? runtimeConfig.ragTimeoutMs,
+          signal: fetchInput.signal,
+        }));
         // The vector search already has these chunks with their distance (CHUNK_DISTANCE_KEY): only keyword-only
         // hits need a Chroma query, and when there are none the query is skipped.
         const vectorById = new Map<string, Document>(vectorDocs.map((doc) => [chunkKey(doc), doc]));
@@ -1220,6 +1321,7 @@ export async function retrieveSources(
           runtimeConfig,
           remainingChars: null,
           fetchChunks: options.fetchNeighbourChunks,
+          vectorStoreAdapter: adapter,
           signal: options.abortSignal,
           requestId: options.context?.requestId,
         });
@@ -1307,6 +1409,8 @@ export async function answerQuestion(question: string, options: {
   /** The collection's neighbouring passages and the chunk loader (tests inject a fake). */
   neighbours?: NeighbourSettings;
   fetchNeighbourChunks?: NeighbourChunkFetcher;
+  /** See retrieveSources: the vector store adapter. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   /** See retrieveSources: totalMs counts from the start of the HTTP request. */
   requestStartedAt?: number;
 }): Promise<{
@@ -1379,6 +1483,7 @@ export async function answerQuestion(question: string, options: {
       hybrid: options.hybrid,
       keywordIndex: options.keywordIndex,
       fetchKeywordChunks: options.fetchKeywordChunks,
+      vectorStoreAdapter: options.vectorStoreAdapter,
     });
   } catch (error) {
     auditQueryFailure(error);
@@ -1448,6 +1553,7 @@ export async function answerQuestion(question: string, options: {
         runtimeConfig,
         remainingChars: budget === null ? null : Math.max(0, budget - used),
         fetchChunks: options.fetchNeighbourChunks,
+        vectorStoreAdapter: options.vectorStoreAdapter,
         signal: options.abortSignal,
         requestId: options.context?.requestId,
       });

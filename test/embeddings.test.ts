@@ -3,8 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
-import { ChromaClient } from "chromadb";
 import { config, type ResolvedConfig } from "../src/config.js";
 import {
   assertDiskSpaceForBuiltinModel,
@@ -26,6 +24,8 @@ import {
 import { getBuiltinEmbeddingModelSpec } from "../src/embeddings/models.js";
 import { clearProviderStatusCache } from "../src/providers/openaiCompatible.js";
 import { RagQueryError, retrieveSources } from "../src/rag.js";
+import { EmbeddingDimensionMismatchError } from "../src/vectorStores/types.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 const BUILTIN = DEFAULT_BUILTIN_EMBEDDING_MODEL;
 
@@ -254,19 +254,23 @@ describe("openai-compatible embeddings", () => {
 });
 
 describe("retrieval error mapping", () => {
-  function mockStoredCollection(t: { mock: { method: (...args: any[]) => unknown } }) {
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 1 }) as any);
+  /** A vector store that is readable with one chunk. */
+  function mockStoredCollection() {
+    return fakeVectorStoreAdapter({ count: 1 });
   }
 
   it("turns a Chroma dimension mismatch into 409 EMBEDDING_DIMENSION_MISMATCH instead of a 500", async (t) => {
-    mockStoredCollection(t);
     t.mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2]);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => {
-      throw new Error("Bad request to http://localhost:8000/api/v2/.../query with status: Collection expecting embedding with dimension of 768, got 1024");
+    // The search itself fails with the dimension error the adapter raises (Chroma's message is parsed there).
+    const failing = fakeVectorStoreAdapter({
+      count: 1,
+      search: () => {
+        throw new EmbeddingDimensionMismatchError(768, 1024);
+      },
     });
 
     await assert.rejects(
-      retrieveSources("q", { collectionName: "c", runtimeConfig: config, embeddingProvider: "builtin", embeddingModel: BUILTIN }),
+      retrieveSources("q", { collectionName: "c", runtimeConfig: config, embeddingProvider: "builtin", embeddingModel: BUILTIN, vectorStoreAdapter: failing }),
       (error) => {
         assert.ok(error instanceof RagQueryError);
         assert.equal(error.code, "EMBEDDING_DIMENSION_MISMATCH");
@@ -279,7 +283,7 @@ describe("retrieval error mapping", () => {
   });
 
   it("maps embedding service failures and a missing service without leaking the API key", async (t) => {
-    mockStoredCollection(t);
+    const vectorStoreAdapter = mockStoredCollection();
     const runtimeConfig = externalConfig();
     const embeddings = getEmbeddings(runtimeConfig, externalTarget("nomic-embed-text"));
     const embedQuery = t.mock.method(embeddings, "embedQuery", async () => {
@@ -287,7 +291,7 @@ describe("retrieval error mapping", () => {
     });
 
     await assert.rejects(
-      retrieveSources("q", { collectionName: "c", runtimeConfig, embeddingProvider: "openai-compatible", embeddingModel: "nomic-embed-text", embeddingTarget: externalTarget("nomic-embed-text") }),
+      retrieveSources("q", { collectionName: "c", runtimeConfig, embeddingProvider: "openai-compatible", embeddingModel: "nomic-embed-text", embeddingTarget: externalTarget("nomic-embed-text"), vectorStoreAdapter }),
       (error) => {
         assert.ok(error instanceof RagQueryError);
         assert.equal(error.code, "EMBEDDING_PROVIDER_ERROR");
@@ -301,7 +305,7 @@ describe("retrieval error mapping", () => {
       throw Object.assign(new Error("Connection error."), { name: "APIConnectionError" });
     });
     await assert.rejects(
-      retrieveSources("q", { collectionName: "c", runtimeConfig, embeddingProvider: "openai-compatible", embeddingModel: "nomic-embed-text", embeddingTarget: externalTarget("nomic-embed-text") }),
+      retrieveSources("q", { collectionName: "c", runtimeConfig, embeddingProvider: "openai-compatible", embeddingModel: "nomic-embed-text", embeddingTarget: externalTarget("nomic-embed-text"), vectorStoreAdapter }),
       (error) => error instanceof RagQueryError && error.code === "EMBEDDING_PROVIDER_UNREACHABLE" && error.statusCode === 503,
     );
 
@@ -313,6 +317,7 @@ describe("retrieval error mapping", () => {
         embeddingModel: "nomic-embed-text",
         // A deleted embedding service: no connection, never a fallback.
         embeddingTarget: externalTarget("nomic-embed-text", null),
+        vectorStoreAdapter,
       }),
       (error) => error instanceof RagQueryError && error.code === "EMBEDDING_PROVIDER_NOT_CONFIGURED",
     );

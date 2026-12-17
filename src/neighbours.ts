@@ -77,6 +77,12 @@ function blockOf(run: Entry[]): { block: RagSource; rank: number } {
   if (best.source.slideNumber !== undefined) block.slideNumber = best.source.slideNumber;
   if (best.source.sheet !== undefined) block.sheet = best.source.sheet;
   if (best.source.section !== undefined) block.section = best.source.section;
+  const ocrParts = run.map((entry) => entry.source).filter((source) => source.ocr === true);
+  if (ocrParts.length > 0) {
+    block.ocr = true;
+    const confidences = ocrParts.map((source) => source.ocrConfidence).filter((confidence): confidence is number => typeof confidence === "number");
+    if (confidences.length > 0) block.ocrConfidence = Math.min(...confidences);
+  }
   return { block, rank: best.rank };
 }
 

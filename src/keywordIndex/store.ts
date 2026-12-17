@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { assertDatabaseWritable } from "../db/writableCheck.js";
 import { normalizeForKeywords } from "./normalize.js";
 
 export type KeywordChunk = { id: string; sourcePath: string; title: string; text: string };
@@ -47,6 +48,13 @@ export class SqliteKeywordIndex implements KeywordIndex {
     // The default rollback journal, like the registry: WAL needs a shared-memory file, which fails on some
     // bind mounts (Docker Desktop on Windows and macOS).
     this.db = new Database(dbPath);
+    try {
+      // A file SQLite can open but not write (issue #37) would only fail later, in the middle of an index job.
+      assertDatabaseWritable(this.db, dbPath);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.db.pragma("busy_timeout = 5000");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS keyword_tables (

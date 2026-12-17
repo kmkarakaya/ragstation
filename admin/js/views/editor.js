@@ -160,7 +160,7 @@ export function syncModelDiscoveryPanel() {
 }
 
 /** Settings that apply only at the next re-index (shown in the note when an existing collection changes them). */
-const REINDEX_FIELDS = ["sourceFolder", "chunkSize", "chunkOverlap", "distanceMetric", "embeddingProvider", "embeddingServiceId", "embeddingModel"];
+const REINDEX_FIELDS = ["sourceFolder", "chunkSize", "chunkOverlap", "distanceMetric", "embeddingProvider", "embeddingServiceId", "embeddingModel", "ocr", "ocrLanguages"];
 
 /** Editing an existing collection: once a setting that applies at the next re-index changes, say which. */
 /** After any change of a field: the re-index note for settings that apply at the next re-index, and "Unsaved changes". */
@@ -170,7 +170,10 @@ export function syncEmbeddingReindexNote() {
     if (!note) return;
     const saved = state.editorInitialSnapshot;
     const current = saved ? readEditorValues() : null;
-    const changed = saved ? REINDEX_FIELDS.filter((key) => current[key] !== saved[key]) : [];
+    const changed = saved
+        ? REINDEX_FIELDS.filter((key) => current[key] !== saved[key]
+            && !(key === "ocrLanguages" && saved.ocr !== true && current.ocr !== true))
+        : [];
     note.classList.toggle("hidden", changed.length === 0);
     note.textContent = changed.length === 0
         ? ""
@@ -388,6 +391,8 @@ export async function loadConfigDefaults() {
                 retrievalDistanceThreshold: Number.isFinite(data?.collectionDefaults?.retrievalDistanceThreshold) ? data.collectionDefaults.retrievalDistanceThreshold : "",
                 hybridSearch: data?.collectionDefaults?.hybridSearch === true,
                 neighbourPassages: data?.collectionDefaults?.neighbourPassages === true,
+                ocr: data?.collectionDefaults?.ocr === true,
+                ocrLanguages: Array.isArray(data?.collectionDefaults?.ocrLanguages) ? data.collectionDefaults.ocrLanguages : [],
             },
             modelDefaults: {
                 embeddingProvider: typeof data?.modelDefaults?.embeddingProvider === "string" ? data.modelDefaults.embeddingProvider : "",
@@ -406,6 +411,7 @@ export async function loadConfigDefaults() {
     if (token === loadTokens.configDefaults) {
         syncHybridCreateDefault();
         syncNeighbourCreateDefault();
+        syncOcrCreateDefault();
         syncConfigDefaultsPanel();
         renderChatLlmStatus();
     }
@@ -467,6 +473,7 @@ export function clearEditorForm() {
     syncRerankFields(null);
     syncHybridFields(null);
     syncNeighbourFields(null);
+    syncOcrFields(null);
     syncSourceFields(null);
 
     syncModelDiscoveryPanel();
@@ -606,6 +613,59 @@ export function syncNeighbourCreateDefault() {
     checkbox.checked = state.configDefaults?.collectionDefaults?.neighbourPassages === true;
 }
 
+/** Canonical form of the language input: comma/space separated, lower case, duplicates removed, sorted like the server. */
+export function parseOcrLanguageInput(value) {
+    return [...new Set(String(value || "").split(/[,\s]+/).map((language) => language.trim().toLowerCase()).filter(Boolean))].sort();
+}
+
+export function formatOcrLanguages(languages) {
+    return (Array.isArray(languages) ? languages : []).join(", ");
+}
+
+/** The supported codes and defaults come from GET /v1/admin/server-info and /config/defaults; the panel keeps no copy. */
+export function syncOcrOptions() {
+    const input = elements.editOcrLanguages;
+    const ocr = state.serverInfo?.ocr;
+    if (input && Array.isArray(ocr?.defaultLanguages) && !input.value.trim()) input.placeholder = ocr.defaultLanguages.join(", ");
+    if (elements.editOcrLanguageList) {
+        elements.editOcrLanguageList.textContent = Array.isArray(ocr?.languages) && ocr.languages.length > 0
+            ? ocr.languages.join(", ")
+            : "Unavailable";
+    }
+}
+
+/** Fills the OCR fields from a collection (null: a new collection, which starts from the server defaults). */
+export function syncOcrFields(collection) {
+    const checkbox = elements.editOcr;
+    if (!checkbox) return;
+    syncOcrOptions();
+    if (collection) {
+        checkbox.checked = collection.ocr === true;
+        delete checkbox.dataset.touched;
+        if (elements.editOcrLanguages) {
+            delete elements.editOcrLanguages.dataset.touched;
+            elements.editOcrLanguages.value = formatOcrLanguages(collection.ocrLanguages);
+        }
+    } else {
+        delete checkbox.dataset.touched;
+        checkbox.checked = state.configDefaults?.collectionDefaults?.ocr === true;
+        if (elements.editOcrLanguages) {
+            delete elements.editOcrLanguages.dataset.touched;
+            elements.editOcrLanguages.value = formatOcrLanguages(state.configDefaults?.collectionDefaults?.ocrLanguages);
+        }
+    }
+}
+
+/** A new collection shows the server defaults until the person changes them (the defaults may arrive late). */
+export function syncOcrCreateDefault() {
+    const checkbox = elements.editOcr;
+    if (!checkbox || elements.editId?.value || checkbox.dataset.touched === "1") return;
+    checkbox.checked = state.configDefaults?.collectionDefaults?.ocr === true;
+    if (elements.editOcrLanguages && elements.editOcrLanguages.dataset.touched !== "1") {
+        elements.editOcrLanguages.value = formatOcrLanguages(state.configDefaults?.collectionDefaults?.ocrLanguages);
+    }
+}
+
 /** Same box as the reranker's: what it means on the left, a badge on the right. Only a collection with an index has one. */
 function renderKeywordIndexStatus(collection) {
     const box = elements.editKeywordIndexStatus;
@@ -707,6 +767,7 @@ export function setupEditorTab(collection) {
     syncRerankFields(collection);
     syncHybridFields(collection);
     syncNeighbourFields(collection);
+    syncOcrFields(collection);
     syncSourceFields(collection);
     if (elements.editEmbeddingProvider) {
         elements.editEmbeddingProvider.value = collection.embeddingProvider || "";
@@ -758,6 +819,8 @@ export function readEditorValues() {
         keywordWeight: readOptionalNumber(EDIT_FIELD_IDS.keywordWeight),
         neighbourPassages: document.getElementById(EDIT_FIELD_IDS.neighbourPassages)?.checked === true,
         neighbourWindow: readOptionalNumber(EDIT_FIELD_IDS.neighbourWindow),
+        ocr: document.getElementById(EDIT_FIELD_IDS.ocr)?.checked === true,
+        ocrLanguages: parseOcrLanguageInput(document.getElementById(EDIT_FIELD_IDS.ocrLanguages)?.value).join(", "),
         embeddingProvider: readTrimmed(EDIT_FIELD_IDS.embeddingProvider),
         embeddingServiceId: readTrimmed(EDIT_FIELD_IDS.embeddingServiceId),
         embeddingModel: readTrimmed(EDIT_FIELD_IDS.embeddingModel),
@@ -811,6 +874,9 @@ export function buildCollectionPayload(mode) {
         // Same for neighbouring passages: left untouched, the new collection takes the server default.
         if (elements.editNeighbourPassages?.dataset.touched === "1") payload.neighbourPassages = values.neighbourPassages;
         addIfNumber(payload, "neighbourWindow", values.neighbourWindow);
+        if (elements.editOcr?.dataset.touched === "1") payload.ocr = values.ocr;
+        const createOcrLanguages = parseOcrLanguageInput(values.ocrLanguages);
+        if (values.ocr && createOcrLanguages.length > 0) payload.ocrLanguages = createOcrLanguages;
         addIfText(payload, "embeddingProvider", values.embeddingProvider);
         addIfText(payload, "embeddingModel", values.embeddingModel);
         if (selectedEmbeddingProvider() === "openai-compatible") addIfText(payload, "embeddingServiceId", values.embeddingServiceId);
@@ -853,6 +919,13 @@ export function buildCollectionPayload(mode) {
     // Neighbouring passages: same; an emptied window goes back to the default (null).
     if (values.neighbourPassages !== initial.neighbourPassages) payload.neighbourPassages = values.neighbourPassages;
     if (!Number.isNaN(values.neighbourWindow) && values.neighbourWindow !== initial.neighbourWindow) payload.neighbourWindow = values.neighbourWindow ?? null;
+
+    // OCR and its languages shape the index; the server turns a change into a full re-index.
+    if (values.ocr !== initial.ocr) payload.ocr = values.ocr;
+    if (values.ocrLanguages !== initial.ocrLanguages) {
+        const languages = parseOcrLanguageInput(values.ocrLanguages);
+        payload.ocrLanguages = languages.length > 0 ? languages : null;
+    }
 
     return payload;
 }

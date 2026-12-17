@@ -1,12 +1,15 @@
 import type { Document } from "@langchain/core/documents";
-import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
-import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import { readTextFile } from "./readers/text.js";
+import { readPdf } from "./readers/pdf.js";
+import { readDoc } from "./readers/doc.js";
 import { readHtml } from "./readers/html.js";
 import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
+import { readEpub } from "./readers/epub.js";
 import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
+import { readImage } from "./readers/image.js";
+import type { OcrReadOptions } from "../ocr/tesseract.js";
 
 /**
  * The file formats RAGStation reads: one entry per extension. Everything else derives from this list: the upload
@@ -28,7 +31,7 @@ import { readXlsx } from "./readers/xlsx.js";
 export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd";
 
 /** Something about a file that is indexed but may need attention (a FILE_WARNING job event). */
-export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8";
+export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_ENCRYPTED_PARTS" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
 export type FileWarning = { code: FileWarningCode; message: string };
 
 /**
@@ -41,6 +44,12 @@ export type ChunkingMode = "text" | "markdown" | "rows";
 
 export type FileReadResult = { documents: Document[]; warnings?: FileWarning[] };
 
+/** Per-file reading options that must be serializable: they cross into the parsing worker with the file request. */
+export type FileReadOptions = {
+  /** OCR of scanned PDF pages and image files; absent = pixels are never turned into text. */
+  ocr?: OcrReadOptions;
+};
+
 export type FileFormat = {
   extension: string;
   sourceType: string;
@@ -51,11 +60,12 @@ export type FileFormat = {
   joinPages?: boolean;
   /** Hyphenated line breaks ("infor-\nmation") are joined: right for PDF text, wrong for typed text ("e-\nmail"). */
   joinHyphenatedLineBreaks?: boolean;
-  read(filePath: string): Promise<FileReadResult>;
+  read(filePath: string, options?: FileReadOptions): Promise<FileReadResult>;
+  /** OCR can turn this format's pixels into text (scanned PDF pages or an image file). */
+  ocrCapable?: boolean;
+  /** Only OCR gives this format text (an image): with OCR off the file is not even read. */
+  ocrOnly?: boolean;
 };
-
-const viaLoader = (load: (filePath: string) => { load(): Promise<Document[]> }) =>
-  async (filePath: string): Promise<FileReadResult> => ({ documents: await load(filePath).load() });
 
 export const FILE_FORMATS: readonly FileFormat[] = [
   {
@@ -82,7 +92,38 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     chunking: "text",
     joinPages: true,
     joinHyphenatedLineBreaks: true,
-    read: viaLoader((filePath) => new PDFLoader(filePath)),
+    ocrCapable: true,
+    read: readPdf,
+  },
+  {
+    extension: ".png",
+    sourceType: "image",
+    label: "PNG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
+  },
+  {
+    extension: ".jpg",
+    sourceType: "image",
+    label: "JPEG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
+  },
+  {
+    extension: ".jpeg",
+    sourceType: "image",
+    label: "JPEG image",
+    locations: [],
+    chunking: "text",
+    ocrCapable: true,
+    ocrOnly: true,
+    read: readImage,
   },
   {
     extension: ".doc",
@@ -90,7 +131,7 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     label: "Word 97-2003 document",
     locations: [],
     chunking: "text",
-    read: viaLoader((filePath) => new DocxLoader(filePath, { type: "doc" })),
+    read: readDoc,
   },
   {
     extension: ".docx",
@@ -123,6 +164,14 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     locations: ["section"],
     chunking: "markdown",
     read: readHtml,
+  },
+  {
+    extension: ".epub",
+    sourceType: "epub",
+    label: "EPUB e-book",
+    locations: ["section"],
+    chunking: "markdown",
+    read: readEpub,
   },
   {
     extension: ".csv",

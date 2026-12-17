@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { Document } from "@langchain/core/documents";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
-import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { answerQuestion, retrieveSources, type NeighbourChunkFetcher } from "../src/rag.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
@@ -21,28 +20,31 @@ const CHAT = {
   },
 };
 
-/** A vector hit as Chroma's store returns it: [document, distance]. */
+/** A vector hit as the store returns it: [document, distance]. */
 const hit = (documentId: string, chunkIndex: number, distance: number, text: string) =>
   [{ metadata: { documentId, chunkIndex, sourcePath: `data/a.md` }, pageContent: text }, distance];
 
-/** A neighbouring chunk as getChunksByIndexes returns it. */
+/** A neighbouring chunk as chunksByIndexes returns it. */
 const neighbour = (chunkIndex: number, text: string) => new Document({
   pageContent: text,
   metadata: { documentId: "n42", chunkIndex, sourcePath: "data/a.md" },
 });
 
-function mockVector(t: any, hits: unknown[]) {
-  t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-  t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
-}
-
-const base = { collectionName: PHYSICAL, ...EMBEDDING, collectionVerified: true };
 const FOUND_TEXT = "Annual leave. Employees may take in a calendar year";
 const NEIGHBOUR_TEXT = "20 working days, prorated by start year";
 
+const base = {
+  collectionName: PHYSICAL, ...EMBEDDING, collectionVerified: true,
+  // The vector store every test searches: readable with one chunk, one hit.
+  vectorStoreAdapter: fakeVectorStoreAdapter({
+    count: 1,
+    search: [hit("a", 41, 0.1, FOUND_TEXT)] as any,
+  }),
+};
+
 describe("neighbouring passages in answerQuestion", () => {
   it("gives the chat model the neighbour too; sources and the neighbours block report the found passages", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const invoke = t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const audit: Record<string, unknown> = {};
     const result = await answerQuestion("how many days", {
@@ -69,7 +71,7 @@ describe("neighbouring passages in answerQuestion", () => {
   });
 
   it("loads the neighbours once: the search inside answerQuestion does not do it again", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     let calls = 0;
     await answerQuestion("how many days", {
@@ -80,7 +82,7 @@ describe("neighbouring passages in answerQuestion", () => {
   });
 
   it("asks for the chunks around the passages found (index ± window)", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const asked: number[][] = [];
     const fetchNeighbourChunks: NeighbourChunkFetcher = async (input) => {
@@ -94,7 +96,7 @@ describe("neighbouring passages in answerQuestion", () => {
   });
 
   it("reports the neighbours stage to stage listeners before the load", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const stages: string[] = [];
     await answerQuestion("how many days", {
@@ -106,7 +108,7 @@ describe("neighbouring passages in answerQuestion", () => {
   });
 
   it("a failed load never fails the answer: neighbours reports fetch_failed", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     t.mock.method(console, "log", () => {});
     const audit: Record<string, unknown> = {};
@@ -121,7 +123,7 @@ describe("neighbouring passages in answerQuestion", () => {
   });
 
   it("without neighbours the loader is never called and nothing extra is reported", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const result = await answerQuestion("how many days", {
       ...base, ...CHAT, runtimeConfig: config,
@@ -136,7 +138,7 @@ describe("neighbouring passages in answerQuestion", () => {
 
 describe("neighbouring passages in retrieveSources", () => {
   it("returns the found passages with their ranges, the merged context, neighbours and its timing", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: null }, audit,
@@ -157,7 +159,7 @@ describe("neighbouring passages in retrieveSources", () => {
   });
 
   it("a lone found passage is its own context passage with its own chunk number", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const result = await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: 1 },
       fetchNeighbourChunks: async () => [],
@@ -170,7 +172,7 @@ describe("neighbouring passages in retrieveSources", () => {
   });
 
   it("asks for the chunks around the passages found (index ± window)", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const asked: number[][] = [];
     await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: 2 },
@@ -180,7 +182,7 @@ describe("neighbouring passages in retrieveSources", () => {
   });
 
   it("reports the neighbours stage to stage listeners before the load", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const stages: string[] = [];
     await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: null },
@@ -191,7 +193,7 @@ describe("neighbouring passages in retrieveSources", () => {
   });
 
   it("a failed load never fails the search: neighbours reports fetch_failed and there is no context", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     t.mock.method(console, "log", () => {});
     const result = await retrieveSources("how many days", {
       ...base, runtimeConfig: config, neighbours: { window: null },
@@ -204,7 +206,7 @@ describe("neighbouring passages in retrieveSources", () => {
   });
 
   it("without neighbours the loader is never called and nothing extra is reported", async (t) => {
-    mockVector(t, [hit("a", 41, 0.1, FOUND_TEXT)]);
+
     const result = await retrieveSources("how many days", {
       ...base, runtimeConfig: config,
       fetchNeighbourChunks: async () => { throw new Error("must not be called"); },

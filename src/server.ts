@@ -5,6 +5,8 @@ import { isAdminUserStore } from "./admin/users.js";
 import type { CollectionRegistry } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { createIndexJobRunner, type IndexJobRunner } from "./indexing/jobRunner.js";
+import { vectorStoreAdapterFor } from "./vectorStores/index.js";
+import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import { createFolderScanCycle } from "./indexing/folderScan.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "./indexing/cleanup.js";
 import { STALE_JOB_THRESHOLD_MS } from "./indexing/jobs.js";
@@ -61,6 +63,8 @@ export async function runStartupMaintenance(input: {
   /** The keyword index (hybrid search): retired indexes lose their table, tables without a live index are dropped. */
   keywordIndex?: KeywordIndex;
   cleanupRetiredPhysicalCollectionsFn?: typeof cleanupRetiredPhysicalCollections;
+  /** The server's one vector store adapter (retired collections are dropped through it). */
+  vectorStoreAdapter?: VectorStoreAdapter;
 }): Promise<void> {
   // Running jobs send a heartbeat; one without it for this long was interrupted (stop or crash).
   const staleThresholdMs = input.staleThresholdMs ?? STALE_JOB_THRESHOLD_MS;
@@ -87,9 +91,10 @@ export async function runStartupMaintenance(input: {
       log: (message) => log.log(message),
       logEvent: input.logEvent,
       keywordIndex: input.keywordIndex,
+      vectorStoreAdapter: input.vectorStoreAdapter,
     });
     if (count > 0) {
-      log.log(`Cleaned up ${count} retired physical collections on startup.`);
+      log.log(`Cleaned up ${count} retired or failed physical collections on startup.`);
     }
   } catch (error) {
     log.error("Failed to run startup cleanup:", error);
@@ -104,10 +109,10 @@ export async function runStartupMaintenance(input: {
 
 /**
  * One periodic maintenance cycle: the single cleanup schedule of a running server. Each run fails index jobs without a
- * heartbeat, queues orphaned queued jobs, deletes retired physical collections whose retention has passed, and (at most
- * once a day, and only when the logRetentionDays setting is set) deletes old operational log entries. The first
- * log pruning is due a day after the cycle was created, because startup maintenance already pruned. A run that is
- * still going when the next one is due is skipped. Never throws.
+ * heartbeat, queues orphaned queued jobs, deletes retired physical collections whose retention has passed and what a
+ * failed build left of its index, and (at most once a day, and only when the logRetentionDays setting is set) deletes
+ * old operational log entries. The first log pruning is due a day after the cycle was created, because startup
+ * maintenance already pruned. A run that is still going when the next one is due is skipped. Never throws.
  */
 export function createMaintenanceCycle(input: {
   registry: CollectionRegistry;
@@ -119,6 +124,8 @@ export function createMaintenanceCycle(input: {
   now?: () => number;
   cleanupLimit?: number;
   cleanupRetiredPhysicalCollectionsFn?: typeof cleanupRetiredPhysicalCollections;
+  /** The server's one vector store adapter (retired collections are dropped through it). */
+  vectorStoreAdapter?: VectorStoreAdapter;
 }): () => Promise<void> {
   const { registry, jobRunner, runtimeConfig } = input;
   const log = input.log ?? console;
@@ -146,6 +153,7 @@ export function createMaintenanceCycle(input: {
         log: (message) => log.log(message),
         logEvent: input.logEvent,
         keywordIndex: input.keywordIndex,
+        vectorStoreAdapter: input.vectorStoreAdapter,
       }).catch((error) => log.error("Cleaning up retired physical collections failed:", error));
       if (runtimeConfig.logRetentionDays && now() - lastLogPruneAt >= LOG_RETENTION_CHECK_INTERVAL_MS) {
         lastLogPruneAt = now();
@@ -210,7 +218,7 @@ export async function startServer(input: {
   staleJobCheckIntervalMs?: number;
 } = {}) {
   const runtimeConfig = input.runtimeConfig ?? config;
-  const registry = input.registry ?? createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath });
+  const registry = input.registry ?? createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath, vectorStore: runtimeConfig.vectorStore });
   const keywordIndex = input.keywordIndex
     ?? (input.registry ? undefined : new SqliteKeywordIndex(keywordIndexPath(runtimeConfig.registryPath)));
   const log = input.log ?? console;
@@ -218,12 +226,15 @@ export async function startServer(input: {
   await loadStoredSettings(registry, runtimeConfig, (message) => log.log(message));
   const rawLogEvent = input.logEvent ?? createConsoleLogSink();
   const logEvent = createPersistentOperationalLogSink(rawLogEvent, registry);
+  // One vector store adapter for the whole server (jobs, cleanup, the HTTP app): the database RAG_VECTOR_STORE names.
+  const vectorStoreAdapter = vectorStoreAdapterFor(runtimeConfig);
   const jobRunner = input.jobRunner ?? createIndexJobRunner({
     registry,
     runtimeConfig,
     log: (message) => log.log(message),
     logEvent,
     keywordIndex,
+    vectorStoreAdapter,
   });
   const startupMaintenance = input.startupMaintenance ?? runStartupMaintenance;
   const startupSampleCollection = input.startupSampleCollection ?? ensureSampleCollection;
@@ -241,7 +252,7 @@ export async function startServer(input: {
   await localModels?.resumeInterrupted();
 
   const adminAuth = createAdminAuthService({ users: isAdminUserStore(registry) ? registry : NO_ADMIN_USERS });
-  const app = createApp({ registry, jobRunner, runtimeConfig, logEvent: rawLogEvent, adminAuth, localModels, keywordIndex });
+  const app = createApp({ registry, jobRunner, runtimeConfig, logEvent: rawLogEvent, adminAuth, localModels, keywordIndex, vectorStoreAdapter });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const startedServer = app.listen(runtimeConfig.port, () => {
       log.log(`RAGStation listening on http://localhost:${runtimeConfig.port}`);
@@ -269,7 +280,7 @@ export async function startServer(input: {
   // Maintenance first (fails stale running jobs), then the jobs still queued from before the restart are queued
   // again (in their order), then the first-run sample collection. None of it blocks serving.
   const startupMaintenancePromise = Promise.resolve()
-    .then(() => startupMaintenance({ registry, runtimeConfig, log, logEvent, keywordIndex }))
+    .then(() => startupMaintenance({ registry, runtimeConfig, log, logEvent, keywordIndex, vectorStoreAdapter }))
     .catch((error) => {
       log.error("Startup maintenance crashed unexpectedly:", error);
     })
@@ -284,9 +295,10 @@ export async function startServer(input: {
 
   // The one cleanup schedule: jobs interrupted while this server runs (for example a CLI indexing process that
   // crashed) are failed within minutes, queued jobs nobody holds are queued here, retired physical collections are
-  // deleted once their retention has passed, and old operational log entries are pruned daily.
+  // deleted once their retention has passed (what a failed build left: at the next tick), and old operational log
+  // entries are pruned daily.
   const staleJobCheckIntervalMs = input.staleJobCheckIntervalMs ?? 60_000;
-  const maintenanceCycle = createMaintenanceCycle({ registry, jobRunner, runtimeConfig, log, logEvent, keywordIndex });
+  const maintenanceCycle = createMaintenanceCycle({ registry, jobRunner, runtimeConfig, log, logEvent, keywordIndex, vectorStoreAdapter });
   // Collections that read a server folder: checked on the same tick, at most every folderScanIntervalMinutes.
   const folderScanCycle = createFolderScanCycle({ registry, jobRunner, runtimeConfig, log, logEvent });
   // Ticks wait until the startup maintenance has finished, so the two never work on the same collections at once.
@@ -307,13 +319,13 @@ export async function startServer(input: {
     clearInterval(staleJobTimer);
   };
 
-  return { app, server, registry, keywordIndex, jobRunner, startupMaintenancePromise, stopBackgroundChecks };
+  return { app, server, registry, keywordIndex, vectorStoreAdapter, jobRunner, startupMaintenancePromise, stopBackgroundChecks };
 }
 
 async function main(): Promise<void> {
   // A setting that moved to the admin panel stops the start, instead of being ignored without a word.
   assertNoRemovedSettings();
-  const { server, jobRunner, registry, keywordIndex, stopBackgroundChecks } = await startServer();
+  const { server, jobRunner, registry, keywordIndex, vectorStoreAdapter, stopBackgroundChecks } = await startServer();
 
   const shutdown = async (signal: string) => {
     console.log(`Received ${signal}. Starting graceful shutdown...`);
@@ -348,7 +360,8 @@ async function main(): Promise<void> {
       // The document parsing worker too (index jobs are done).
       await closeParsingWorker();
 
-      // 3. Close the keyword index and the registry
+      // 3. Close the vector store's connections (an adapter that holds some), the keyword index and the registry
+      await vectorStoreAdapter.close?.();
       keywordIndex?.close();
       if (registry) {
         registry.close?.();

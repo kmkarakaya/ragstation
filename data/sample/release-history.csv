@@ -1,0 +1,9 @@
+version,date,summary
+"0.11.1","2026-12-15","Maintenance: dependencies updated; the PDF and DOC readers are now classes of our own."
+"0.11.0","2026-12-14","Vector store names are neutral; clients rename the fields that said Chroma."
+"0.10.6","2026-12-14","A collection whose storage was lost answers 503; an unreachable store answers MODEL_BACKPRESSURE."
+"0.10.5","2026-12-12","A database that cannot be written is caught at start-up instead of mid-indexing."
+"0.10.4","2026-12-11","Library updates; the admin panel is built with Tailwind CSS 4."
+"0.10.3","2026-12-10","Security update of the validation library (zod 4)."
+"0.10.0","2026-12-06","Neighbouring passages: results also return the chunks around each passage found."
+"0.8.0","2026-12-04","Hybrid search merges keyword and meaning results; on for new collections."

@@ -62,7 +62,8 @@ import { registerAccessKeyRoutes } from "./accessKeyRoutes.js";
 import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
 import { assertEmbeddingAvailable } from "./modelAvailability.js";
-import { deleteSourceChunks } from "../collections/chromaCollections.js";
+import { vectorStoreAdapterFor } from "../vectorStores/index.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import {
   MAX_FILES_PER_UPLOAD,
   UPLOAD_TEMP_PREFIX,
@@ -87,6 +88,7 @@ import { builtinModelRuntimeStates } from "../embeddings/builtin.js";
 import { rerankRuntimeStates } from "../reranking/builtinReranker.js";
 import { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/index.js";
 import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
+import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../ocr/settings.js";
 import { externalEmbeddingQueueStates } from "../embeddings/index.js";
 import { waitingForSlotMessage } from "../indexing/jobRunner.js";
 import { LLM_CONCURRENCY_NOTE } from "../chat.js";
@@ -118,9 +120,9 @@ type JobQueueInfo = { queuePosition: number | null; jobsAhead: number | null; ma
 export function changedCollectionFields(before: RagCollection, after: RagCollection): string[] {
   const fields: Array<keyof RagCollection> = [
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
-    "distanceMetric", "chromaCollectionConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
+    "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
-    "neighbourPassages", "neighbourWindow",
+    "neighbourPassages", "neighbourWindow", "ocr", "ocrLanguages",
   ];
   return fields.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
 }
@@ -129,7 +131,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
 const AUDITED_COLLECTION_VALUES = [
   "displayName", "embeddingProvider", "embeddingModel", "embeddingServiceId", "distanceMetric",
   "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold", "rerankModel", "rerankCandidates", "rerankMinScore",
-  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow",
+  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "ocr",
 ] as const satisfies ReadonlyArray<keyof RagCollection>;
 
 /**
@@ -142,6 +144,11 @@ export function collectionFieldChanges(before: RagCollection, after: RagCollecti
   const changes: Record<string, unknown> = {};
   for (const field of AUDITED_COLLECTION_VALUES) {
     if (changed.has(field)) changes[field] = auditChange(before[field], after[field]);
+  }
+  // The language list itself is bounded and not sensitive; write it as one short scalar, because auditValue
+  // deliberately turns lists into only "changed".
+  if (changed.has("ocrLanguages")) {
+    changes.ocrLanguages = auditChange(before.ocrLanguages.join(", "), after.ocrLanguages.join(", "));
   }
   if (changed.has("description")) changes.description = "changed";
   if (changed.has("systemPrompt")) changes.systemPrompt = "changed";
@@ -208,8 +215,27 @@ function serializeJob(
   return { ...serialized, progress: { ...progress, message } };
 }
 
+/**
+ * Removes every chunk of one source file from a physical collection: the default behind the
+ * `documentIndex.deleteSourceChunks` seam (AppDependencies), on the vector store adapter the caller passes (the
+ * app's own instance, never one built from the config here).
+ */
+export async function deleteSourceChunks(input: {
+  name: string;
+  sourcePath: string;
+  vectorStoreAdapter: VectorStoreAdapter;
+}): Promise<{ chunkCount: number; documentCount: number }> {
+  return input.vectorStoreAdapter.deleteSourceChunks({
+    collectionName: input.name,
+    sourcePath: input.sourcePath,
+  });
+}
+
 export function createAdminRouter(deps: AppDependencies, runtimeConfig: ResolvedConfig = deps.runtimeConfig ?? config) {
   const router = express.Router({ caseSensitive: true });
+  // The app's one vector store adapter (createApp fills it in from the server's); the config-built one is only a
+  // fallback for a router built without app.locals.dependencies.
+  const vectorStoreAdapter = deps.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
 
   /** Server-side progress of a queued or running job (from its events); finished jobs have none. */
   async function loadActiveJobProgress(context: RequestContext, job: IndexJob): Promise<IndexJobProgressSummary | undefined> {
@@ -230,14 +256,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   }
   const adminUsers = isAdminUserStore(deps.registry) ? deps.registry : NO_ADMIN_USERS;
   const adminAuth: AdminAuthService = deps.adminAuth ?? createAdminAuthService({ users: adminUsers });
-  const adminLoginSchema = z.object({
+  const adminLoginSchema = z.strictObject({
     username: z.string().trim().min(1).max(64),
     password: z.string().min(1).max(256),
-  }).strict();
-  const adminActionTokenSchema = z.object({
+  });
+  const adminActionTokenSchema = z.strictObject({
     method: z.string().trim().min(1),
     path: z.string().trim().min(1),
-  }).strict();
+  });
 
   const requireRegistry = (req: Request, _res: Response, next: NextFunction) => {
     if (!deps.registry) {
@@ -579,6 +605,8 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         retrievalDistanceThreshold: runtimeConfig.collectionDefaults.retrievalDistanceThreshold,
         hybridSearch: runtimeConfig.collectionDefaults.hybridSearch,
         neighbourPassages: runtimeConfig.collectionDefaults.neighbourPassages,
+        ocr: false,
+        ocrLanguages: [...DEFAULT_OCR_LANGUAGES],
       },
       // The embedding of a NEW collection that names none: the built-in model. Others come from /embedding-services.
       modelDefaults: {
@@ -986,6 +1014,13 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           minWindow: NEIGHBOUR_WINDOW_MIN,
           maxWindow: NEIGHBOUR_WINDOW_MAX,
         },
+        // OCR (indexing time): the language codes a collection may choose. Language data is downloaded once into
+        // the server's models cache when a collection using it is indexed.
+        ocr: {
+          defaultLanguages: [...DEFAULT_OCR_LANGUAGES],
+          maxLanguages: MAX_OCR_LANGUAGES,
+          languages: [...OCR_LANGUAGE_CODES],
+        },
       });
     } catch (error) {
       next(error);
@@ -1207,6 +1242,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStoreAdapter,
       );
       res.json(validation);
     } catch (error) {
@@ -1232,6 +1268,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         deps.registry!,
         context,
         deps.healthChecks,
+        vectorStoreAdapter,
       );
       res.json(validation);
     } catch (error) {
@@ -1466,14 +1503,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           removed = await (deps.documentIndex?.deleteSourceChunks ?? deleteSourceChunks)({
             name: collection.activePhysicalCollection,
             sourcePath: filePath,
-            runtimeConfig,
+            vectorStoreAdapter,
           });
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           throw new HttpError(
             503,
             "COLLECTION_STORAGE_INCONSISTENT",
-            `The document could not be removed from the search index, so it was not deleted. Check that Chroma is running and try again. (${reason})`,
+            `The document could not be removed from the search index, so it was not deleted. Check that the vector store is running and try again. (${reason})`,
             { physicalCollection: collection.activePhysicalCollection },
           );
         }
@@ -1510,9 +1547,9 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     }
   });
 
-  const reindexBodySchema = z.object({
+  const reindexBodySchema = z.strictObject({
     mode: z.enum(["auto", "full"]).optional(),
-  }).strict();
+  });
 
   router.post("/collections/:collectionId/reindex", requireRegistry, requireJobRunner, async (req, res, next) => {
     try {

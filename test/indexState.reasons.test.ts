@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildCollectionIndexState } from "../src/collections/indexState.js";
+import { buildCollectionIndexSnapshot, buildCollectionIndexState, parseCollectionIndexSnapshot } from "../src/collections/indexState.js";
 import type { CollectionIndexSnapshot } from "../src/collections/types.js";
 
 const collection = {
@@ -66,5 +66,46 @@ describe("indexState.reasons", () => {
     assert.equal(buildCollectionIndexState({ ...collection, sourceFolder: "a" }, snapshot({ sourceFolder: "a" }), 2).status, "synced");
     // An old snapshot has no sourceFolder; an uploads collection is in sync with it.
     assert.equal(buildCollectionIndexState({ ...collection, sourceFolder: null }, snapshot(), 2).status, "synced");
+  });
+
+  it("records the vector database: another one than the server's needs a re-index, a missing one is chroma", () => {
+    // A server switched to pgvector (RAG_VECTOR_STORE): every index built in Chroma, recorded or not, needs a re-index.
+    const switched = buildCollectionIndexState({ ...collection, vectorStore: "pgvector" }, snapshot(), 2);
+    assert.equal(switched.status, "reindex_required");
+    assert.deepEqual(switched.reasons, ["settings_changed"]);
+    assert.deepEqual(switched.changedFields, ["vectorStore"]);
+    assert.equal(buildCollectionIndexState({ ...collection, vectorStore: "pgvector" }, snapshot({ vectorStore: "chroma" }), 2).status, "reindex_required");
+
+    assert.equal(buildCollectionIndexState({ ...collection, vectorStore: "pgvector" }, snapshot({ vectorStore: "pgvector" }), 2).status, "synced");
+    // A snapshot from before the field, on a Chroma server (the default), is in sync.
+    assert.equal(buildCollectionIndexState(collection, snapshot(), 2).status, "synced");
+    assert.equal(buildCollectionIndexState({ ...collection, vectorStore: "chroma" }, snapshot(), 2).status, "synced");
+  });
+
+  it("reads a stored snapshot without a vector database as chroma, and keeps the one it names", () => {
+    const stored = { ...snapshot(), sourceFolder: null };
+    assert.equal(parseCollectionIndexSnapshot(stored)?.vectorStore, "chroma");
+    assert.equal(parseCollectionIndexSnapshot({ ...stored, vectorStore: "pgvector" })?.vectorStore, "pgvector");
+    assert.equal(buildCollectionIndexSnapshot({ ...collection, vectorStore: "pgvector" }).vectorStore, "pgvector");
+    assert.equal(buildCollectionIndexSnapshot(collection).vectorStore, "chroma");
+  });
+
+  it("names OCR and its languages as changed index settings, but ignores inactive languages", () => {
+    const ocrOn = buildCollectionIndexState({ ...collection, ocr: true, ocrLanguages: ["eng"] }, snapshot(), 2);
+    assert.deepEqual(ocrOn.changedFields, ["ocr", "ocrLanguages"]);
+
+    const languages = buildCollectionIndexState(
+      { ...collection, ocr: true, ocrLanguages: ["tur"] },
+      snapshot({ ocr: true, ocrLanguages: ["eng"] }),
+      2,
+    );
+    assert.deepEqual(languages.changedFields, ["ocrLanguages"]);
+
+    const inactive = buildCollectionIndexState(
+      { ...collection, ocr: false, ocrLanguages: ["tur"] },
+      snapshot({ ocr: false, ocrLanguages: ["eng"] }),
+      2,
+    );
+    assert.equal(inactive.status, "synced");
   });
 });

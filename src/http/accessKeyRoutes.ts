@@ -37,7 +37,7 @@ const allowedOriginsSchema = z.array(z.string()).max(MAX_ALLOWED_ORIGINS).transf
     const origin = normalizeAllowedOrigin(value);
     if (!origin) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: `"${value}" is not a website origin: use https://example.com (scheme, host and port only) or *.`,
       });
       continue;
@@ -50,17 +50,17 @@ const allowedOriginsSchema = z.array(z.string()).max(MAX_ALLOWED_ORIGINS).transf
 const nameSchema = z.string().trim().min(1).max(80);
 const maxRequestsSchema = z.number().int().min(0).max(MAX_KEY_REQUESTS_PER_MINUTE);
 
-const createSchema = z.object({
+const createSchema = z.strictObject({
   name: nameSchema,
   allowedOrigins: allowedOriginsSchema.optional(),
   maxRequestsPerMinute: maxRequestsSchema.optional(),
-}).strict();
+});
 
-const updateSchema = z.object({
+const updateSchema = z.strictObject({
   name: nameSchema.optional(),
   allowedOrigins: allowedOriginsSchema.optional(),
   maxRequestsPerMinute: maxRequestsSchema.optional(),
-}).strict();
+});
 
 export type AccessKeyRouteDeps = {
   registry: CollectionRegistry;
@@ -101,7 +101,7 @@ export function registerAccessKeyRoutes(
   // Read on every request: the server's limit changes at runtime.
   const serverLimit = () => (deps.runtimeConfig.rateLimitEnabled ? deps.runtimeConfig.rateLimitMaxRequestsPerWindow : 0);
 
-  function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown, message: string): T {
+  function parse<T>(schema: z.ZodType<T, unknown>, body: unknown, message: string): T {
     const parsed = schema.safeParse(body ?? {});
     if (!parsed.success) throw new HttpError(400, "INVALID_REQUEST_BODY", message, { issues: parsed.error.issues });
     return parsed.data;

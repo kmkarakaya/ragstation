@@ -25,13 +25,13 @@ const usernameSchema = z.string().trim().min(1).max(64)
   .refine((value) => normalizeUsername(value) !== null, { message: `Username: ${USERNAME_RULE}.` });
 const roleSchema = z.enum(ADMIN_ROLES);
 
-const setupSchema = z.object({ setupCode: z.string().trim().min(1).max(64), username: usernameSchema, password: passwordSchema }).strict();
-const createUserSchema = z.object({ username: usernameSchema, password: passwordSchema, role: roleSchema }).strict();
-const updateUserSchema = z.object({ role: roleSchema.optional(), password: passwordSchema.optional() }).strict()
+const setupSchema = z.strictObject({ setupCode: z.string().trim().min(1).max(64), username: usernameSchema, password: passwordSchema });
+const createUserSchema = z.strictObject({ username: usernameSchema, password: passwordSchema, role: roleSchema });
+const updateUserSchema = z.strictObject({ role: roleSchema.optional(), password: passwordSchema.optional() })
   .refine((value) => value.role !== undefined || value.password !== undefined, { message: "Send role or password." });
-const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword: passwordSchema }).strict();
+const passwordChangeSchema = z.strictObject({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword: passwordSchema });
 
-function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown, message: string): T {
+function parse<T>(schema: z.ZodType<T, unknown>, body: unknown, message: string): T {
   const parsed = schema.safeParse(body ?? {});
   if (!parsed.success) {
     throw new HttpError(400, "INVALID_REQUEST_BODY", parsed.error.issues[0]?.message && parsed.error.issues.length === 1
@@ -171,10 +171,13 @@ export function registerUserRoutes(router: Router, deps: { users: AdminUserStore
     try {
       const input = parse(passwordChangeSchema, req.body, "Send { currentPassword, newPassword }.");
       const current = session(res);
+      // Counted before the current password is checked (429 after too many wrong ones); cleared once it was right.
+      adminAuth.takePasswordChangeAttempt(current.username);
       const user = await users.getAdminUser(current.username);
       if (!user || !(await verifyPasswordHash(input.currentPassword, user.passwordHash).catch(() => false))) {
         throw new HttpError(403, "PASSWORD_INVALID", "The current password is not right.");
       }
+      adminAuth.clearPasswordChangeFailures(current.username);
       const updated = await users.updateAdminUser(user.tenantId, user.username, { passwordHash: await hashPassword(input.newPassword) });
       // Every other session of this user ends; this one continues with a new session.
       adminAuth.endUserSessions(updated.username);
@@ -183,6 +186,10 @@ export function registerUserRoutes(router: Router, deps: { users: AdminUserStore
       res.setHeader("Cache-Control", "no-store");
       res.json(sessionResponse(fresh));
     } catch (error) {
+      if (error instanceof HttpError && error.statusCode === 429) {
+        const retryAfterMs = Number((error.details as { retryAfterMs?: number } | undefined)?.retryAfterMs ?? 60_000);
+        res.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+      }
       next(toHttpError(error));
     }
   });

@@ -9,6 +9,8 @@ import type { CollectionRegistry, RagCollection } from "../src/collections/types
 import { config, type ResolvedConfig } from "../src/config.js";
 import { collectionFolder } from "../src/documents/collectionFiles.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
+import { SUPPORTED_EXTENSIONS } from "../src/ingestion/pipeline.js";
+import { recommendedActionFor } from "../src/readiness.js";
 import {
   buildCreateCollectionInput,
   buildCreateValidationDraft,
@@ -86,7 +88,7 @@ describe("document management model", () => {
       tenantId: context.tenantId,
       collectionId: collection.id,
       version: running.targetVersion,
-      chromaConfiguration: running.targetChromaConfiguration,
+      storeConfiguration: running.targetStoreConfiguration,
     });
     await registry.completeIndexJob(running.id, {
       activePhysicalCollection: running.targetPhysicalCollection,
@@ -137,6 +139,19 @@ describe("document management model", () => {
     assert.deepEqual(state.changedFields, []);
   });
 
+  it("treats a stored OCR language list outside the current bounds as unknown settings instead of throwing", () => {
+    const malformedSnapshot = {
+      distanceMetric: "l2",
+      chunkSize: 500,
+      chunkOverlap: 200,
+      embeddingProvider: "builtin",
+      embeddingModel: "m",
+      ocr: true,
+      ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"],
+    };
+    assert.equal(parseCollectionIndexSnapshot(malformedSnapshot), null);
+  });
+
   it("a create that names no hybridSearch takes the setting; a named value wins", () => {
     // A create that names no hybridSearch takes the setting; a named value wins; the weight is passed on as given.
     assert.equal(buildCreateCollectionInput({ displayName: "Plain" }, runtimeConfig).hybridSearch, runtimeConfig.collectionDefaults.hybridSearch);
@@ -162,6 +177,42 @@ describe("document management model", () => {
     assert.ok(!result.impact.reindexFields.includes("hybridSearch"));
     assert.ok(!result.impact.reindexFields.includes("keywordWeight"));
     assert.ok(result.impact.reindexFields.includes("chunkSize"));
+  });
+
+  it("defaults OCR off with the default languages, and classifies OCR changes by whether OCR is active", async () => {
+    const input = buildCreateCollectionInput({ displayName: "OCR" }, runtimeConfig);
+    assert.equal(input.ocr, false);
+    assert.deepEqual(input.ocrLanguages, ["eng"]);
+
+    const collection = await createCollection();
+    const offLanguages = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { ocrLanguages: ["tur"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(offLanguages.impact.reindexFields, [], "inactive languages do not shape the index yet");
+
+    const turningOn = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { ocr: true, ocrLanguages: ["tur", "eng"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.ok(turningOn.impact.reindexFields.includes("ocr"));
+    assert.ok(turningOn.impact.reindexFields.includes("ocrLanguages"));
+
+    await registry.updateCollection(context, collection.id, { ocr: true, ocrLanguages: ["eng"] });
+    const activeLanguageChange = await validateCollectionDraft(
+      buildUpdateValidationDraft({ ...collection, ocr: true, ocrLanguages: ["eng"] }, { ocrLanguages: ["tur"] }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(activeLanguageChange.impact.reindexFields, ["ocrLanguages"]);
   });
 
   it("on create, the neighbouring passages fields are immediate, not reindex", async () => {
@@ -204,5 +255,14 @@ describe("document management model", () => {
     assert.deepEqual(result.blockers, []);
     assert.deepEqual(result.warnings.map((issue) => issue.code), ["NO_INDEXABLE_DOCUMENTS"]);
     assert.equal(result.impact.reindexRequired, true);
+  });
+
+  it("names every format the server reads in the advice to upload documents", () => {
+    const action = recommendedActionFor("NO_INDEXABLE_DOCUMENTS", runtimeConfig) ?? "";
+    assert.match(action, /Upload documents/);
+    // One list, one home: the advice is built from FILE_FORMATS, so a new format is named without editing this.
+    for (const extension of SUPPORTED_EXTENSIONS) {
+      assert.ok(action.includes(extension), `the advice names ${extension}`);
+    }
   });
 });

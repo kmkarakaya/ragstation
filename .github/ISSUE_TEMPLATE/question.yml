@@ -1,0 +1,24 @@
+name: Question
+description: Ask how to use RAGStation.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the README and the Troubleshooting table first.
+        Do not post secrets (API keys, passwords, access keys) or private documents.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+  - type: input
+    id: version
+    attributes:
+      label: RAGStation version
+      description: Shown at the bottom of the admin panel's sidebar, or run `docker compose images`.

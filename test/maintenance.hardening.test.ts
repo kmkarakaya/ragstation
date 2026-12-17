@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isChromaNotFoundError } from "../src/collections/chromaCollections.js";
+import { isChromaCollectionMissingError } from "../src/vectorStores/chroma.js";
+import { CollectionNotFoundError, isCollectionNotFoundError } from "../src/vectorStores/types.js";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { config, MIN_CLEANUP_RETENTION_MS } from "../src/config.js";
 import { applySettings, effectiveSettings, validateSettingsChange } from "../src/settings.js";
@@ -8,14 +9,36 @@ import { CLEANUP_RETRY_MAX_MS, CLEANUP_RETRY_MIN_MS, nextCleanupAttempt } from "
 import { createMaintenanceCycle } from "../src/server.js";
 
 describe("cleanup hardening", () => {
-  it("counts only a real 'does not exist' from Chroma as already deleted, never a stray 404 in a name", () => {
-    const notFound = new Error("The requested resource could not be found");
-    notFound.name = "ChromaNotFoundError";
-    assert.equal(isChromaNotFoundError(notFound), true);
-    assert.equal(isChromaNotFoundError(new Error("Collection [kmk_v1] does not exist.")), true);
-    assert.equal(isChromaNotFoundError(new Error("collection not found")), true);
-    assert.equal(isChromaNotFoundError(new Error("Timeout deleting kmk_20261121t140412_404a")), false);
-    assert.equal(isChromaNotFoundError(new Error("connect ECONNREFUSED 127.0.0.1:8000 (status 404)")), false);
+  it("counts only a typed not-found error as already deleted: outside the adapter a message is not an error", () => {
+    // The adapter raises `CollectionNotFoundError`; a caller (the cleanup) checks the type and nothing else, so a
+    // plain error that only says "does not exist" — the registry throws one for an unknown collection id — is not
+    // "already deleted" and is retried.
+    assert.equal(isCollectionNotFoundError(new CollectionNotFoundError("kmk_v1")), true);
+    const chromaNotFound = new Error("The requested resource could not be found");
+    chromaNotFound.name = "ChromaNotFoundError";
+    assert.equal(isCollectionNotFoundError(chromaNotFound), false, "an unwrapped Chroma error is not the adapter's");
+    assert.equal(isCollectionNotFoundError(new Error("Collection [kmk_v1] does not exist.")), false);
+    assert.equal(isCollectionNotFoundError(new Error("collection not found")), false);
+    assert.equal(isCollectionNotFoundError(new Error("Collection not found: abc")), false);
+    assert.equal(isCollectionNotFoundError(new Error("Timeout deleting kmk_20261121t140412_404a")), false);
+    assert.equal(isCollectionNotFoundError(new Error("connect ECONNREFUSED 127.0.0.1:8000 (status 404)")), false);
+  });
+
+  it("the Chroma adapter still recognises every shape Chroma sends for a collection that is gone", () => {
+    // The message knowledge did not disappear, it moved into src/vectorStores/chroma.ts (its only home now).
+    const chromaNotFound = new Error("The requested resource could not be found");
+    chromaNotFound.name = "ChromaNotFoundError";
+    assert.equal(isChromaCollectionMissingError(chromaNotFound), true, "HTTP 404");
+    assert.equal(isChromaCollectionMissingError(new Error("Collection [kmk_v1] does not exist.")), true);
+    assert.equal(isChromaCollectionMissingError(new Error("collection not found")), true);
+    assert.equal(
+      isChromaCollectionMissingError(new Error("Bad request to http://localhost:8000/api/v2/.../query with status: Collection [kmk_v1] does not exist.")),
+      true,
+      "a 400 or 422 the client quotes",
+    );
+    // Never a bare "404" substring: a physical collection name holds digits.
+    assert.equal(isChromaCollectionMissingError(new Error("Timeout deleting kmk_20261121t140412_404a")), false);
+    assert.equal(isChromaCollectionMissingError(new Error("connect ECONNREFUSED 127.0.0.1:8000 (status 404)")), false);
   });
 
   it("postpones the next cleanup attempt after a failure: at least 10 minutes, growing with age, at most 6 hours", () => {
@@ -49,7 +72,7 @@ describe("cleanup hardening", () => {
 
   it("keeping replaced indexes for less than 5 minutes is rejected", () => {
     const current = effectiveSettings([]);
-    assert.throws(() => validateSettingsChange(current, { retiredIndexRetentionMinutes: 0 }), /Keep replaced indexes: Number must be greater than or equal to 5/);
+    assert.throws(() => validateSettingsChange(current, { retiredIndexRetentionMinutes: 0 }), /Keep replaced indexes: .*\b5\b/);
     const runtimeConfig = structuredClone(config);
     applySettings(runtimeConfig, effectiveSettings([{ key: "retiredIndexRetentionMinutes", value: MIN_CLEANUP_RETENTION_MS / 60_000, updatedAt: "", updatedBy: "" }]));
     assert.equal(runtimeConfig.cleanupRetentionMs, MIN_CLEANUP_RETENTION_MS);

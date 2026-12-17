@@ -7,7 +7,7 @@
 
 # RAGStation
 
-An LLM-agnostic retrieval server that finds the evidence in your documents. Run it on your own computer or server and upload your documents to it (TXT, MD, PDF, DOC, DOCX, PPTX, HTML, CSV, XLSX), or let it read folders you already have; it indexes them, and your application, script or AI assistant asks it for the passages most relevant to a question. You choose the language model; RAGStation can also generate grounded answers with any OpenAI-compatible chat API, but that is optional.
+An LLM-agnostic retrieval server that finds the evidence in your documents. Run it on your own computer or server and upload your documents to it (TXT, MD, PDF, DOC, DOCX, PPTX, HTML, EPUB, CSV, XLSX, and PNG/JPEG scans when OCR is on), or let it read folders you already have; it indexes them, and your application, script or AI assistant asks it for the passages most relevant to a question. You choose the language model; RAGStation can also generate grounded answers with any OpenAI-compatible chat API, but that is optional.
 
 Who it is for:
 
@@ -21,8 +21,9 @@ Who it is for:
 ## Features
 
 - **Many collections on one server.** Each collection has its own documents, index and embedding model, kept apart from the others.
-- **Your documents, uploaded in the browser or over the API.** TXT, MD, PDF, DOC, DOCX, PPTX, HTML, CSV and XLSX; drag and drop, replace or delete files at any time. A file that cannot be read, or has no text (a scanned PDF), is named in the index job instead of failing it.
+- **Your documents, uploaded in the browser or over the API.** TXT, MD, PDF, DOC, DOCX, PPTX, HTML, EPUB, CSV and XLSX; drag and drop, replace or delete files at any time. OCR for scanned PDF pages and PNG/JPEG images can be switched on per collection. A file that cannot be read, or has no text, is named in the index job instead of failing it.
 - **Or search folders you already have.** Share one folder once (for example your Documents folder) and admins pick its subfolders in the panel. RAGStation reads them in place, read-only, and re-indexes on its own when files are added, changed or removed; the Documents tab shows whether the index matches the folder, with a **Re-index now** button for when you do not want to wait. No upload, nothing is copied or changed.
+- **OCR for scans (Optional).** Switch it on per collection (the **OCR** section of its Settings tab) and choose up to five languages, for example Turkish and English: scanned PDF pages and PNG/JPEG images are read with Tesseract inside RAGStation. The language data downloads once into `models/ocr` on first use; OCR is CPU work, so indexing a scan is slower than reading a text layer.
 - **A built-in embedding model, no setup.** EmbeddingGemma runs on the CPU inside RAGStation (downloaded on first use). Or choose, per collection, any OpenAI-compatible embedding service: Ollama, OpenAI, LM Studio and others.
 - **Search that shows its sources.** A question returns the closest passages with their file, their place in it (page, slide, section, or sheet and rows) and their distance, ready to pass to the language model you prefer.
 - **Written answers, grounded in your documents (Optional).** Connect any OpenAI-compatible chat model; answers use only the retrieved passages and say so when the documents do not contain the answer.
@@ -38,8 +39,9 @@ Who it is for:
 - **A detailed audit log.** Every query shows its outcome (time, sources, tokens, answered or not) and the access key and website behind it; refused requests, sign-ins and changes (old and new value, never secrets) are recorded too. Questions and users' addresses are kept only when an admin turns that on.
 - **Fair under load.** Searches go ahead of indexing and share model calls, index jobs queue and take turns, and every request reports where its time went (`timings`, live stages); `GET /v1/admin/runtime` shows what the server is busy with. Details and measured numbers: [docs/concurrency.md](docs/concurrency.md).
 - **Settings in the panel, applied at once.** Limits, upload size, chunking defaults and answer parameters change without a restart; only the machine settings (port, folders) are in `.env`.
+- **Chroma, PostgreSQL, Qdrant or Weaviate for the vectors.** Chroma by default; set a few lines in `.env` (`RAG_VECTOR_STORE` and `RAG_PGVECTOR_URL`, `RAG_QDRANT_URL` or `RAG_WEAVIATE_URL`, plus `PGVECTOR_PASSWORD` for the optional pgvector one) to keep the vectors in PostgreSQL with pgvector, in Qdrant or in Weaviate instead (your own database, or the optional one in `docker-compose.yml`). Search works the same on all of them ([configuration](docs/configuration.md#the-vector-database)).
 - **Your data stays with you.** Self-hosted: with the built-in embedding model and a local chat model (for example Ollama), documents and questions never leave your machine.
-- **One command to run.** `docker compose up -d` starts RAGStation and Chroma (amd64 and arm64), and a sample collection is ready to search on the first start. The few machine settings (ports, the shared folder) come as a ready `.env` file, every value optional.
+- **One command to run.** `docker compose up -d` starts RAGStation and Chroma (amd64 and arm64), and a sample collection covering every file format readable with the default settings (an image needs OCR on, which is off by default) is ready to search on the first start. The few machine settings (ports, the shared folder) come as a ready `.env` file, every value optional.
 - **A documented API.** REST with an OpenAPI description, step-by-step HTTP examples and a guide for building apps with AI coding agents ([docs/](docs/README.md)).
 - **Open source** under the Apache-2.0 license.
 
@@ -96,7 +98,7 @@ The second line downloads the settings file and saves it as `.env`; if a `.env` 
 
 Good to know:
 
-- Everything lives next to `docker-compose.yml`: your uploaded documents (`./data/collections`) and the registry in `./data`, the vectors in `./chroma_data`, the downloaded model in `./models`. `docker compose down` stops the stack and keeps all of it; `docker compose up -d` starts it again in seconds.
+- Everything lives next to `docker-compose.yml`: your uploaded documents (`./data/collections`) and the registry in `./data`, the vectors in `./chroma_data` (or `./pgvector_data`, `./qdrant_data`, `./weaviate_data` when the server keeps them in that database instead: [configuration](docs/configuration.md#the-vector-database)), the downloaded model in `./models`. `docker compose down` stops the stack and keeps all of it; `docker compose up -d` starts it again in seconds.
 - A new version is out? See [Update to a new version](#update-to-a-new-version) below.
 - Port already in use? Open the `.env` next to `docker-compose.yml` and set `BACKEND_HOST_PORT=3020` (and/or `CHROMA_HOST_PORT=8020`) and open that port instead. The startup log still prints `localhost:3010`, its port inside the container.
 - Prefer the source code? `git clone https://github.com/kmkarakaya/ragstation.git`, `cd ragstation`, `docker compose up -d`. `docker compose up -d --build` builds the image from your working copy.
@@ -148,7 +150,7 @@ cd ragstation
 docker compose down
 ```
 
-**Remove it completely.** This deletes your documents, users, collections, vectors and the downloaded model, and cannot be undone. To keep anything, copy the `data` folder first. All data lives in the folder of `docker-compose.yml` (`./data`, `./chroma_data`, `./models`; there are no separate Docker volumes), so deleting the folder deletes it; `--rmi all` also removes the RAGStation and Chroma images (about 1-2 GB).
+**Remove it completely.** This deletes your documents, users, collections, vectors and the downloaded model, and cannot be undone. To keep anything, copy the `data` folder first. All data lives in the folder of `docker-compose.yml` (`./data`, `./chroma_data` — or `./pgvector_data`, `./qdrant_data`, `./weaviate_data` for that database — `./models`; there are no separate Docker volumes), so deleting the folder deletes it; `--rmi all` also removes the RAGStation and Chroma images (about 1-2 GB).
 
 macOS / Linux (Terminal; `sudo`, because the files the containers wrote belong to root on Linux):
 
@@ -172,7 +174,7 @@ From the source code (a `git clone`), the same steps apply; the folder to delete
 
 ## Level 2 — Search your own documents
 
-Each collection you create gets its own folder for documents. You add documents in the admin panel or over the API; you never type a path. Supported: `.txt`, `.md`, `.pdf` (with a text layer), `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.csv`, `.xlsx`. Each result shows where its passage is in the file: page, slide, section, or sheet and rows.
+Each collection you create gets its own folder for documents. You add documents in the admin panel or over the API; you never type a path. Supported: `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub` (an e-book; one passage per chapter), `.csv`, `.xlsx`, plus `.png`, `.jpg` and `.jpeg` when the collection has OCR on. Without OCR, a scanned PDF page or an image has no searchable text. Each result shows where its passage is in the file: page, slide, section, or sheet and rows.
 
 **In the admin panel:**
 
@@ -381,7 +383,7 @@ Sign-in is always on: the admin panel and the `/v1/admin` API need a user. One s
 - **Users:** admins add users under **Users** (roles `viewer` < `operator` < `admin`; usernames are lower case letters, digits, `.`, `-`, `_`; passwords 12 to 256 characters), change roles, set a new password or remove a user. Everyone changes their own password with **Change password**. The last admin can be neither demoted nor removed.
 - **Lost password:** run `npm run admin:reset-password -- <username>` where the server's data folder is (Docker: `docker compose exec backend node dist/admin/resetPassword.js <username>`). It prints a new random password once and signs that user out.
 - **Sessions:** a session lasts 8 hours and is checked against the user on every request (a removed user or a changed password is signed out at once). The session secret is random per process, so a restart signs everyone out. After 10 failed sign-ins for the same client and username, that pair waits 15 minutes (`429 RATE_LIMIT_EXCEEDED`). Behind HTTPS, the session cookie should be marked Secure: with Docker, add `NODE_ENV: production` under `backend:` → `environment:` in `docker-compose.yml` (a `.env` value does not reach the server for this); without Docker, set `NODE_ENV=production` in the server's environment.
-- **Settings:** everything that is not about the machine (public address, whether the public API needs an access key, queue and rate limits, upload size, defaults of new collections, answer parameters, retention) is under **Settings** in the panel; admins change it, everyone signed in reads it, and a change applies at once without a restart. Only the machine (port, Chroma address, folders, CPU threads) is in `.env`. See [docs/configuration.md](docs/configuration.md).
+- **Settings:** everything that is not about the machine (public address, whether the public API needs an access key, queue and rate limits, upload size, defaults of new collections, answer parameters, retention) is under **Settings** in the panel; admins change it, everyone signed in reads it, and a change applies at once without a restart. Only the machine (port, the vector database and its address, folders, CPU threads) is in `.env`. See [docs/configuration.md](docs/configuration.md).
 
 The public `/v1/rag` API is protected by collection access keys, and needs one by default ([Level 3](#put-a-collection-into-an-app-or-a-website)). Details of login, sessions and action tokens: [docs/admin_auth.md](docs/admin_auth.md).
 
@@ -391,11 +393,11 @@ The public `/v1/rag` API is protected by collection access keys, and needs one b
 
 ```text
 Indexing (per collection, in the background)
-  uploaded files ──► load files ──► split into chunks ──► embed each chunk ──► store in Chroma
+  uploaded files ──► load files ──► split into chunks ──► embed each chunk ──► store in the vector store
   src/ingestion/pipeline.ts    src/indexing/buildPhysicalCollection.ts    src/embeddings/
 
 Retrieval (per question)
-  question ──► embed ──► nearest chunks in Chroma ──► drop those above the distance threshold ──► sources
+  question ──► embed ──► nearest chunks in the vector store ──► drop those above the distance threshold ──► sources
   src/rag.ts
 
 Answer generation (optional)
@@ -403,7 +405,7 @@ Answer generation (optional)
   src/rag.ts, src/chat.ts
 ```
 
-- Each re-index builds a new Chroma collection and switches to it only when it succeeds (blue/green), so searches never see a half-built index: [src/indexing/](src/indexing/).
+- Each re-index builds a new physical collection in the vector store and switches to it only when it succeeds (blue/green), so searches never see a half-built index: [src/indexing/](src/indexing/).
 - Re-indexing is incremental: unchanged files (same path and SHA-256) are copied from the active index, and only changed and new files are embedded.
 - One embedding scheduler per model or service: searches go first and are merged into one call, index jobs take turns, and at most *Index jobs at once* (Settings > Load, default 2) jobs run at once. Document parsing and the built-in model run in worker threads, off the thread that answers HTTP requests: [src/embeddings/scheduler.ts](src/embeddings/scheduler.ts), [docs/concurrency.md](docs/concurrency.md).
 - Collections, jobs and logs live in a small SQLite registry with hand-written queries: [src/collections/sqliteRegistry.ts](src/collections/sqliteRegistry.ts).
@@ -426,9 +428,9 @@ The first time, open `http://localhost:3010/admin`; the console prints the setup
 
 - On Windows PowerShell, use `npm.cmd` instead of `npm` (it avoids PowerShell's script-execution policy).
 - On Linux x64, `npm install` also downloads CUDA libraries for the ONNX runtime (several hundred MB) that the CPU-only built-in model does not need; skip them with `ONNXRUNTIME_NODE_INSTALL=skip npm install`.
-- There is no config file. If you need machine settings (another port, Chroma address, folders, CPU threads), copy `.env.example` to `.env` in the project folder: `npm run dev`, `npm start`, `npm run index` and `npm run admin:reset-password` read it (Node 22.9 or newer). Everything else is set in the admin panel; every setting has a default. Keep private test documents in `data/local/` (ignored by git) and upload them to a collection; no collection reads any folder but its own, except a subfolder of `RAG_SOURCE_FOLDERS_DIR` (for example `./source-folders`) that an admin chose.
+- There is no config file. If you need machine settings (another port, the vector database and its address, folders, CPU threads), copy `.env.example` to `.env` in the project folder: `npm run dev`, `npm start`, `npm run index` and `npm run admin:reset-password` read it (Node 22.9 or newer). Everything else is set in the admin panel; every setting has a default. Keep private test documents in `data/local/` (ignored by git) and upload them to a collection; no collection reads any folder but its own, except a subfolder of `RAG_SOURCE_FOLDERS_DIR` (for example `./source-folders`) that an admin chose.
 - `npm run dev` starts the backend in watch mode and prints the links. Don't run it together with the Docker backend: both use port 3010 and `data/registry.sqlite`.
-- Tests: `npm test` (unit + acceptance), `npm run test:integration` (needs Chroma), `npm run typecheck`. CI runs on pull requests, pushes to `main` and `v*` tags: type checks (source and tests), `npm test` and the admin CSS check, but not the integration tests.
+- Tests: `npm test` (unit + acceptance), `npm run test:integration` (needs Chroma), `npm run typecheck`. CI runs on pull requests, pushes to `main` and `v*` tags: type checks (source and tests), the build, `npm test`, the admin CSS check and the integration tests against Chroma and against each other vector database (pgvector, Qdrant, Weaviate); pull requests also build the Docker image. A pull request can be merged only when the check `ci-ok` is green.
 
 The two places for settings (`.env` for the machine, the admin panel for the rest) are described in [docs/configuration.md](docs/configuration.md).
 
@@ -445,20 +447,21 @@ The two places for settings (`.env` for the machine, the admin panel for the res
 | Creating a collection or re-indexing returns `422 UNAVAILABLE_MODEL`                                                                                  | The external embedding service does not offer that model                                                                                       | Pick a model from `details.availableModels`; for Ollama, `ollama pull <model>` first                                                                                                                                                                         |
 | `503 EMBEDDING_PROVIDER_UNREACHABLE` or `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`                                                                     | The collection's embedding service is down, its URL or key is wrong, it was deleted, or there is none                                          | Start it, then check it under **Embedding services** → **Test** (in Docker use `host.docker.internal`, not `localhost`); or switch the collection to another service or to `builtin` |
 | A re-index is blocked with `NO_INDEXABLE_DOCUMENTS`, or the job fails with "This collection has no indexable documents"                              | Nothing was uploaded to the collection yet, or none of its files has text in a supported type                                                  | Upload documents in the collection's **Documents** tab (or `POST /v1/admin/collections/<collection-id>/files`), then re-index                                                                                                                                 |
-| An upload returns `413 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE` or lists files under `rejected`                                                                              | The file is larger than the *Largest file* setting (50 MB by default), or its type or name is not supported (`400 UNSUPPORTED_FILE` with `details.rejected`: no file could be used; `201` with `rejected`: only some were accepted)                                                | Raise the limit under Settings > Uploads, or convert the file to a supported type (`.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.csv`, `.xlsx`)                                                                                                                                                         |
-| A PDF shows `FILE_HAS_NO_TEXT` in the job events | The PDF has no text layer (it is a scan), so nothing of it is searchable; there is no OCR yet | Use a PDF with a text layer, or run OCR on it first, then upload it again |
+| An upload returns `413 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE` or lists files under `rejected`                                                                              | The file is larger than the *Largest file* setting (50 MB by default), or its type or name is not supported (`400 UNSUPPORTED_FILE` with `details.rejected`: no file could be used; `201` with `rejected`: only some were accepted)                                                | Raise the limit under Settings > Uploads, or convert the file to a supported type (`.txt`, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub`, `.csv`, `.xlsx`)                                                                                                                                                         |
+| A PDF or image shows `FILE_HAS_NO_TEXT` in the job events | It has no searchable text layer (for example a scan) and the collection has OCR off | Switch OCR on in the collection's Settings tab, choose its languages and re-index; or use a PDF with a text layer |
 | `/retrieve` or `/query` returns `409 EMBEDDING_DIMENSION_MISMATCH`                                                                                | The index was built with a different embedding model                                                                                           | Re-index the collection                                                                                                                                                                                                                                          |
 | `/query` returns `503 CHAT_NOT_CONFIGURED`, or the Query button is disabled                                                                         | No chat model is chosen (the default), or the chosen chat service no longer exists                                                             | Use `/retrieve`, or choose one under **Chat services** (see [Level 4](#level-4--get-written-answers-optional))                                                                                                                                            |
 | `/query` returns `503 CHAT_PROVIDER_UNREACHABLE`                                                                                                    | The chat API is down or its URL is wrong                                                                                                       | Start it; the URL must end in `/v1` (Ollama: `http://localhost:11434/v1`, from Docker `http://host.docker.internal:11434/v1`)                                                                                                                              |
 | `/query` returns `502 CHAT_PROVIDER_ERROR`                                                                                                          | The chat API rejected the request: `details.upstreamStatus` 401/403 = wrong key, 404 = unknown model, 429 = provider rate limit              | Fix the chat service's key (Chat services → Edit) or the model                                                                                                                                                      |
-| `/retrieve` or `/query` returns `503 MODEL_BACKPRESSURE` | The embedding model or chat service is busy (for example a large index job on the same model) and the request waited longer than the queue wait setting | Retry after the `Retry-After` seconds; `GET /v1/admin/runtime` (or **System health** in the panel, whose **What this means** box names the bottleneck) shows what the server is busy with. For steady load, use an external embedding service or raise the limits under Settings > Load ([docs/configuration.md](docs/configuration.md)) |
+| `/retrieve` or `/query` returns `503 MODEL_BACKPRESSURE` | The embedding model or chat service is busy (for example a large index job on the same model) and the request waited longer than the queue wait setting, or the vector database is not running (that one has no `Retry-After` and no `details`) | Retry after the `Retry-After` seconds, or start the vector database when there is none (Chroma, the default: `docker compose up -d chroma`; pgvector: `docker compose --profile pgvector up -d pgvector`, with `RAG_PGVECTOR_URL` pointing at it; Qdrant: `docker compose --profile qdrant up -d qdrant`, with `RAG_QDRANT_URL` pointing at it; Weaviate: `docker compose --profile weaviate up -d weaviate`, with `RAG_WEAVIATE_URL` pointing at it); `GET /v1/admin/runtime` (or **System health** in the panel, whose **What this means** box names the bottleneck) shows what the server is busy with. For steady load, use an external embedding service or raise the limits under Settings > Load ([docs/configuration.md](docs/configuration.md)) |
 | `401 ACCESS_KEY_REQUIRED` on `/v1/rag` | The public API needs an access key (the default) and the request has none | Create a key in the collection's **Use in your app** tab and send `Authorization: Bearer rsk_...` |
 | `401 ACCESS_KEY_INVALID` on `/v1/rag` | The key was deleted or mistyped, or the header is not `Bearer <key>` | Check the key in the collection's **Use in your app** tab, create a new one if needed, and update the app |
 | The chat widget or a web page gets `403 ACCESS_KEY_ORIGIN_NOT_ALLOWED` | The key does not list the website the page is served from | Add the site's address (for example `https://www.example.com`) to the key's websites under the collection's **Use in your app** tab |
 | You do not have the setup code, or lost an admin password | The setup code is printed once per start while there is no user; there is no e-mail reset | `docker compose logs backend` shows the code again; for a lost password run `npm run admin:reset-password -- <username>` (Docker: `docker compose exec backend node dist/admin/resetPassword.js <username>`) |
 | The server stops at start with "These settings moved" | An old `config/rag.config.yaml` or a removed `RAG_*` variable is still there | Follow the list it prints (each line says where the setting is now), remove the variable or file, start again |
+| The server stops at start with "RAGStation cannot write its SQLite file" (Docker restarts it and it comes up again) | Its database (`data/registry.sqlite` or `data/keyword-index.sqlite`) or the folder holding it cannot be written; right after the first `docker compose up -d`, Docker Desktop's access to the folder may not be in place yet | Accept any file-access prompt from Docker Desktop and restart (`docker compose restart backend`); check the folder is a writable local mount, not a read-only or network one ([docs/operations.md](docs/operations.md#documents-on-disk)) |
 
-`GET http://localhost:3010/ready?details=true` reports Chroma, registry and chat model status with blockers and recommended actions, but only with an admin session while **Public API needs an access key** (Settings > Apps & websites, on by default) is on; otherwise it returns only `status`, `ready` and a message. **System health** in the panel shows the full report.
+`GET http://localhost:3010/ready?details=true` reports the vector store (Chroma by default), registry and chat model status with blockers and recommended actions, but only with an admin session while **Public API needs an access key** (Settings > Apps & websites, on by default) is on; otherwise it returns only `status`, `ready` and a message. **System health** in the panel shows the full report.
 
 ## Reference
 
@@ -470,7 +473,11 @@ The two places for settings (`.env` for the machine, the admin panel for the res
 - [docs/README.md](docs/README.md) — index of all docs: public and admin API, HTTP workflows, OpenAPI, architecture.
 - [docs/roadmap.md](docs/roadmap.md) — planned features; [CHANGELOG.md](CHANGELOG.md) — release notes.
 - [RELEASING.md](RELEASING.md) — how a new version is released (for maintainers).
-- Stack: Node.js, TypeScript, Express 5, LangChain, Chroma, SQLite (`better-sqlite3`), transformers.js (built-in embeddings).
+- Stack: Node.js, TypeScript, Express 5, LangChain, Chroma (or PostgreSQL with pgvector, Qdrant or Weaviate), SQLite (`better-sqlite3`), transformers.js (built-in embeddings).
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request; larger changes start with an issue. Report security problems privately, as described in [SECURITY.md](SECURITY.md), not in a public issue. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

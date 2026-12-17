@@ -1,3 +1,7 @@
+## Contributing
+
+Read [CLAUDE.md](CLAUDE.md) (project rules and conventions) and [CONTRIBUTING.md](CONTRIBUTING.md) (pull request process) before changing anything. Work on a branch and open a pull request; never push to `main`.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

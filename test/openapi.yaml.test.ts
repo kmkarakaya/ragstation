@@ -44,4 +44,23 @@ describe("docs/openapi.yaml", () => {
     });
     assert.deepEqual(missing, []);
   });
+
+  it("documents the OCR collection settings, index snapshot, server facts and re-index reason", async () => {
+    const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
+    const spec = parseDocument(text).toJS() as any;
+    const schemas = spec.components.schemas;
+    for (const name of ["CreateCollectionRequest", "UpdateCollectionRequest", "RagCollection", "CollectionIndexSnapshot"]) {
+      assert.ok(schemas[name].properties.ocr, `${name}.ocr`);
+      assert.ok(schemas[name].properties.ocrLanguages, `${name}.ocrLanguages`);
+    }
+    assert.ok(schemas.AdminServerInfoResponse.properties.ocr);
+    assert.deepEqual(schemas.AdminServerInfoResponse.properties.ocr.required, ["defaultLanguages", "maxLanguages", "languages"]);
+    assert.ok(schemas.AdminConfigDefaultsResponse.properties.collectionDefaults.properties.ocr);
+    assert.ok(schemas.AdminConfigDefaultsResponse.properties.collectionDefaults.properties.ocrLanguages);
+    assert.ok(schemas.IndexJob.properties.fullReason.enum.includes("ocr_changed"));
+    assert.ok(schemas.RagSource.properties.ocr);
+    assert.ok(schemas.RagSource.properties.ocrConfidence);
+    assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_OCR_INCOMPLETE/);
+    assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_OCR_LOW_CONFIDENCE/);
+  });
 });

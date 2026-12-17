@@ -3,8 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
-import { ChromaClient } from "chromadb";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import {
@@ -18,6 +16,7 @@ import {
 } from "../src/reranking/builtinReranker.js";
 import { DEFAULT_BUILTIN_RERANK_MODEL } from "../src/reranking/models.js";
 import { overFetchCount, retrieveSources } from "../src/rag.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
 const EMBEDDING = { embeddingProvider: "builtin" as const, embeddingModel: "onnx-community/embeddinggemma-2-ONNX" };
@@ -139,12 +138,14 @@ describe("retrieveSources with a reranker", () => {
   const rerank = { model: DEFAULT_BUILTIN_RERANK_MODEL };
   const doc = (id: string) => ({ metadata: { documentId: id, sourcePath: `data/${id}.md` }, pageContent: `text ${id}` });
 
-  /** Ten passages a..j in vector order (a is the nearest). */
-  function mockStore(t: any, asked?: { k?: number }) {
-    t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => 20 }) as any);
-    t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async (_vector: number[], k: number) => {
-      if (asked) asked.k = k;
-      return "abcdefghij".split("").map((id, index) => [doc(id), 0.05 * (index + 1)]) as any;
+  /** A vector store readable with ten chunks, returning the passages a..j in vector order. */
+  function mockStore(asked?: { k?: number }) {
+    return fakeVectorStoreAdapter({
+      count: 20,
+      search: (_vector: number[], k: number) => {
+        if (asked) asked.k = k;
+        return "abcdefghij".split("").map((id, index) => [doc(id), 0.05 * (index + 1)]) as any;
+      },
     });
   }
 
@@ -157,12 +158,13 @@ describe("retrieveSources with a reranker", () => {
 
   const letterScore = (text: string) => text.charCodeAt(text.length - 1) / 200;
 
-  it("reorders by score, sets rerankScore, rerank info and rerankMs", async (t) => {
-    mockStore(t);
+  it("reorders by score, sets rerankScore, rerank info and rerankMs", async () => {
+    const vectorStoreAdapter = mockStore();
     const seen: RerankRequest[] = [];
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3, rerank,
       rerankRunner: runner(letterScore, seen),
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["j", "i", "h"]);
     assert.ok(result.sources.every((source) => typeof source.rerankScore === "number"));
@@ -171,22 +173,24 @@ describe("retrieveSources with a reranker", () => {
     assert.equal(seen[0].query, "q");
   });
 
-  it("filters passages under minScore", async (t) => {
-    mockStore(t);
+  it("filters passages under minScore", async () => {
+    const vectorStoreAdapter = mockStore();
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig, k: 5, rerank: { ...rerank, minScore: 0.5 },
       rerankRunner: runner((text) => (text === "text c" ? 0.9 : text === "text e" ? 0.6 : 0.1)),
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["c", "e"]);
   });
 
-  it("scores only `candidates` passages (never fewer than k) and over-fetches for them", async (t) => {
+  it("scores only `candidates` passages (never fewer than k) and over-fetches for them", async () => {
     const asked: { k?: number } = {};
-    mockStore(t, asked);
+    const vectorStoreAdapter = mockStore(asked);
     const seen: RerankRequest[] = [];
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig, k: 2, rerank: { ...rerank, candidates: 6 },
       rerankRunner: runner(letterScore, seen),
+      vectorStoreAdapter,
     });
     assert.equal(asked.k, overFetchCount(6));
     assert.deepEqual(seen[0].texts, ["text a", "text b", "text c", "text d", "text e", "text f"]);
@@ -197,24 +201,26 @@ describe("retrieveSources with a reranker", () => {
     await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig, k: 8, rerank: { ...rerank, candidates: 5 },
       rerankRunner: runner(() => 0.5, small),
+      vectorStoreAdapter,
     });
     assert.equal(small[0].texts.length, 8, "k wins over a smaller candidates value");
   });
 
-  it("keeps vector order and reports the reason when the reranker is skipped", async (t) => {
-    mockStore(t);
+  it("keeps vector order and reports the reason when the reranker is skipped", async () => {
+    const vectorStoreAdapter = mockStore();
     const result = await retrieveSources("q", {
       collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3, rerank,
       rerankRunner: async () => ({ applied: false, reason: "busy" }),
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
     assert.ok(result.sources.every((source) => !("rerankScore" in source)));
     assert.deepEqual(result.rerank, { model: DEFAULT_BUILTIN_RERANK_MODEL, applied: false, reason: "busy", candidates: 10 });
   });
 
-  it("has no rerank key and no rerankMs without a reranker", async (t) => {
-    mockStore(t);
-    const result = await retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3 });
+  it("has no rerank key and no rerankMs without a reranker", async () => {
+    const vectorStoreAdapter = mockStore();
+    const result = await retrieveSources("q", { collectionName: "c", ...EMBEDDING, runtimeConfig, k: 3, vectorStoreAdapter });
     assert.equal("rerank" in result, false);
     assert.equal(result.timings && "rerankMs" in result.timings, false);
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);

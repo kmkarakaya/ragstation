@@ -134,7 +134,7 @@ describe("indexing jobs", () => {
         tenantId: context.tenantId,
         collectionId: collection.id,
         version: runningJob1.targetVersion,
-        chromaConfiguration: runningJob1.targetChromaConfiguration,
+        storeConfiguration: runningJob1.targetStoreConfiguration,
       });
 
       const target1 = runningJob1.targetPhysicalCollection;
@@ -172,7 +172,7 @@ describe("indexing jobs", () => {
       status: "queued",
       targetPhysicalCollection: "ab",
       targetVersion: "explicit-version",
-      targetChromaConfiguration: { hnsw: { space: "l2" } },
+      targetStoreConfiguration: { hnsw: { space: "l2" } },
       lockToken: "lock-1",
       requestedMode: "auto",
       mode: null,
@@ -226,6 +226,7 @@ describe("indexing jobs", () => {
         tenantId: "tenant-x",
         hybridSearch: false, keywordWeight: null,
         neighbourPassages: false, neighbourWindow: null,
+        ocr: false, ocrLanguages: ["eng"],
         displayName: "Test",
         status: "indexing",
         sourceFolder: null,
@@ -233,7 +234,7 @@ describe("indexing jobs", () => {
         embeddingProvider: "builtin",
         embeddingModel: "embed",
         distanceMetric: "l2",
-        chromaCollectionConfiguration: { hnsw: { space: "l2" } },
+        storeConfiguration: { hnsw: { space: "l2" } },
         chunkSize: 10,
         chunkOverlap: 0,
         retrievalK: 1,
@@ -333,7 +334,7 @@ describe("indexing jobs", () => {
           collectionId: input.collectionId,
           version: input.version,
           status: "building",
-          chromaConfiguration: input.chromaConfiguration,
+          storeConfiguration: input.storeConfiguration,
           createdAt: "2026-06-04T00:00:00.000Z",
         };
       },

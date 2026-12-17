@@ -2,16 +2,10 @@ import path from "node:path";
 import { analyzeIndexingSource, SUPPORTED_EXTENSIONS, type LoadedFile } from "../ingestion/pipeline.js";
 import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from "../documents/collectionFiles.js";
 import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHost.js";
-import {
-  createPhysicalChromaCollection,
-  assertChromaCollectionReadable,
-  deletePhysicalChromaCollection,
-  createChromaIndexReader,
-  distanceMetricOf,
-  type ActiveIndexReader,
-  type StoredChunk,
-} from "../collections/chromaCollections.js";
-import { createVectorStore } from "../rag.js";
+import { distanceMetricOf } from "../vectorStores/chroma.js";
+import { vectorStoreAdapterFor } from "../vectorStores/index.js";
+import type { IndexReader, StoredChunk, VectorStoreAdapter } from "../vectorStores/types.js";
+import { assertCollectionReadable, createVectorStore } from "../rag.js";
 import type {
   CreateIndexJobEventInput,
   FullReindexReason,
@@ -24,6 +18,7 @@ import type {
 import type { DistanceMetric } from "../config.js";
 import { hashSourceFile } from "../ingestion/pipeline.js";
 import { chunkTitle, INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../ingestion/chunking.js";
+import { normalizeOcrLanguages } from "../ocr/settings.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint, type ReusableFile } from "./incremental.js";
 import type { ResolvedConfig } from "../config.js";
 import { connectionForTarget, documentCallsAtOnce, documentEmbeddingBatchSize, embedTitledDocumentBatch, getEmbeddings, type EmbeddingTarget } from "../embeddings/index.js";
@@ -125,6 +120,8 @@ export async function buildPhysicalCollection(input: {
   onEvent?: (event: CreateIndexJobEventInput) => Promise<void> | void;
   /** "auto" (default): copy unchanged files from the active index when possible; "full": rebuild everything. */
   mode?: IndexJobRequestedMode;
+  /** The vector store adapter (collection operations, the index reader, the search store); defaults to the Chroma one. */
+  vectorStoreAdapter?: VectorStoreAdapter;
   /** Called when the mode is decided, and again with the reuse counts once chunking is done. */
   onPlan?: (plan: IndexJobPlan) => Promise<void> | void;
   /**
@@ -134,9 +131,12 @@ export async function buildPhysicalCollection(input: {
   onSourceSnapshot?: (snapshot: { fingerprint: string; files: SourceFileStamp[] }) => Promise<void> | void;
   deps?: {
     analyzeIndexingSource?: typeof analyzeIndexingSource;
-    createPhysicalChromaCollection?: typeof createPhysicalChromaCollection;
-    assertChromaCollectionReadable?: typeof assertChromaCollectionReadable;
-    deletePhysicalChromaCollection?: typeof deletePhysicalChromaCollection;
+    /** Replaces collection creation (tests); defaults to the adapter. */
+    createCollection?: VectorStoreAdapter["createCollection"];
+    /** Replaces the readability check (tests); defaults to the adapter. */
+    assertReadable?: VectorStoreAdapter["assertReadable"];
+    /** Replaces collection deletion (tests); defaults to the adapter. */
+    deleteCollection?: VectorStoreAdapter["deleteCollection"];
     createVectorStore?: typeof createVectorStore;
     /** The embeddings the build embeds chunks with (same target as the vector store). */
     getEmbeddings?: typeof getEmbeddings;
@@ -145,8 +145,8 @@ export async function buildPhysicalCollection(input: {
     /** Reads files and chunks documents; defaults to the shared parsing worker (tests may pass inProcessParser). */
     parser?: SourceParser;
     splitDocuments?: (documents: Document[], options: { chunkSize: number; chunkOverlap: number }) => Promise<Document[]>;
-    /** Reads the active index (incremental re-index); defaults to Chroma. */
-    openActiveIndex?: (input: { name: string; runtimeConfig: ResolvedConfig }) => ActiveIndexReader;
+    /** Reads the active index (incremental re-index); defaults to the adapter's index reader. */
+    openActiveIndex?: (name: string) => IndexReader;
     /**
      * The keyword index (hybrid search): every chunk written to the new index is written there too (copied chunks
      * as well), so an old index gains one by a re-index without re-embedding. Without one, nothing is written.
@@ -170,10 +170,11 @@ export async function buildPhysicalCollection(input: {
   const log = input.log ?? console.log;
   const deps = input.deps ?? {};
   const startedAt = Date.now();
+  const adapter = input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);
   const loadSource = deps.analyzeIndexingSource ?? analyzeIndexingSource;
-  const createCollection = deps.createPhysicalChromaCollection ?? createPhysicalChromaCollection;
-  const assertReadable = deps.assertChromaCollectionReadable ?? assertChromaCollectionReadable;
-  const deleteCollection = deps.deletePhysicalChromaCollection ?? deletePhysicalChromaCollection;
+  const createCollection = deps.createCollection ?? ((collectionInput: Parameters<VectorStoreAdapter["createCollection"]>[0]) => adapter.createCollection(collectionInput));
+  const assertReadable = deps.assertReadable ?? ((readableInput: Parameters<VectorStoreAdapter["assertReadable"]>[0]) => adapter.assertReadable(readableInput));
+  const deleteCollection = deps.deleteCollection ?? ((deleteInput: Parameters<VectorStoreAdapter["deleteCollection"]>[0]) => adapter.deleteCollection(deleteInput));
   const vectorStoreFactory = deps.createVectorStore ?? createVectorStore;
   const embeddingsFactory = deps.getEmbeddings ?? getEmbeddings;
   const now = deps.now ?? Date.now;
@@ -183,7 +184,7 @@ export async function buildPhysicalCollection(input: {
     parser.splitDocuments(documents, options)
   ));
   const onEvent = input.onEvent;
-  const openActiveIndex = deps.openActiveIndex ?? createChromaIndexReader;
+  const openActiveIndex = deps.openActiveIndex ?? ((name: string) => adapter.openIndexReader(name));
   // Read once: the snapshot of the new index records what was really used, even if the collection is edited meanwhile.
   const embeddingTarget: EmbeddingTarget = input.embeddingTarget
     ?? {
@@ -191,20 +192,31 @@ export async function buildPhysicalCollection(input: {
       model: collection.embeddingModel,
       ...(collection.embeddingServiceId ? { serviceId: collection.embeddingServiceId } : {}),
     };
-  // The job's own Chroma configuration (fixed when the job was created) decides the metric, so the physical
+  // The job's own store configuration (fixed when the job was created) decides the metric, so the physical
   // collection and the snapshot agree even if the collection's metric is edited while the job waits.
-  const distanceMetric = distanceMetricOf(collection.chromaCollectionConfiguration) ?? collection.distanceMetric;
+  const distanceMetric = distanceMetricOf(collection.storeConfiguration) ?? collection.distanceMetric;
+  const ocrEnabled = collection.ocr === true;
+  const ocrLanguages = ocrEnabled ? normalizeOcrLanguages(collection.ocrLanguages) : null;
   const indexSettings: IndexBuildSettings = {
     chunkSize: collection.chunkSize,
     chunkOverlap: collection.chunkOverlap,
     distanceMetric,
     formatVersion: INDEX_FORMAT_VERSION,
-    formatFingerprint: indexFormatFingerprint(),
+    formatFingerprint: indexFormatFingerprint({ ocr: ocrEnabled }),
     // Where the vectors come from: an edited service with the same id is a different embedding (never the key).
     embeddingEndpoint: embeddingTarget.provider === "openai-compatible"
       ? normalizeEmbeddingEndpoint(connectionForTarget(runtimeConfig, embeddingTarget)?.baseUrl)
       : null,
+    ocr: ocrEnabled,
+    ocrLanguages,
+    // The database the index is built in: recorded in the snapshot, so a server switched to another one shows it.
+    vectorStore: adapter.type,
   };
+  // OCR language data lives with the other downloaded models, in its own subdirectory. It is plain data so it can
+  // cross into the parsing worker with every file request.
+  const fileOcrOptions = ocrEnabled
+    ? { languages: ocrLanguages!, cacheDir: path.join(runtimeConfig.embedding.cacheDir, "ocr") }
+    : undefined;
 
   emitOperationalLog(input.logEvent, {
     tenantId: collection.tenantId,
@@ -235,7 +247,7 @@ export async function buildPhysicalCollection(input: {
         phaseCount: JOB_PHASE_COUNT,
       },
     });
-    const chromaConfiguration = collection.chromaCollectionConfiguration ?? {
+    const storeConfiguration = collection.storeConfiguration ?? {
       hnsw: {
         space: distanceMetric,
       },
@@ -244,8 +256,8 @@ export async function buildPhysicalCollection(input: {
     await createCollection({
       name: targetPhysicalCollection,
       distanceMetric,
-      chromaConfiguration,
-      runtimeConfig,
+      // The collection's own database configuration (its Chroma `hnsw` settings); the adapter knows its shape.
+      storeConfiguration,
     });
     // An index without chunks still has a keyword index (the table exists from the start).
     deps.keywordIndex?.createTable(targetPhysicalCollection);
@@ -260,11 +272,11 @@ export async function buildPhysicalCollection(input: {
       target: input.embeddingTarget ?? { ...embeddingTarget, serviceId: collection.embeddingServiceId ?? null },
       ...indexSettings,
     });
-    let activeIndex: ActiveIndexReader | null = null;
+    let activeIndex: IndexReader | null = null;
     let reusableFiles = new Map<string, ReusableFile>();
     if (decision.mode === "incremental") {
       try {
-        activeIndex = openActiveIndex({ name: collection.activePhysicalCollection!, runtimeConfig });
+        activeIndex = openActiveIndex(collection.activePhysicalCollection!);
         const listed = await activeIndex.listChunks(signal);
         // A short listing (a page cut off by the server) would copy files with chunks missing: rebuild instead.
         const stored = activeIndex.count ? await activeIndex.count(signal) : listed.length;
@@ -309,7 +321,8 @@ export async function buildPhysicalCollection(input: {
     const reusedFiles = new Map<string, { file: Parameters<typeof parser.loadFile>[0]; sourceHash: string }>();
     let reusedFileCount = 0;
     let reusedChunkCount = 0;
-    const loadFile = async (file: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+      const file = fileOcrOptions ? { ...requestedFile, ocr: fileOcrOptions } : requestedFile;
       const reusable = reusableFiles.get(file.filePath);
       if (reusable && await hashFile(file.filePath) === reusable.sourceHash) {
         reusedFileCount += 1;
@@ -515,7 +528,7 @@ export async function buildPhysicalCollection(input: {
     });
     await input.onPlan?.({ mode: decision.mode, fullReason: decision.fullReason, reusedFileCount, reusedChunkCount });
     if (signal?.aborted) throw new Error("Build aborted");
-    log(`Split documents into ${indexedChunks.length} chunks. Indexing into Chroma...`);
+    log(`Split documents into ${indexedChunks.length} chunks. Indexing into the vector store...`);
     await onEvent?.({
       status: "running",
       stage: "indexing",
@@ -540,6 +553,7 @@ export async function buildPhysicalCollection(input: {
       embeddingProvider: collection.embeddingProvider,
       embeddingModel: collection.embeddingModel,
       embeddingTarget: input.embeddingTarget,
+      vectorStoreAdapter: adapter,
     });
 
     // The build embeds the chunks itself (the same instance and target the vector store uses), so it can report
@@ -757,9 +771,8 @@ export async function buildPhysicalCollection(input: {
         phaseCount: JOB_PHASE_COUNT,
       },
     });
-    await assertReadable({
+    await assertCollectionReadable(assertReadable, {
       name: targetPhysicalCollection,
-      runtimeConfig,
       abortSignal: signal,
       timeoutMs: runtimeConfig.readyTimeoutMs,
     });
@@ -815,9 +828,11 @@ export async function buildPhysicalCollection(input: {
     const message = error instanceof Error ? error.message : String(error);
     log(`Build failed: ${message}. Attempting to clean up target physical collection...`);
     try {
+      // Best effort (the store may be the reason the build failed): the cleanup cycle makes one more pass over the
+      // record of a failed build. The creation is awaited inside the try, so a creation still in flight (a cancel
+      // during it) has settled before this drop: the drop never runs first and leaves the index behind.
       await deleteCollection({
         name: targetPhysicalCollection,
-        runtimeConfig,
       });
     } catch (deleteError) {
       const deleteMessage = deleteError instanceof Error ? deleteError.message : String(deleteError);

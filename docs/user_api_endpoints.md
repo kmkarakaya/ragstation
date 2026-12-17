@@ -124,7 +124,7 @@ Default summary response shape:
   "warnings": [],
   "dependencies": {
     "registry": { "ok": true },
-    "chroma": { "ok": true },
+    "vectorStore": { "type": "chroma", "ok": true },
     "chat": { "ok": true, "configured": true }
   },
   "config": {
@@ -132,7 +132,7 @@ Default summary response shape:
     "chatModel": "gemma3:4b",
     "chatServiceId": "ollama-4f2a9c1b7e",
     "chatSource": "tenant",
-    "chromaUrl": "http://127.0.0.1:8000"
+    "vectorStoreUrl": "http://127.0.0.1:8000"
   },
   "diagnostics": {
     "full": "GET /ready?details=true",
@@ -361,8 +361,8 @@ Example: collection has no active physical collection yet, but a job is queued:
     "id": "job_001",
     "status": "queued"
   },
-  "chromaReadable": false,
-  "chromaCount": null,
+  "vectorStoreReadable": false,
+  "vectorStoreChunkCount": null,
   "modelAvailability": {
     "embeddingProvider": "builtin",
     "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
@@ -408,8 +408,8 @@ Example: collection is rebuilding, but the previous active snapshot is still rea
     "id": "job_001",
     "status": "queued"
   },
-  "chromaReadable": true,
-  "chromaCount": 42,
+  "vectorStoreReadable": true,
+  "vectorStoreChunkCount": 42,
   "modelAvailability": {
     "embeddingProvider": "openai-compatible",
     "embeddingModel": "embed-collection-specific",
@@ -528,11 +528,12 @@ Notes:
   |---|---|
   | PDF | `pageNumber`, and `pageEnd` when the passage runs onto a later page |
   | PPTX | `slideNumber` (slide text and speaker notes), and `section`: the slide's title |
-  | Markdown, DOCX, HTML | `section`: the headings above the passage, outermost first, joined with ` > ` (left out under no heading) |
+  | Markdown, DOCX, HTML, EPUB | `section`: the headings above the passage, outermost first, joined with ` > ` (left out under no heading) |
   | CSV, XLSX | `rowStart`, `rowEnd` (1 = the first row after the header row); XLSX also `sheet` |
-  | TXT, DOC | none |
+  | TXT, DOC, PNG, JPEG | none |
 
   `GET /v1/admin/server-info` lists the formats and their location fields (`uploads.formats`). An index built by an earlier version has no location fields until the collection is re-indexed (its `indexState.reasons` then contains `reading_improved`).
+- **OCR provenance.** A passage read by OCR carries `ocr: true` and, when Tesseract reported it, `ocrConfidence` (0-100). In neighbouring-passage context a merged passage has them when any of its chunks came from OCR; the confidence is the lowest it carries.
 - `sources[].sourcePath` of a collection that reads a server folder is relative to the server folders root (for example `hr/policies/leave.pdf`) and never an absolute path of the server; for uploaded documents it is the path under `data/collections/<id>`.
 - `retrieve.embeddingProvider` / `retrieve.embeddingModel` are the effective embedding used for the retrieval request: always the pair the collection's active index was built with, never a default of the server.
 
@@ -666,7 +667,7 @@ Every `retrieve` and `query` response has `timings` (milliseconds), so a client 
 | --- | --- |
 | `queueMs` | Waiting before the query embedding started: the built-in model loading, or the model's queue (an indexing batch or other searches ahead) |
 | `embeddingMs` | Embedding the question |
-| `searchMs` | The vector search in Chroma |
+| `searchMs` | The vector search in the vector store |
 | `keywordSearchMs` | The keyword search, loading the passages only it found and merging the two rankings; only when the collection has hybrid search ([Hybrid search](#hybrid-search)) |
 | `rerankMs` | Scoring the passages with the reranker; only when the collection has one |
 | `neighboursMs` | Loading the neighbouring passages; only when the collection has them on ([Neighbouring passages](#neighbouring-passages)) |
@@ -716,7 +717,7 @@ data: { ...the same body as the JSON response... }
 | `NO_RELEVANT_CONTEXT` | `422` | Retrieval did not find acceptable chunks. `details` includes `thresholdLeftOut` and, when it is above 0, `nearestLeftOutDistance`; the message then names the nearest distance ("... The nearest passage was 1.34 away."), so a threshold that is too strict can be told from an empty topic |
 | `ANSWER_NOT_IN_RETRIEVED_CONTEXT` | `422` | Chunks were retrieved but cannot support a grounded answer. `details` also carries `thresholdLeftOut` (and `nearestLeftOutDistance` when above 0) |
 | `EMPTY_MODEL_RESPONSE` | `502` | Model returned an empty answer |
-| `MODEL_BACKPRESSURE` | `503` | Timeout, overload, or a network/connection error reaching Chroma. After a queue timeout (a request waited longer than *Longest wait in a queue*, Settings > Load, default 30 s) it has a `Retry-After` header (seconds) and `details: { stage, waitedMs, retryAfterSeconds }` (`stage` is `queued` or `generation_queued`; `Retry-After` and `retryAfterSeconds` are the same value, 3 with the default 30 s). When a step stopped before it finished, `details.cause` says why: `step_timeout` (longer than Settings > Load > *Step timeout*) or `provider_timeout` (the model's service stopped it: its own timeout, or it closed the connection) |
+| `MODEL_BACKPRESSURE` | `503` | Timeout, overload, or the vector store cannot be reached (its database is not running, refused the connection, or its address does not resolve). After a queue timeout (a request waited longer than *Longest wait in a queue*, Settings > Load, default 30 s) it has a `Retry-After` header (seconds) and `details: { stage, waitedMs, retryAfterSeconds }` (`stage` is `queued` or `generation_queued`; `Retry-After` and `retryAfterSeconds` are the same value, 3 with the default 30 s). When a step stopped before it finished, `details.cause` says why: `step_timeout` (longer than Settings > Load > *Step timeout*) or `provider_timeout` (the model's service stopped it: its own timeout, or it closed the connection). A vector store that could not be reached carries neither: nothing waited in a queue and no step was cut off, so there is no `Retry-After` and no `details`, and the message names the store rather than the database's own error |
 | `CLIENT_CLOSED_REQUEST` | `499` | The client closed the connection before the answer was ready (a browser, proxy or tunnel gave up), `details.cause: "client_closed"`. Nothing reaches the client; it is what the log and the audit log record, so a slow model behind a proxy with a short timeout is easy to tell from a timeout of RAGStation's own |
 | `EMBEDDING_PROVIDER_NOT_CONFIGURED` | `503` | The collection was indexed with the `openai-compatible` embedding provider, but its embedding service no longer exists |
 | `EMBEDDING_PROVIDER_UNREACHABLE` | `503` | The embedding service could not be reached, or the built-in embedding model could not be downloaded or loaded |
@@ -757,5 +758,5 @@ Example error envelope (`status` is the HTTP status, also inside a stream's `err
 ## Structured Validation Errors
 
 - Error responses may include `requestId`. Preserve and log it.
-- Schema-validation failures commonly include `details.issues`, especially on `INVALID_REQUEST_BODY`.
+- Schema-validation failures commonly include `details.issues`, especially on `INVALID_REQUEST_BODY`. Each issue has a `message` and names the field: `path` (the field path) for request bodies, `key` (the setting) for `PUT /v1/admin/settings` ([admin docs](admin_api_endpoints.md#put-v1adminsettings)). The wording and any other fields may change between releases, so show the message and do not parse it.
 - Query/retrieve failures may also include the effective `embeddingProvider` / `embeddingModel` and (for query) the `chatModel` / `chatServiceId` in `details` for troubleshooting. The chat and embedding API keys are never included.

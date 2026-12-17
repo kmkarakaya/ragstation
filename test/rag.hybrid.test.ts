@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { Document } from "@langchain/core/documents";
-import { Chroma } from "@langchain/community/vectorstores/chroma";
-import { ChromaClient } from "chromadb";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { answerQuestion, retrieveSources, RagQueryError, type KeywordChunkFetcher } from "../src/rag.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 
 // Query embedding is stubbed: these tests never download the built-in model.
 mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
@@ -22,11 +21,11 @@ const CHAT = {
   },
 };
 
-/** A vector hit as Chroma's store returns it: [document, distance]. */
+/** A vector hit as the store returns it: [document, distance]. */
 const hit = (id: string, distance: number, text = `text of ${id}`) =>
   [{ metadata: { documentId: id, chunkIndex: 0, sourcePath: `data/${id}.md` }, pageContent: text }, distance];
 
-/** A chunk of the keyword index and what fetching it from Chroma by id gives. */
+/** A chunk of the keyword index and what fetching it from the store by id gives. */
 const keywordChunk = (id: string, text: string) => ({ id: `${id}:0`, sourcePath: `data/${id}.md`, title: "", text });
 const fetched = (id: string, text: string, distance: number) => new Document({
   id: `${id}:0`,
@@ -34,9 +33,9 @@ const fetched = (id: string, text: string, distance: number) => new Document({
   metadata: { documentId: id, chunkIndex: 0, sourcePath: `data/${id}.md`, __distance: distance },
 });
 
-function mockVector(t: any, hits: unknown[]) {
-  t.mock.method(ChromaClient.prototype, "getCollection", async () => ({ count: async () => hits.length }) as any);
-  t.mock.method(Chroma.prototype, "similaritySearchVectorWithScore", async () => hits as any);
+/** A vector store readable with `hits.length` chunks, whose search returns `hits`. */
+function mockVector(hits: unknown[]) {
+  return fakeVectorStoreAdapter({ count: hits.length, search: hits as any });
 }
 
 function indexWith(chunks: Array<ReturnType<typeof keywordChunk>>): SqliteKeywordIndex {
@@ -58,8 +57,8 @@ function assertKeywordTimings(timings: { queueMs: number; embeddingMs: number; s
 }
 
 describe("hybrid search in retrieveSources", () => {
-  it("fuses the keyword hits with the vector hits, keeps real distances and sets keywordRank", async (t) => {
-    mockVector(t, vectorHits());
+  it("fuses the keyword hits with the vector hits, keeps real distances and sets keywordRank", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT), keywordChunk("a", "alpha overview")]);
     const calls: Array<{ ids: string[]; queryVector: number[]; collectionName: string }> = [];
     const fetchKeywordChunks: KeywordChunkFetcher = async (input) => {
@@ -69,7 +68,7 @@ describe("hybrid search in retrieveSources", () => {
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 1.2 }, k: 4,
-      hybrid: { weight: 5 }, keywordIndex: index, fetchKeywordChunks, audit,
+      hybrid: { weight: 5 }, keywordIndex: index, fetchKeywordChunks, audit, vectorStoreAdapter,
     });
     // The weight 5 puts the keyword-only chunk first; the others keep their vector order.
     assert.deepEqual(result.sources.map((source) => source.documentId), ["d", "a", "b", "c"]);
@@ -83,12 +82,13 @@ describe("hybrid search in retrieveSources", () => {
     assertKeywordTimings(result.timings);
   });
 
-  it("a passage found by both rankings rises above the vector order, with its keywordRank", async (t) => {
-    mockVector(t, vectorHits());
+  it("a passage found by both rankings rises above the vector order, with its keywordRank", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("c", "gamma notes about zx77")]);
     const result = await retrieveSources("zx77", {
       ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("c", "gamma notes", 0.3)],
+      vectorStoreAdapter,
     });
     assert.equal(result.keyword?.weight, 1, "null weight = the default");
     assert.deepEqual(result.sources.map((source) => source.documentId), ["c", "a", "b"]);
@@ -96,13 +96,14 @@ describe("hybrid search in retrieveSources", () => {
     assert.equal(result.sources[0]!.distanceScore, 0.3);
   });
 
-  it("does not query Chroma when every keyword hit is already a vector candidate", async (t) => {
-    mockVector(t, vectorHits());
+  it("does not query the store when every keyword hit is already a vector candidate", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("c", "gamma notes about zx77"), keywordChunk("a", "alpha zx77 overview")]);
     let calls = 0;
     const result = await retrieveSources("zx77", {
       ...base, runtimeConfig: config, k: 3, hybrid: { weight: 5 }, keywordIndex: index,
       fetchKeywordChunks: async () => { calls += 1; return []; },
+      vectorStoreAdapter,
     });
     assert.equal(calls, 0, "the vector search already has these chunks and their distances");
     assert.equal(result.keyword?.applied, true);
@@ -116,8 +117,8 @@ describe("hybrid search in retrieveSources", () => {
     assert.equal(bySource.get("c")!.distanceScore, 0.3);
   });
 
-  it("asks Chroma only for the keyword hits the vector search did not return", async (t) => {
-    mockVector(t, vectorHits());
+  it("asks the store only for the keyword hits the vector search did not return", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("a", "alpha zx77 overview"), keywordChunk("d", ZX_TEXT), keywordChunk("e", "spare zx77 part list")]);
     const asked: string[][] = [];
     const result = await retrieveSources("zx77", {
@@ -126,6 +127,7 @@ describe("hybrid search in retrieveSources", () => {
         asked.push([...input.ids].sort());
         return [fetched("d", ZX_TEXT, 0.8), fetched("e", "spare zx77 part list", 0.7)];
       },
+      vectorStoreAdapter,
     });
     assert.deepEqual(asked, [["d:0", "e:0"]], "a:0 is a vector candidate and is not fetched again");
     assert.equal(result.keyword?.matches, 3);
@@ -136,13 +138,14 @@ describe("hybrid search in retrieveSources", () => {
     assert.equal(bySource.get("e")!.distanceScore, 0.7);
   });
 
-  it("applies the distance threshold to a keyword-only passage and counts it as left out", async (t) => {
-    mockVector(t, vectorHits());
+  it("applies the distance threshold to a keyword-only passage and counts it as left out", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: { ...config, retrievalDistanceThreshold: 0.5 }, k: 3,
       hybrid: { weight: 5 }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("d", ZX_TEXT, 0.9)],
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
     assert.equal(result.thresholdLeftOut, 1, "d is first in fused order, within the first k, and farther than the threshold");
@@ -150,14 +153,15 @@ describe("hybrid search in retrieveSources", () => {
     assert.equal(result.keyword?.matches, 1);
   });
 
-  it("keyword_index_missing: without a table or without an index the vector order stays", async (t) => {
-    mockVector(t, vectorHits());
+  it("keyword_index_missing: without a table or without an index the vector order stays", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const noTable = new SqliteKeywordIndex(":memory:");
     for (const keywordIndex of [noTable, undefined]) {
       const audit: Record<string, unknown> = {};
       const result = await retrieveSources("ZX77", {
         ...base, runtimeConfig: config, k: 3, hybrid: { weight: 2 }, keywordIndex, audit,
         fetchKeywordChunks: async () => { throw new Error("must not be called"); },
+        vectorStoreAdapter,
       });
       assert.deepEqual(result.keyword, { applied: false, reason: "keyword_index_missing", matches: 0, weight: 2 });
       assert.deepEqual(audit.keyword, { applied: false, reason: "keyword_index_missing", matches: 0 });
@@ -167,11 +171,12 @@ describe("hybrid search in retrieveSources", () => {
     }
   });
 
-  it("no_terms: a question without words runs on vectors only", async (t) => {
-    mockVector(t, vectorHits());
+  it("no_terms: a question without words runs on vectors only", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const result = await retrieveSources("?", {
       ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index,
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.keyword, { applied: false, reason: "no_terms", matches: 0, weight: 1 });
     assert.deepEqual(result.sources.map((source) => source.documentId), ["a", "b", "c"]);
@@ -179,13 +184,14 @@ describe("hybrid search in retrieveSources", () => {
   });
 
   it("failed: a keyword search that throws never fails the search", async (t) => {
-    mockVector(t, vectorHits());
+    const vectorStoreAdapter = mockVector(vectorHits());
     t.mock.method(console, "log", () => {});
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index, audit,
       fetchKeywordChunks: async () => { throw new Error("chroma exploded"); },
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.keyword, { applied: false, reason: "failed", matches: 0, weight: 1 });
     assert.deepEqual(audit.keyword, { applied: false, reason: "failed", matches: 0, error: "chroma exploded" });
@@ -193,26 +199,28 @@ describe("hybrid search in retrieveSources", () => {
     assertKeywordTimings(result.timings);
   });
 
-  it("a client abort during the keyword search still aborts the request", async (t) => {
-    mockVector(t, vectorHits());
+  it("a client abort during the keyword search still aborts the request", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const client = new AbortController();
     await assert.rejects(
       retrieveSources("ZX77", {
         ...base, runtimeConfig: config, k: 3, hybrid: { weight: null }, keywordIndex: index, abortSignal: client.signal,
         fetchKeywordChunks: async () => { client.abort(); throw new Error("aborted"); },
+        vectorStoreAdapter,
       }),
       (error) => error instanceof RagQueryError && error.code === "CLIENT_CLOSED_REQUEST",
     );
   });
 
-  it("without hybrid there is no keyword field and no keyword search, even with an index", async (t) => {
-    mockVector(t, vectorHits());
+  it("without hybrid there is no keyword field and no keyword search, even with an index", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith([keywordChunk("d", ZX_TEXT)]);
     const audit: Record<string, unknown> = {};
     const result = await retrieveSources("ZX77", {
       ...base, runtimeConfig: config, k: 3, keywordIndex: index, audit,
       fetchKeywordChunks: async () => { throw new Error("must not be called"); },
+      vectorStoreAdapter,
     });
     assert.equal("keyword" in result, false);
     assert.equal("keyword" in audit, false);
@@ -220,13 +228,14 @@ describe("hybrid search in retrieveSources", () => {
     assert.equal(result.sources.some((source) => "keywordRank" in source), false);
   });
 
-  it("asks the keyword index for as many candidates as the vector search", async (t) => {
-    mockVector(t, vectorHits());
+  it("asks the keyword index for as many candidates as the vector search", async () => {
+    const vectorStoreAdapter = mockVector(vectorHits());
     const index = indexWith(Array.from({ length: 40 }, (_unused, n) => keywordChunk(`k${n}`, "shared term here")));
     let asked = 0;
     await retrieveSources("shared", {
       ...base, runtimeConfig: config, k: 5, hybrid: { weight: null }, keywordIndex: index,
       fetchKeywordChunks: async (input) => { asked = input.ids.length; return []; },
+      vectorStoreAdapter,
     });
     assert.equal(asked, 15, "three times k");
   });
@@ -234,12 +243,13 @@ describe("hybrid search in retrieveSources", () => {
 
 describe("hybrid search in answerQuestion", () => {
   it("passes keyword through to the answer, and the chat model never sees it", async (t) => {
-    mockVector(t, [hit("a", 0.1, "alpha overview")]);
+    const vectorStoreAdapter = mockVector([hit("a", 0.1, "alpha overview")]);
     const invoke = t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
     const index = indexWith([keywordChunk("a", "alpha overview"), keywordChunk("d", ZX_TEXT)]);
     const result = await answerQuestion("ZX77", {
       ...base, ...CHAT, runtimeConfig: config, hybrid: { weight: 2 }, keywordIndex: index,
       fetchKeywordChunks: async () => [fetched("d", ZX_TEXT, 0.9)],
+      vectorStoreAdapter,
     });
     assert.deepEqual(result.keyword, { applied: true, matches: 1, weight: 2 });
     assertKeywordTimings(result.timings!);
@@ -252,9 +262,9 @@ describe("hybrid search in answerQuestion", () => {
   });
 
   it("has no keyword field for a collection without hybrid search", async (t) => {
-    mockVector(t, [hit("a", 0.1, "alpha overview")]);
+    const vectorStoreAdapter = mockVector([hit("a", 0.1, "alpha overview")]);
     t.mock.method(ChatOpenAICompletions.prototype, "invoke", async () => ({ content: "An answer." }) as any);
-    const result = await answerQuestion("alpha", { ...base, ...CHAT, runtimeConfig: config });
+    const result = await answerQuestion("alpha", { ...base, ...CHAT, runtimeConfig: config, vectorStoreAdapter });
     assert.equal("keyword" in result, false);
     assert.equal("keywordSearchMs" in result.timings!, false);
   });

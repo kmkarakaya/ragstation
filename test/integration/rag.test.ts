@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import { retrieveSources, RagQueryError, checkChromaHealth } from "../../src/rag.js";
 import { config } from "../../src/config.js";
 import { defaultEmbeddingTarget } from "../../src/embeddings/index.js";
-import { createPhysicalChromaCollection, deletePhysicalChromaCollection } from "../../src/collections/chromaCollections.js";
 import { randomUUID } from "node:crypto";
 
 describe("rag core", () => {
