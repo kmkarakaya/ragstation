@@ -6,11 +6,11 @@ An item here says what we want, not how it will be built. Before you write code 
 
 ## In progress
 
-Contributors have opened pull requests for these; they are being reviewed.
+Contributors have opened pull requests for these; they are being reviewed. An item whose pull requests are all merged says **shipped**, and what it changed for users is in [CHANGELOG.md](../CHANGELOG.md).
 
 - **EPUB e-books.** Index `.epub` files chapter by chapter in reading order, with the headings as `section`, like DOCX and HTML ([#1](https://github.com/kmkarakaya/ragstation/issues/1), pull request [#18](https://github.com/kmkarakaya/ragstation/pull/18)).
 - **Upload progress.** In the Documents tab, one progress bar for the whole upload and one per file, with each file's result (done, or why it was refused) ([#2](https://github.com/kmkarakaya/ragstation/issues/2), pull request [#19](https://github.com/kmkarakaya/ragstation/pull/19)).
-- **More vector databases.** Chroma stays the default; a server will be able to use pgvector, Qdrant or Weaviate instead, in that order, one database per pull request. Each is reached through LangChain's own package for it. One database per server, chosen in `.env`; changing it means re-indexing the collections, and `docker compose up -d` keeps starting Chroma with the sample collection. **pgvector, Qdrant and Weaviate are done** (`RAG_VECTOR_STORE=pgvector|qdrant|weaviate`, [configuration.md](./configuration.md#the-vector-database)): the place that chooses the adapter, the index snapshot that records the database and the adapter's `close()` came with pgvector ([architecture.md](./architecture.md#vector-store-adapter)). Databases without a standalone LangChain JS package (Milvus, LanceDB and others) are not planned.
+- **More vector databases — shipped** (pull requests [#62](https://github.com/kmkarakaya/ragstation/pull/62), [#63](https://github.com/kmkarakaya/ragstation/pull/63) and [#64](https://github.com/kmkarakaya/ragstation/pull/64), nothing open). A server can keep its vectors in PostgreSQL with pgvector, in Qdrant or in Weaviate instead of Chroma, which stays the default and the one `docker compose up -d` starts. One database per server, chosen in `.env` (`RAG_VECTOR_STORE=pgvector|qdrant|weaviate` with the address of that database); changing it means re-indexing the collections. Each is reached through LangChain's own package for it ([configuration.md](./configuration.md#the-vector-database), [architecture.md](./architecture.md#vector-store-adapter)). Databases without a standalone LangChain JS package (Milvus, LanceDB and others) are not planned.
 
 ## Next
 
