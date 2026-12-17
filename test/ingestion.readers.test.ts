@@ -41,6 +41,11 @@ async function writeTemp(name: string, content: Buffer | string): Promise<string
  * Writes `declared` as the uncompressed size one entry claims in the zip's central directory, which is what the
  * archive limits read (readers/zipFile.ts). A zip bomb is a small file that claims a huge expansion, so the tests
  * make one the same way: the record is edited after the archive is written.
+ *
+ * The write covers the 4-byte size field at offset 24 and nothing else. The next four bytes are the entry's name
+ * length and extra-field length: writing across them leaves the record claiming a name of zero characters, and
+ * every central directory record after this one is then lost, so the patched archive holds fewer entries than the
+ * test believes and a test about the other entries would pass for the wrong reason.
  */
 async function declareUncompressedSize(filePath: string, entryName: string, declared: number): Promise<void> {
   const bytes = Buffer.from(await fs.readFile(filePath));
@@ -49,7 +54,7 @@ async function declareUncompressedSize(filePath: string, entryName: string, decl
   while (record >= 0) {
     const nameLength = bytes.readUInt16LE(record + 28);
     if (bytes.subarray(record + 46, record + 46 + nameLength).toString("utf8") === entryName) {
-      bytes.writeBigUInt64LE(BigInt(declared), record + 24);
+      bytes.writeUInt32LE(declared, record + 24);
       await fs.writeFile(filePath, bytes);
       return;
     }
@@ -569,6 +574,35 @@ describe("archive limits", () => {
       () => load(filePath),
       new RegExp(`more than ${ZIP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)} MB`),
     );
+  });
+
+  // The fixture patches the central directory of a real archive, so it must leave the rest of that archive alone:
+  // an entry lost by the patch would make every test below it pass for a reason it does not say.
+  it("leaves every other entry of the archive in place when one declared size is patched", async () => {
+    const filePath = await writePptx("patched.pptx", [slideXml("Targets", "Renewals exceed 91 percent.")], [
+      { name: "ppt/media/video1.mp4", data: Buffer.alloc(64, 7) },
+      { name: "ppt/media/video2.mp4", data: Buffer.alloc(64, 8) },
+      { name: "docProps/thumbnail.jpeg", data: Buffer.alloc(64, 9) },
+    ]);
+    await declareUncompressedSize(filePath, "ppt/media/video1.mp4", ZIP_MAX_UNCOMPRESSED_BYTES + 1);
+    const archive = await loadZipFile(filePath);
+    const entries = Object.entries(archive.zip.files).filter(([, entry]) => !entry.dir).map(([name]) => name).sort();
+    assert.deepEqual(entries, [
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "docProps/thumbnail.jpeg",
+      "ppt/_rels/presentation.xml.rels",
+      "ppt/media/video1.mp4",
+      "ppt/media/video2.mp4",
+      "ppt/presentation.xml",
+      "ppt/slides/slide1.xml",
+    ]);
+    // The record after the patched one still holds the bytes written into it, and its size is the one JSZip reads.
+    const video2 = archive.zip.file("ppt/media/video2.mp4");
+    assert.ok(video2, "the entry after the patched one is still there");
+    assert.ok((await video2.async("nodebuffer")).equals(Buffer.alloc(64, 8)), "its bytes are the ones the archive was written with");
+    assert.equal((video2 as unknown as { _data: { uncompressedSize: number } })._data.uncompressedSize, 64);
+    assert.match((await archive.readText("ppt/slides/slide1.xml"))!, /Renewals exceed 91 percent/);
   });
 
   it("refuses an entry whose size JSZip does not report, instead of counting it as nothing", async () => {
