@@ -91,12 +91,12 @@ async function chapterPaths(archive: ZipArchive): Promise<string[]> {
 /**
  * The resources `META-INF/encryption.xml` names, as zip entry names; empty for a book that declares no encryption.
  *
- * The DRM schemes used for e-books (Adobe ADEPT, Readium LCP, Apple) all follow the OCF rule — "OCF encryption
- * supports only the encryption of entire files within the container, not parts of files", and the ciphertext
- * replaces the resource in the zip — so the entries themselves are readable and only their bytes are not. Each
- * protected resource has an `EncryptedData` naming it in `CipherData/CipherReference/@URI`. An entry whose
- * algorithm is the font obfuscation is left out: it rewrites a font's first 1040 bytes and keeps the rest, and a
- * font is not a chapter.
+ * The rule this keys on is the container's, not a vendor's: OCF encrypts whole files and the ciphertext replaces
+ * the resource in the zip ("OCF encryption supports only the encryption of entire files within the container, not
+ * parts of files", EPUB 3.3 §4.2.6.3.2), so the entries themselves are readable and only their bytes are not.
+ * Readium LCP is one scheme that writes it this way. Each protected resource has an `EncryptedData` naming it in
+ * `CipherData/CipherReference/@URI`. An entry whose algorithm is the font obfuscation is left out: it rewrites a
+ * font's first 1040 bytes and keeps the rest, and a font is not a chapter.
  */
 async function encryptedResourcePaths(archive: ZipArchive): Promise<Set<string>> {
   const xml = await archive.readText("META-INF/encryption.xml");

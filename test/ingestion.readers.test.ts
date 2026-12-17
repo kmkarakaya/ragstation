@@ -357,8 +357,9 @@ describe("EPUB", () => {
 
 /**
  * A book a DRM scheme stores: the entry holds AES-256-CBC ciphertext of the chapter (stored, not deflated, as the
- * OCF spec advises) and `META-INF/encryption.xml` names it, the way LCP, Adobe and Apple write it. `references`
- * overrides the `CipherReference` when a test needs another shape of the same entry.
+ * OCF spec advises) and `META-INF/encryption.xml` names it, the shape EPUB 3.3 §4.2.6.3.2 requires of an encrypted
+ * resource and Readium LCP follows. `references` overrides the `CipherReference` when a test needs another shape
+ * of the same entry.
  */
 async function writeProtectedEpub(
   name: string,
