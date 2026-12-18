@@ -234,6 +234,16 @@ function renderConfigurationCard(ready) {
     const embedding = ready?.embeddingProvider ? `${ready.embeddingProvider} / ${ready.embeddingModel ?? "-"}` : "-";
     list.appendChild(keyValueRow("Embedding for new collections", embedding));
     list.appendChild(keyValueRow("Vector store", ready?.vectorStoreUrl ?? "-"));
+    // Only while the server switches databases (RAG_VECTOR_STORE_PREVIOUS); the address never carries a password.
+    const previous = ready?.dependencies?.previousVectorStore;
+    if (previous) {
+        const remaining = Number.isFinite(previous.collectionsRemaining)
+            ? (previous.collectionsRemaining === 0
+                ? "no collection reads it any more; remove RAG_VECTOR_STORE_PREVIOUS from .env and restart"
+                : `${formatCount(previous.collectionsRemaining)} collection(s) still searched there until re-indexed`)
+            : "collections not yet re-indexed are searched there";
+        list.appendChild(keyValueRow("Previous vector store", `${previous.type} at ${previous.url ?? "-"}: ${remaining}`));
+    }
     list.appendChild(keyValueRow("Port", ready?.port ?? "-"));
     card.appendChild(list);
     return card;

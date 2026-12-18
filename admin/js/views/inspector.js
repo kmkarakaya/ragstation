@@ -133,6 +133,11 @@ export function renderCollectionIndexStateBanner() {
     } else if (indexState.status === "no_active_index") {
         title = "Not indexed yet";
         summary = indexState.note || "Nothing can be searched until the collection is indexed. Add documents, then re-index.";
+    } else if (indexState.readsPreviousVectorStore === true) {
+        // The server is switching vector databases: searches still work, from the previous one.
+        title = "Moving to the new vector database";
+        tone = "info";
+        summary = indexState.note || "Searches read this collection in the previous vector database until it is re-indexed into the new one.";
     } else if (indexState.reindexRequired) {
         title = "Re-index needed";
         summary = indexState.note || "The saved settings or documents changed since the last index. Searches use the previous index until you re-index.";

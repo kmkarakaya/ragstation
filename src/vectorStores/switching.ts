@@ -58,6 +58,15 @@ export function previousAdapterOf(adapter: VectorStoreAdapter | undefined): Vect
   return adapter && isSwitchingAdapter(adapter) ? adapter.previous : null;
 }
 
+/**
+ * The database an existing index is read from: the previous one when a switching adapter holds it there, else the
+ * adapter's own. Undefined without a name.
+ */
+export function activeIndexVectorStoreOf(adapter: VectorStoreAdapter, name: string | null | undefined): string | undefined {
+  if (!name) return undefined;
+  return isSwitchingAdapter(adapter) && adapter.holdsPrevious(name) ? adapter.previous.type : adapter.type;
+}
+
 function isSwitchingAdapter(adapter: VectorStoreAdapter): adapter is SwitchingVectorStoreAdapter {
   return typeof (adapter as Partial<SwitchingVectorStoreAdapter>).holdsPrevious === "function"
     && (adapter as Partial<SwitchingVectorStoreAdapter>).previous !== undefined;

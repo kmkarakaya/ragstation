@@ -20,6 +20,8 @@ describe(`switching from chroma to ${runtimeConfig.vectorStore}`, { skip }, () =
   const suffix = randomBytes(4).toString("hex");
   const oldName = `rag_default_switch-old-${suffix}`;
   const newName = `rag_default_switch-new-${suffix}`;
+  const copyFrom = `rag_default_switch-copyfrom-${suffix}`;
+  const copyTo = `rag_default_switch-copyto-${suffix}`;
   const embeddings = {
     embedDocuments: async (texts: string[]) => texts.map(() => [1, 0, 0]),
     embedQuery: async () => [1, 0, 0],
@@ -28,6 +30,8 @@ describe(`switching from chroma to ${runtimeConfig.vectorStore}`, { skip }, () =
   after(async () => {
     await previous.deleteCollection({ name: oldName }).catch(() => {});
     await current.deleteCollection({ name: newName }).catch(() => {});
+    await previous.deleteCollection({ name: copyFrom }).catch(() => {});
+    await current.deleteCollection({ name: copyTo }).catch(() => {});
     await current.close?.();
   });
 
@@ -64,5 +68,36 @@ describe(`switching from chroma to ${runtimeConfig.vectorStore}`, { skip }, () =
     // A retired old index is dropped in Chroma.
     await adapter.deleteCollection({ name: oldName });
     await assert.rejects(previous.assertReadable({ name: oldName }));
+  });
+
+  it("copies an index's texts, metadata and vectors from Chroma as an incremental re-index does", async () => {
+    await previous.createCollection({ name: copyFrom, distanceMetric: "cosine" });
+    await previous.vectorStore(copyFrom, embeddings).addVectors(
+      [[0.6, 0.8, 0]],
+      [new Document({ pageContent: "page two of the report", metadata: { sourcePath: "report.pdf", chunkIndex: 0, pageNumber: 2, loc: { lines: { from: 3, to: 9 } } } })],
+      { ids: ["report.pdf:0"] },
+    );
+    const adapter = createSwitchingVectorStoreAdapter({ current, previous, previousNames: [copyFrom] });
+    const reader = adapter.openIndexReader(copyFrom);
+    const listed = await reader.listChunks();
+    assert.deepEqual(listed.map((chunk) => chunk.id), ["report.pdf:0"]);
+    const stored = await reader.getChunks(["report.pdf:0"]);
+    const chunk = stored.get("report.pdf:0");
+    assert.equal(chunk?.document, "page two of the report");
+    assert.ok(chunk?.embedding);
+
+    await adapter.createCollection({ name: copyTo, distanceMetric: "cosine" });
+    await adapter.vectorStore(copyTo, embeddings).addVectors(
+      [chunk!.embedding!],
+      [new Document({ pageContent: chunk!.document!, metadata: listed[0]!.metadata })],
+      { ids: ["report.pdf:0"] },
+    );
+    const [found] = await current.vectorStore(copyTo, embeddings).similaritySearchVectorWithScore([0.6, 0.8, 0], 1);
+    assert.equal(found?.[0].pageContent, "page two of the report");
+    assert.equal(found?.[0].metadata.pageNumber, 2);
+    assert.equal(found?.[0].metadata.sourcePath, "report.pdf");
+    assert.ok(Math.abs(found![1]) < 1e-4, `the copied vector is the stored one (distance ${found![1]})`);
+    const reread = await current.openIndexReader(copyTo).getChunks(["report.pdf:0"]);
+    assert.deepEqual(reread.get("report.pdf:0")?.embedding?.map((value) => Number(value.toFixed(5))), chunk!.embedding!.map((value) => Number(value.toFixed(5))));
   });
 });
