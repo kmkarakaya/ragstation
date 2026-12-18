@@ -19,6 +19,7 @@ import type { DistanceMetric } from "../config.js";
 import { hashSourceFile } from "../ingestion/pipeline.js";
 import { chunkTitle, INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../ingestion/chunking.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
+import type { OcrNeed } from "../ingestion/ocrNeed.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint, type ReusableFile } from "./incremental.js";
 import type { ResolvedConfig } from "../config.js";
 import { connectionForTarget, documentCallsAtOnce, documentEmbeddingBatchSize, embedTitledDocumentBatch, getEmbeddings, type EmbeddingTarget } from "../embeddings/index.js";
@@ -129,6 +130,17 @@ export async function buildPhysicalCollection(input: {
    * fingerprint lets the folder check tell later whether files changed, the list shows what a job changed.
    */
   onSourceSnapshot?: (snapshot: { fingerprint: string; files: SourceFileStamp[] }) => Promise<void> | void;
+  /**
+   * What this build learned about whether each file it read needs OCR (src/ingestion/ocrNeed.ts), for the job to
+   * keep. Files it copied from the active index are not in it: they kept the answer they were read with.
+   */
+  onOcrNeeds?: (needs: Array<{ filePath: string; ocrNeed: OcrNeed }>) => Promise<void> | void;
+  /**
+   * What the collection's previous index knows about each file's OCR, by absolute path (`false` = the file gives
+   * text without OCR). Only used when the build's OCR settings differ from that index's: then those files alone
+   * are read again and the others are copied. A file missing here, or held `true`, is read again.
+   */
+  knownOcrNeeds?: Map<string, boolean>;
   deps?: {
     analyzeIndexingSource?: typeof analyzeIndexingSource;
     /** Replaces collection creation (tests); defaults to the adapter. */
@@ -294,17 +306,36 @@ export async function buildPhysicalCollection(input: {
         activeIndex = null;
       }
     }
+    // OCR settings changed and the job is incremental: only the files that need OCR are read again; the others
+    // give the same text with or without OCR, so their chunks are still worth copying. A file whose OCR is not
+    // known (never read, or read in a version that did not say) is read again: it is the safe side.
+    let ocrReRead = 0;
+    if (decision.mode === "incremental" && decision.ocrChanged) {
+      for (const filePath of [...reusableFiles.keys()]) {
+        if (input.knownOcrNeeds?.get(filePath) === false) continue;
+        reusableFiles.delete(filePath);
+        ocrReRead += 1;
+      }
+      if (ocrReRead > 0) {
+        log(`OCR settings changed: ${ocrReRead} file(s) that need OCR are read again, ${reusableFiles.size} copied from the active index.`);
+      }
+    }
     await input.onPlan?.({ mode: decision.mode, fullReason: decision.fullReason });
     await onEvent?.({
       status: "running",
       stage: "loading_source",
       code: "INDEX_MODE_SELECTED",
       message: decision.mode === "incremental"
-        ? "Incremental re-index: unchanged files are copied from the active index."
+        ? (decision.ocrChanged
+          ? (ocrReRead > 0
+            ? `Incremental re-index: the OCR settings changed, so ${ocrReRead} file(s) that need OCR are read again and ${reusableFiles.size} are copied from the active index.`
+            : "Incremental re-index: the OCR settings changed, so the files that need OCR are read again; the others are copied from the active index.")
+          : "Incremental re-index: unchanged files are copied from the active index.")
         : `Full re-index (${decision.fullReason}).`,
       details: {
         mode: decision.mode,
         fullReason: decision.fullReason,
+        ...(decision.ocrChanged ? { ocrChanged: true } : {}),
         ...(decision.mode === "incremental" ? { indexedFileCountInActiveIndex: reusableFiles.size } : {}),
       },
       progress: {
@@ -372,6 +403,13 @@ export async function buildPhysicalCollection(input: {
       }
       throw error;
     });
+    // What this build learned about each file's OCR, kept by the job for the documents API and the next re-index.
+    // Files copied from the active index were not read and are not in it.
+    const readOcrNeeds = (analysis.sourceFiles ?? [])
+      .filter((file): file is typeof file & { ocrNeed: OcrNeed } => file.ocrNeed !== undefined)
+      .map((file) => ({ filePath: file.path, ocrNeed: file.ocrNeed }));
+    if (readOcrNeeds.length > 0) await input.onOcrNeeds?.(readOcrNeeds);
+
     // Files that need attention, each its own event (at most MAX_FILE_EVENTS; the counts below include all).
     let fileEvents = 0;
     for (const skipped of analysis.unsupportedFiles ?? []) {

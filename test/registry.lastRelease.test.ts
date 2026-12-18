@@ -57,6 +57,15 @@ function addRemovedCollectionColumns(db: Database.Database): void {
   db.exec("ALTER TABLE collections_last_release RENAME TO collections");
 }
 
+function tableExists(dbPath: string, table: string): boolean {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) !== undefined;
+  } finally {
+    db.close();
+  }
+}
+
 function columnsOf(dbPath: string, table: string): string[] {
   const db = new Database(dbPath, { readonly: true });
   try {
@@ -97,8 +106,11 @@ describe("a registry created by the last release", () => {
     // The last release had no index on the audit log's key column (an indexed column cannot be dropped).
     old.exec("DROP INDEX IF EXISTS idx_operational_logs_access_key_desc");
     for (const [table, column] of ADDED_COLUMNS) old.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+    // Nor did it know per document whether it needs OCR.
+    old.exec("DROP TABLE IF EXISTS collection_documents");
     addRemovedCollectionColumns(old);
     old.close();
+    assert.equal(tableExists(dbPath, "collection_documents"), false);
     for (const [table, column] of ADDED_COLUMNS) assert.equal(columnsOf(dbPath, table).includes(column), false);
     for (const column of REMOVED_COLLECTION_COLUMNS) assert.ok(columnsOf(dbPath, "collections").includes(column), column);
 
@@ -107,6 +119,19 @@ describe("a registry created by the last release", () => {
       for (const [table, column] of ADDED_COLUMNS) assert.ok(columnsOf(dbPath, table).includes(column), `${table}.${column}`);
       // The folder columns are gone, so new collections (which never name a folder) can be inserted.
       for (const column of REMOVED_COLLECTION_COLUMNS) assert.equal(columnsOf(dbPath, "collections").includes(column), false, column);
+      // The table this version added is there for the old registry too, and usable at once.
+      assert.ok(tableExists(dbPath, "collection_documents"));
+      assert.deepEqual(await registry.listDocumentOcrNeeds(context, serverCollection.id), []);
+      await registry.recordDocumentOcrNeeds({
+        tenantId: context.tenantId,
+        collectionId: serverCollection.id,
+        files: [{ fileName: "scan.pdf", needed: true, reason: "scanned_pages", sizeBytes: 10, modifiedAt: "2026-12-18T00:00:00.000Z" }],
+      });
+      assert.deepEqual(await registry.listDocumentOcrNeeds(context, serverCollection.id), [
+        { fileName: "scan.pdf", needed: true, reason: "scanned_pages", sizeBytes: 10, modifiedAt: "2026-12-18T00:00:00.000Z" },
+      ]);
+      await registry.removeDocumentOcrNeeds({ tenantId: context.tenantId, collectionId: serverCollection.id, fileNames: ["scan.pdf"] });
+      assert.deepEqual(await registry.listDocumentOcrNeeds(context, serverCollection.id), []);
 
       const migrated = await registry.getVisibleCollection(context, serverCollection.id);
       // No service is made up for it: it reports that its embedding service is missing until one is chosen.

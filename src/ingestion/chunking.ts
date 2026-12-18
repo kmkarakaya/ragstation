@@ -81,6 +81,23 @@ export function indexFormatFingerprint(options: { ocr?: boolean } = {}): string 
     : fingerprint;
 }
 
+/**
+ * The OCR part of a fingerprint: the three tesseract entries indexFormatFingerprint({ ocr: true }) appends, at the
+ * end and in this order. Anything after them is not part of it.
+ */
+const OCR_FINGERPRINT_PART = /;tesseract\.js@[^;]*;tesseract\.js-core@[^;]*;tessdata@[^;]*$/;
+
+/**
+ * A fingerprint with its OCR part taken off, for comparing two indexes built with OCR on and off (the incremental
+ * re-index does that when only the OCR settings changed: the tesseract versions shape nothing a copied chunk has).
+ * A fingerprint that ends with something else (an upgraded reader behind the OCR part) is left as it is, so it does
+ * not compare equal to another one. Undefined stays undefined, so a snapshot without a fingerprint is still
+ * rebuilt fully.
+ */
+export function fingerprintWithoutOcrPart(fingerprint: string | undefined): string | undefined {
+  return fingerprint === undefined ? undefined : fingerprint.replace(OCR_FINGERPRINT_PART, "");
+}
+
 export type ChunkingOptions = { chunkSize: number; chunkOverlap: number };
 
 /** Document metadata that only guides chunking; chunks do not keep it. */

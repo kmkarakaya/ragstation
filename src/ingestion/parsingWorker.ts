@@ -32,7 +32,13 @@ port.on("message", async (request: ParsingRequest) => {
       activeLoads.set(request.id, controller);
       try {
         const loaded = await loadFileDocuments(request.file, controller.signal);
-        port.postMessage({ type: "documents", id: request.id, documents: loaded.documents.map(toPlain), warnings: loaded.warnings } satisfies ParsingResponse);
+        port.postMessage({
+          type: "documents",
+          id: request.id,
+          documents: loaded.documents.map(toPlain),
+          warnings: loaded.warnings,
+          ...(loaded.ocrNeed ? { ocrNeed: loaded.ocrNeed } : {}),
+        } satisfies ParsingResponse);
       } finally {
         activeLoads.delete(request.id);
       }

@@ -422,6 +422,75 @@ describe("OCR ingestion", () => {
     assert.match(loaded.warnings[0]?.message ?? "", /Turn on OCR/);
   });
 
+  it("says whether each file needs OCR, with OCR on and with it off", async () => {
+    const textPdf = path.join(dir, "text.pdf");
+    // Both pages carry more text than PDF_OCR_TEXT_THRESHOLD_CHARS, so neither is a scan.
+    await fs.writeFile(textPdf, multiPagePdf([
+      "A page with a long enough text layer to be read as it is.",
+      "Another page here, also with a text layer of its own.",
+    ]));
+    const notes = path.join(dir, "notes.md");
+    await fs.writeFile(notes, "# Notes\nTyped text of its own.\n");
+    // The engine is hooked so no page is really rendered and no language data is downloaded.
+    const hooked = { renderPage: async () => new Uint8Array([1]), recognizePage: async () => ({ text: "recognized", confidence: 90 }) };
+    const cases: Array<[filePath: string, expected: unknown, withOcr: boolean]> = [
+      // A PDF whose pages all have a text layer never needs OCR.
+      [textPdf, { needed: false, reason: "has_text" }, false],
+      [textPdf, { needed: false, reason: "has_text" }, true],
+      // A PDF with a page without a text layer needs OCR, whether or not this read OCRs it.
+      [mixedPdf, { needed: true, reason: "scanned_pages" }, false],
+      [mixedPdf, { needed: true, reason: "scanned_pages" }, true],
+      // A format OCR does not apply to never needs it.
+      [notes, { needed: false, reason: "has_text" }, false],
+      [notes, { needed: false, reason: "has_text" }, true],
+    ];
+    for (const [filePath, expected, withOcr] of cases) {
+      const extension = path.extname(filePath);
+      const format = fileFormatFor(extension)!;
+      // With OCR off the file goes through the pipeline (an image is not read at all there); with it on through
+      // the reader itself, so the PDF's OCR stays hooked.
+      const result = withOcr && extension === ".pdf"
+        ? await readPdf(filePath, { ocr: ocr(), ...hooked })
+        : await loadFileDocuments({ filePath, extension, sourceType: format.sourceType, ...(withOcr ? { ocr: ocr() } : {}) });
+      assert.deepEqual(result.ocrNeed, expected, `${path.basename(filePath)} with OCR ${withOcr ? "on" : "off"}`);
+    }
+
+    // An image needs OCR whatever the setting: with OCR off the pipeline says so from the file type, without
+    // reading it; with OCR on the reader says it, even when the OCR of that file produced no text at all.
+    const scan = path.join(dir, "scan.png");
+    assert.deepEqual(
+      (await loadFileDocuments({ filePath: scan, extension: ".png", sourceType: "image" })).ocrNeed,
+      { needed: true, reason: "image_file" },
+      "OCR off",
+    );
+    assert.deepEqual(
+      (await readImage(scan, { ocr: ocr(), recognizeImage: async () => ({ text: "text in the image", confidence: 88 }) })).ocrNeed,
+      { needed: true, reason: "image_file" },
+      "OCR on",
+    );
+    assert.deepEqual(
+      (await readImage(scan, { ocr: ocr(), recognizeImage: async () => { throw new Error("engine stopped"); } })).ocrNeed,
+      { needed: true, reason: "image_file" },
+      "a failed OCR does not make the file searchable",
+    );
+  });
+
+  it("reports the need of every file of a source, including the one it does not read", async () => {
+    const source = path.join(dir, "source-needs");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "notes.md"), "# Notes\nTyped text.\n");
+    await fs.writeFile(path.join(source, "photo.png"), pngHeader(800, 600));
+    const analysis = await analyzeIndexingSource({ sourcePath: source });
+    assert.deepEqual(
+      analysis.sourceFiles.map((file) => [path.basename(file.path), file.ocrNeed]),
+      [
+        ["notes.md", { needed: false, reason: "has_text" }],
+        ["photo.png", { needed: true, reason: "image_file" }],
+      ],
+      "the image is known by its type even though OCR is off and it was not read",
+    );
+  });
+
   it("puts the OCR engine and language data in the fingerprint only while OCR is on", () => {
     const off = indexFormatFingerprint();
     const on = indexFormatFingerprint({ ocr: true });

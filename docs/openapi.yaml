@@ -3793,7 +3793,8 @@ components:
           type: boolean
           description: >-
             Whether scanned PDF pages and image files were OCR'd for this index. A change makes indexState
-            reindex_required and the next re-index rebuilds everything (fullReason ocr_changed).
+            reindex_required; the next re-index stays incremental and reads only the files that need OCR (the
+            documents API's `ocrNeed`), copying the chunks of the files whose text OCR does not touch.
         ocrLanguages:
           type: [array, "null"]
           items:
@@ -4772,7 +4773,7 @@ components:
           type: boolean
           description: >-
             OCR scanned PDF pages and PNG/JPEG image files at indexing time. Create: omitted = false. Reindex-bound;
-            changing it makes the next re-index rebuild everything (fullReason ocr_changed).
+            changing it re-reads the files that need OCR at the next (incremental) re-index.
         ocrLanguages:
           type: [array, "null"]
           minItems: 1
@@ -4897,7 +4898,7 @@ components:
           type: boolean
           description: >-
             OCR scanned PDF pages and PNG/JPEG image files at indexing time. Omitted leaves it unchanged.
-            Reindex-bound; changing it makes the next re-index rebuild everything (fullReason ocr_changed).
+            Reindex-bound; changing it re-reads the files that need OCR at the next (incremental) re-index.
         ocrLanguages:
           type: [array, "null"]
           minItems: 1
@@ -6357,7 +6358,7 @@ components:
             type: string
     CollectionFile:
       type: object
-      required: [name, sizeBytes, modifiedAt, supported]
+      required: [name, sizeBytes, modifiedAt, supported, ocrNeed]
       properties:
         name:
           type: string
@@ -6370,6 +6371,18 @@ components:
         supported:
           type: boolean
           description: Whether the indexer reads this file type
+        ocrNeed:
+          type: [string, "null"]
+          nullable: true
+          enum: [image_file, scanned_pages, has_text, null]
+          description: >-
+            Whether the file needs OCR to be searchable, and why: "image_file" (a PNG/JPEG: pixels are text only
+            through OCR), "scanned_pages" (a PDF with at least one page without a usable text layer), "has_text"
+            (read, and nothing in it needs OCR), or null when RAGStation has not read this file, or has not read it
+            in this form (never indexed, changed since). It is what an index job learned when it read the file, and
+            what the file type says for an image; a file the index copied was not read again and keeps the answer it
+            was given the first time. The admin panel marks the files with "image_file" or "scanned_pages" while the
+            collection's OCR is off.
     CollectionFilesResponse:
       type: object
       required: [collectionId, sourceFolder, writable, files, fileCount, totalBytes]
@@ -6591,7 +6604,11 @@ components:
             - active_index_unreadable
             - active_index_incomplete
             - null
-          description: Why the job rebuilds everything (mode "full"); null for incremental jobs and before the decision.
+          description: >-
+            Why the job rebuilds everything (mode "full"); null for incremental jobs and before the decision.
+            "ocr_changed" is no longer given: a change of the OCR settings no longer rebuilds everything, the next
+            incremental re-index reads only the files that need OCR. It stays in this list because jobs recorded by
+            earlier versions carry it.
         reusedFileCount:
           type: [integer, "null"]
           description: Files copied unchanged from the active index (0 for full jobs); null until the source was read.

@@ -158,6 +158,46 @@ describe("collection files API", () => {
     assert.deepEqual(await readdir(folder), ["guide.md"]);
   });
 
+  it("says for each document whether it needs OCR, and stops saying it for a file it has not read", async () => {
+    await start();
+    const context = { tenantId: "default", userId: "local-dev", requestId: "r" };
+    const id = await createCollection();
+    const folder = path.join(projectRoot, "data", "collections", id);
+    const stampOf = async (name: string) => {
+      const stats = await stat(path.join(folder, name));
+      return { sizeBytes: stats.size, modifiedAt: stats.mtime.toISOString() };
+    };
+
+    await upload(id, [{ name: "notes.txt", content: "Typed text." }, { name: "photo.png", content: "pixels" }]);
+    const ocrNeedOf = (body: any, name: string) => body.files.find((file: any) => file.name === name)?.ocrNeed;
+    assert.equal(ocrNeedOf(await listFiles(id), "photo.png"), "image_file", "an uploaded image needs OCR from its type alone");
+    assert.equal(ocrNeedOf(await listFiles(id), "notes.txt"), null, "a text file is only known once something read it");
+
+    // What an index job learned about each file (here written the way the job writes it).
+    await registry.recordDocumentOcrNeeds({
+      tenantId: context.tenantId,
+      collectionId: id,
+      files: [
+        { fileName: "notes.txt", needed: false, reason: "has_text", ...(await stampOf("notes.txt")) },
+        { fileName: "photo.png", needed: true, reason: "image_file", ...(await stampOf("photo.png")) },
+      ],
+    });
+    const known = await listFiles(id);
+    assert.equal(ocrNeedOf(known, "notes.txt"), "has_text");
+    assert.equal(ocrNeedOf(known, "photo.png"), "image_file");
+
+    // A document changed in place (a server folder does this) is unknown again until it is read once more.
+    await writeFile(path.join(folder, "notes.txt"), "A text of another length than before.");
+    assert.equal(ocrNeedOf(await listFiles(id), "notes.txt"), null);
+    assert.equal(ocrNeedOf(await listFiles(id), "photo.png"), "image_file", "the file that did not change keeps its answer");
+
+    // Replaced through the upload API, or deleted, the old answer does not stay.
+    assert.equal((await upload(id, [{ name: "notes.txt", content: "Replaced." }])).status, 201);
+    assert.equal(ocrNeedOf(await listFiles(id), "notes.txt"), null);
+    assert.equal((await fetch(`${baseUrl}/v1/admin/collections/${id}/files/photo.png`, { method: "DELETE" })).status, 204);
+    assert.deepEqual(await registry.listDocumentOcrNeeds(context, id), [], "the deleted document's knowledge went with it");
+  });
+
   it("removes a deleted document from the active index right away and keeps the index in sync", async () => {
     const calls: Array<{ name: string; sourcePath: string }> = [];
     let failChroma = false;

@@ -141,17 +141,20 @@ class StubUploadRequest {
 
 globals.XMLHttpRequest = StubUploadRequest;
 
-const COLLECTIONS: Record<string, { id: string; displayName: string; status: string }> = {
+const COLLECTIONS: Record<string, { id: string; displayName: string; status: string; ocr?: boolean }> = {
   alpha: { id: "alpha", displayName: "Alpha", status: "ready" },
   beta: { id: "beta", displayName: "Beta", status: "ready" },
 };
+
+/** The file list the tab reads; null = the default one text file of the collection (a test replaces it). */
+let filesResponse: unknown = null;
 
 /** The collection's own file list, and its detail: the two reads the tab makes when a document changed. */
 globals.fetch = async (url: string) => {
   reads.push(url);
   const id = /collections\/([^/?]+)/.exec(url)?.[1] ?? "";
   const body = /\/files$/.test(url)
-    ? { collectionId: id, writable: true, totalBytes: 10, files: [{ name: `${id}-file.txt`, sizeBytes: 10, supported: true, modifiedAt: null }] }
+    ? filesResponse ?? { collectionId: id, writable: true, totalBytes: 10, files: [{ name: `${id}-file.txt`, sizeBytes: 10, supported: true, modifiedAt: null, ocrNeed: null }] }
     : { collection: COLLECTIONS[id] ?? COLLECTIONS.alpha };
   return {
     ok: true,
@@ -177,7 +180,7 @@ type Panel = {
       upload: { entries: UploadEntry[] } | null;
     };
     auth: { authenticated: boolean; capabilities: string[] };
-    selectedCollection: { id: string; displayName: string } | null;
+    selectedCollection: { id: string; displayName: string; ocr?: boolean } | null;
     serverInfo: { uploads: { maxFilesPerRequest: number; maxFileSizeBytes: number } } | null;
     collections: { id: string; displayName: string }[];
   };
@@ -216,6 +219,7 @@ describe("the Documents tab", () => {
     // starts from a signed-in operator with no collection open and no request outstanding.
     requests.length = 0;
     reads.length = 0;
+    filesResponse = null;
     tab = (await import(new URL("../admin/js/views/documents.js", import.meta.url).href)) as DocumentsTab;
     panel = (await import(new URL("../admin/js/state.js", import.meta.url).href)) as Panel;
     panel.state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
@@ -460,5 +464,44 @@ describe("the Documents tab", () => {
     await openFiles("alpha");
     assert.equal(shownUpload(), null, "and not for the next sign-in");
     assert.deepEqual(panel.state.files.rejected, []);
+  });
+
+  // ---- Which files are marked as needing OCR (the documents API's answer, and the collection's OCR setting) ----
+
+  /** Opens a collection whose OCR is `ocr` and whose documents are `files` (the API's answer per file). */
+  async function openFilesWith(
+    collectionId: string,
+    ocr: boolean,
+    files: Array<{ name: string; ocrNeed: string | null }>,
+  ): Promise<void> {
+    panel.state.selectedCollection = { ...COLLECTIONS[collectionId], ocr };
+    filesResponse = { collectionId, writable: true, totalBytes: 10, files: files.map((file) => ({ ...file, sizeBytes: 10, modifiedAt: null, supported: true })) };
+    tab.resetFilesTab();
+    await tab.loadCollectionFiles();
+  }
+
+  it("marks the files that cannot be searched while the collection's OCR is off, and only those", async () => {
+    await openFilesWith("alpha", false, [
+      { name: "photo.png", ocrNeed: "image_file" },
+      { name: "scan.pdf", ocrNeed: "scanned_pages" },
+      { name: "notes.txt", ocrNeed: "has_text" },
+      { name: "new.pdf", ocrNeed: null },
+    ]);
+    const drawn = textOf(panel.elements.filesList);
+    assert.equal(drawn.split("Needs OCR").length - 1, 2, "the image and the scanned PDF are marked");
+    assert.match(drawn, /2 files cannot be searched while OCR is off/);
+    assert.match(drawn, /Turn OCR on in this collection's Settings, then re-index/);
+    // The two that are searchable, and the one whose answer is unknown, are not.
+    assert.doesNotMatch(drawn, /notes\.txtNeeds OCR|new\.pdfNeeds OCR/);
+  });
+
+  it("marks nothing when the collection has OCR on, or when the API answers nothing", async () => {
+    await openFilesWith("alpha", true, [{ name: "photo.png", ocrNeed: "image_file" }]);
+    assert.doesNotMatch(textOf(panel.elements.filesList), /Needs OCR/);
+
+    await openFilesWith("alpha", false, [{ name: "new.pdf", ocrNeed: null }]);
+    const drawn = textOf(panel.elements.filesList);
+    assert.doesNotMatch(drawn, /Needs OCR/, "a file RAGStation has not read is not marked");
+    assert.doesNotMatch(drawn, /cannot be searched/);
   });
 });

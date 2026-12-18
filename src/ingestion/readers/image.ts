@@ -99,5 +99,7 @@ export class ImageDocumentLoader extends BaseDocumentLoader {
 export async function readImage(filePath: string, options: ReadImageOptions = {}, signal?: AbortSignal): Promise<FileReadResult> {
   const loader = new ImageDocumentLoader(filePath, options, signal);
   const documents = await loader.load();
-  return { documents, warnings: loader.warnings };
+  // Pixels are never text on their own, so an image file needs OCR whatever this read produced (a failed OCR does
+  // not make it searchable, it only says the OCR of this file did not work).
+  return { documents, warnings: loader.warnings, ocrNeed: { needed: true, reason: "image_file" } };
 }

@@ -14,6 +14,14 @@ import {
   parseCollectionIndexSnapshot,
 } from "./indexState.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
+import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
+
+const OCR_NEED_REASONS: readonly string[] = ["image_file", "scanned_pages", "has_text"];
+
+/** A stored reason this version knows; a row from another version is read as "no OCR needed", never as an error. */
+function isOcrNeedReason(value: string): value is OcrNeedReason {
+  return OCR_NEED_REASONS.includes(value);
+}
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
 import type { OperationalLogEvent } from "../observability/logger.js";
 import { AdminUserError, type AdminRole, type AdminUser, type AdminUserStore } from "../admin/users.js";
@@ -41,6 +49,7 @@ import type {
   ChatSettings,
   ChatSystemPrompt,
   CreateServiceConnectionInput,
+  DocumentOcrNeed,
   ServiceConnection,
   UpdateServiceConnectionPatch,
   ListAuditLogInput,
@@ -391,6 +400,18 @@ function initializeSchema(db: SqliteDatabase): void {
       deleted_at TEXT,
       cleanup_error TEXT,
       FOREIGN KEY(collection_id) REFERENCES collections(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS collection_documents (
+      collection_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      needs_ocr INTEGER NOT NULL,
+      ocr_need_reason TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      modified_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (collection_id, file_name)
     );
 
     CREATE TABLE IF NOT EXISTS index_job_events (
@@ -868,6 +889,69 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     this.db
       .prepare("UPDATE index_jobs SET changes_json = ? WHERE id = ?")
       .run(changes ? JSON.stringify(changes) : null, jobId);
+  }
+
+  async listDocumentOcrNeeds(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<DocumentOcrNeed[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT file_name, needs_ocr, ocr_need_reason, size_bytes, modified_at FROM collection_documents
+         WHERE collection_id = ? AND tenant_id = ? ORDER BY file_name`,
+      )
+      .all(collectionId, context.tenantId) as Array<{
+      file_name: string;
+      needs_ocr: number;
+      ocr_need_reason: string;
+      size_bytes: number;
+      modified_at: string;
+    }>;
+    return rows.map((row) => ({
+      fileName: row.file_name,
+      needed: row.needs_ocr === 1,
+      reason: isOcrNeedReason(row.ocr_need_reason) ? row.ocr_need_reason : "has_text",
+      sizeBytes: row.size_bytes,
+      modifiedAt: row.modified_at,
+    }));
+  }
+
+  async recordDocumentOcrNeeds(input: { tenantId: string; collectionId: string; files: DocumentOcrNeed[] }): Promise<void> {
+    if (input.files.length === 0) return;
+    const now = new Date().toISOString();
+    const statement = this.db.prepare(
+      `INSERT INTO collection_documents
+         (collection_id, tenant_id, file_name, needs_ocr, ocr_need_reason, size_bytes, modified_at, updated_at)
+       VALUES (@collectionId, @tenantId, @fileName, @needsOcr, @reason, @sizeBytes, @modifiedAt, @updatedAt)
+       ON CONFLICT(collection_id, file_name) DO UPDATE SET
+         tenant_id = @tenantId,
+         needs_ocr = @needsOcr,
+         ocr_need_reason = @reason,
+         size_bytes = @sizeBytes,
+         modified_at = @modifiedAt,
+         updated_at = @updatedAt`,
+    );
+    const transaction = this.db.transaction((files: DocumentOcrNeed[]) => {
+      for (const file of files) {
+        statement.run({
+          collectionId: input.collectionId,
+          tenantId: input.tenantId,
+          fileName: file.fileName,
+          needsOcr: file.needed ? 1 : 0,
+          reason: file.reason,
+          sizeBytes: file.sizeBytes,
+          modifiedAt: file.modifiedAt,
+          updatedAt: now,
+        });
+      }
+    });
+    transaction(input.files);
+  }
+
+  async removeDocumentOcrNeeds(input: { tenantId: string; collectionId: string; fileNames: string[] }): Promise<void> {
+    if (input.fileNames.length === 0) return;
+    const statement = this.db.prepare("DELETE FROM collection_documents WHERE collection_id = ? AND tenant_id = ? AND file_name = ?");
+    const transaction = this.db.transaction((fileNames: string[]) => {
+      for (const fileName of fileNames) statement.run(input.collectionId, input.tenantId, fileName);
+    });
+    transaction(input.fileNames);
   }
 
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null {
@@ -2735,6 +2819,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
 
       // Its access keys stop working at once (the collection row stays, archived, so nothing cascades).
       this.db.prepare("DELETE FROM access_keys WHERE tenant_id = ? AND collection_id = ?").run(context.tenantId, collectionId);
+      // What it knew about the OCR of its documents goes with it: no file of an archived collection is listed.
+      this.db.prepare("DELETE FROM collection_documents WHERE collection_id = ?").run(collectionId);
 
       // Soft delete the collection
       this.db.prepare(`

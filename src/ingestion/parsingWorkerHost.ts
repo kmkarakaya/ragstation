@@ -4,6 +4,7 @@ import { spawnWorker, workerScriptUrl } from "../workers/spawnWorker.js";
 import { splitDocumentsInProcess, type ChunkingOptions } from "./chunking.js";
 import { hashSourceFile, loadFileDocuments, type LoadedFile, type SourceFileToLoad } from "./pipeline.js";
 import type { FileWarning } from "./formats.js";
+import type { OcrNeed } from "./ocrNeed.js";
 
 /**
  * Runs file loading (PDF/DOC/DOCX/TXT/MD parsing, SHA-256) and chunking in a worker thread, so an index job never
@@ -47,7 +48,7 @@ export type ParsingRequest =
   | { type: "cancel-load-file"; id: number };
 
 export type ParsingResponse =
-  | { type: "documents"; id: number; documents: PlainDocument[]; warnings?: FileWarning[] }
+  | { type: "documents"; id: number; documents: PlainDocument[]; warnings?: FileWarning[]; ocrNeed?: OcrNeed }
   | { type: "hash"; id: number; hash: string }
   | { type: "error"; id: number; message: string };
 
@@ -219,7 +220,11 @@ export function createParsingWorkerClient(options: ParsingWorkerClientOptions = 
   return {
     async loadFile(file, options) {
       const message = await request((id) => ({ type: "load-file", id, file }), options);
-      return { documents: documentsOf(message), warnings: message.type === "documents" ? message.warnings ?? [] : [] };
+      return {
+        documents: documentsOf(message),
+        warnings: message.type === "documents" ? message.warnings ?? [] : [],
+        ...(message.type === "documents" && message.ocrNeed ? { ocrNeed: message.ocrNeed } : {}),
+      };
     },
     async splitDocuments(documents, chunking) {
       return documentsOf(await request((id) => ({ type: "split", id, documents: documents.map(toPlain), options: chunking })));

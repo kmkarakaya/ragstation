@@ -7,6 +7,8 @@ import {
   listSourceFilePaths,
   sourceTypeForExtension,
 } from "../ingestion/pipeline.js";
+import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
+import type { DocumentOcrNeed } from "../collections/types.js";
 
 /**
  * Documents of a collection, managed through the files API. Every collection's documents live in
@@ -21,7 +23,30 @@ export type CollectionFile = {
   modifiedAt: string;
   /** Whether the indexer reads this file type. */
   supported: boolean;
+  /**
+   * Whether the file needs OCR to be searchable, and why (see src/ingestion/ocrNeed.ts): `image_file`,
+   * `scanned_pages` (a PDF with pages that have no text layer), `has_text`, or `null` when RAGStation has not read
+   * this file, or has not read it in this form (see withOcrNeeds). Never worked out here: it comes from the job
+   * that read the file, or from an image's type.
+   */
+  ocrNeed: OcrNeedReason | null;
 };
+
+/**
+ * Adds what RAGStation knows about a file's OCR to the listing. A stored answer belongs to the file as it was when
+ * the file was read: one whose size or modification time has changed since is not answered (`null`), so a document
+ * replaced in a server folder is never shown with the answer of the file it replaced.
+ */
+export function withOcrNeeds(files: CollectionFile[], known: readonly DocumentOcrNeed[]): CollectionFile[] {
+  const byName = new Map(known.map((record) => [record.fileName, record]));
+  return files.map((file) => {
+    const record = byName.get(file.name);
+    const stillTheSameFile = record !== undefined
+      && record.sizeBytes === file.sizeBytes
+      && record.modifiedAt === file.modifiedAt;
+    return { ...file, ocrNeed: stillTheSameFile ? record.reason : null };
+  });
+}
 
 export type RejectedUpload = {
   name: string;
@@ -220,7 +245,11 @@ export function checkUploadName(original: string):
   return { ok: true, name };
 }
 
-/** Files of a collection folder, as the indexer would see them. A missing folder has no files yet. */
+/**
+ * Files of a collection folder, as the indexer would see them (nothing is read, so no file's OCR is known here:
+ * `ocrNeed` is null until the caller adds what the registry knows, see withOcrNeeds). A missing folder has no
+ * files yet.
+ */
 export async function listCollectionFiles(folder: string): Promise<CollectionFile[]> {
   let filePaths: string[];
   try {
@@ -240,6 +269,7 @@ export async function listCollectionFiles(folder: string): Promise<CollectionFil
         sizeBytes: stats.size,
         modifiedAt: stats.mtime.toISOString(),
         supported: Boolean(sourceTypeForExtension(path.extname(filePath).toLowerCase())),
+        ocrNeed: null,
       });
     } catch {
       // Deleted between the scan and the stat; skip it.

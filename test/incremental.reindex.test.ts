@@ -63,18 +63,6 @@ describe("decideIndexMode", () => {
       // The server now writes to another database: the active index is not there to copy from.
       [{ ...same, vectorStore: "pgvector" }, "vector_store_changed"],
       [{ ...same, activeSnapshot: { ...snapshot, vectorStore: "pgvector" }, vectorStore: "chroma" }, "vector_store_changed"],
-      // OCR settings shape the chunks of scanned files. A snapshot without them means OCR was off.
-      [{ ...same, ocr: true, ocrLanguages: ["eng"] }, "ocr_changed"],
-      [{
-        ...same,
-        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
-      }, "ocr_changed"],
-      [{
-        ...same,
-        activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
-        ocr: true,
-        ocrLanguages: ["tur"],
-      }, "ocr_changed"],
       // A loader or splitter package upgrade, or a snapshot from before the fingerprint.
       [{ ...same, formatFingerprint: `${indexFormatFingerprint()};pdf-parse@99.0.0` }, "format_version_changed"],
       [{ ...same, activeSnapshot: { ...snapshot, formatFingerprint: undefined } }, "format_version_changed"],
@@ -100,6 +88,43 @@ describe("decideIndexMode", () => {
   it("copies from an index in the same database; a snapshot without one is chroma", () => {
     assert.equal(decideIndexMode({ ...same, vectorStore: "chroma" }).mode, "incremental");
     assert.equal(decideIndexMode({ ...same, activeSnapshot: { ...snapshot, vectorStore: "pgvector" }, vectorStore: "pgvector" }).mode, "incremental");
+  });
+
+  it("stays incremental when only the OCR settings changed, and says so", () => {
+    // The switch on (the active index has no OCR: a snapshot without one means off), and its languages.
+    assert.deepEqual(decideIndexMode({ ...same, ocr: true, ocrLanguages: ["eng"] }), {
+      mode: "incremental", fullReason: null, ocrChanged: true,
+    });
+    assert.deepEqual(decideIndexMode({ ...same, activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] } }), {
+      mode: "incremental", fullReason: null, ocrChanged: true,
+    });
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
+      ocr: true,
+      ocrLanguages: ["tur"],
+    }), { mode: "incremental", fullReason: null, ocrChanged: true });
+    // Unchanged settings carry no flag: an index built with OCR on matches a build with OCR on, whatever its
+    // fingerprint says (its OCR part is the tesseract versions, in it only because OCR was on).
+    assert.deepEqual(decideIndexMode(same), { mode: "incremental", fullReason: null });
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"], formatFingerprint: indexFormatFingerprint({ ocr: true }) },
+      ocr: true,
+      ocrLanguages: ["eng"],
+      formatFingerprint: indexFormatFingerprint({ ocr: true }),
+    }), { mode: "incremental", fullReason: null });
+    // A changed chunk shaping setting still rebuilds everything: the OCR files are read again, but these are not.
+    assert.deepEqual(decideIndexMode({ ...same, ocr: true, ocrLanguages: ["eng"], chunkSize: 300 }), {
+      mode: "full", fullReason: "chunk_settings_changed",
+    });
+    // An upgraded loader or splitter, or a snapshot without a fingerprint, is still a full rebuild.
+    assert.deepEqual(decideIndexMode({ ...same, ocr: true, formatFingerprint: `${indexFormatFingerprint({ ocr: true })};pdf-parse@99.0.0` }), {
+      mode: "full", fullReason: "format_version_changed",
+    });
+    assert.deepEqual(decideIndexMode({ ...same, activeSnapshot: { ...snapshot, formatFingerprint: undefined }, ocr: true }), {
+      mode: "full", fullReason: "format_version_changed",
+    });
   });
 
   it("is incremental when OCR settings are effectively unchanged", () => {
@@ -275,12 +300,15 @@ async function runBuild(input: {
   keywordIndex?: KeywordIndex;
   /** Overrides the parser, for example to simulate what a reader returns when OCR is enabled. */
   parser?: typeof inProcessParser;
+  /** What the collection's last index knows about each file's OCR (jobs.ts reads it from the registry). */
+  knownOcrNeeds?: Map<string, boolean>;
   /** Makes the vector write fail (the build then fails and cleans up). */
   failWrite?: boolean;
 }) {
   const target = memoryStore();
   const embedded: string[] = [];
   const plans: IndexJobPlan[] = [];
+  const ocrNeeds: Array<{ filePath: string; ocrNeed: { needed: boolean; reason: string } }> = [];
   const deleted = input.deleted ?? [];
   const result = await buildPhysicalCollection({
     collection: input.collection,
@@ -294,6 +322,8 @@ async function runBuild(input: {
     onPlan: (plan) => {
       plans.push(plan);
     },
+    onOcrNeeds: (needs) => { ocrNeeds.push(...needs); },
+    ...(input.knownOcrNeeds ? { knownOcrNeeds: input.knownOcrNeeds } : {}),
     deps: {
       parser: input.parser ?? inProcessParser,
       createCollection: async () => {},
@@ -326,7 +356,7 @@ async function runBuild(input: {
       },
     },
   });
-  return { result, target, embedded, plans, deleted };
+  return { result, target, embedded, plans, deleted, ocrNeeds };
 }
 
 /** The collection as the job sees it after a build: its active index and that index's snapshot. */
@@ -431,7 +461,7 @@ describe("incremental re-index", () => {
     });
   });
 
-  it("enabling OCR forces a full rebuild and the scanned text is read instead of copying the unchanged file", async () => {
+  it("reading a scanned file again gives what a full re-index with OCR gives", async () => {
     const source = path.join(dir, "ocr-enabled");
     await fs.mkdir(source);
     await fs.writeFile(path.join(source, "scan.pdf"), "not a real pdf; the parser double simulates its reader");
@@ -454,26 +484,35 @@ describe("incremental re-index", () => {
             },
           })],
           warnings: [],
+          // The reader says the file has a page without a text layer, whatever this read did with OCR.
+          ocrNeed: { needed: true, reason: "scanned_pages" as const },
         };
       },
     };
 
     const first = await runBuild({ collection, version: "v1", parser });
     assert.ok(!first.target.records.some((record) => record.document.includes("scanned page text")));
+    assert.deepEqual(first.ocrNeeds.map(({ ocrNeed }) => ocrNeed), [{ needed: true, reason: "scanned_pages" }]);
 
+    // The job asks for the OCR of the documents it read; a re-index with OCR on reads this file again (it is the
+    // one that needs OCR) and copies nothing else, because the collection holds nothing else.
     const ocrCollection = { ...collection, ocr: true, ocrLanguages: ["tur"] };
     const second = await runBuild({
       collection: indexedCollection(ocrCollection, "v1"),
       version: "v2",
       active: memoryStore(first.target.records),
       parser,
+      knownOcrNeeds: new Map([[path.join(source, "scan.pdf"), true]]),
     });
+    const full = await runBuild({ collection: indexedCollection(ocrCollection, "v1"), version: "v2", active: memoryStore([]), mode: "full", parser });
 
-    assert.equal(second.result.mode, "full");
-    assert.equal(second.result.fullReason, "ocr_changed");
-    assert.equal(second.result.reusedFileCount, 0);
+    assert.equal(second.result.mode, "incremental");
+    assert.equal(second.result.fullReason, null);
+    assert.equal(second.result.reusedFileCount, 0, "the one file needs OCR, so it is read again");
+    assert.equal(second.result.reusedChunkCount, 0);
+    assert.deepEqual(second.target.records, full.target.records);
     assert.ok(second.target.records.some((record) => record.document.includes("scanned page text")));
-    assert.deepEqual(seenLanguages, [undefined, ["tur"]], "the collection OCR settings reach every parser call");
+    assert.deepEqual(seenLanguages, [undefined, ["tur"], ["tur"]], "the collection OCR settings reach every parser call");
   });
 
   it("embeds nothing when no file changed", async () => {
@@ -762,6 +801,146 @@ describe("incremental re-index: more cases", () => {
     assert.ok(copying.length > 0, "copy progress is reported");
     assert.match(copying[0]!.message, /^Copying unchanged chunks \(\d+ of \d+\)\.$/);
     assert.equal(typeof copying[0]!.details?.chunksCopied, "number");
+  });
+});
+
+describe("changing the OCR settings re-reads only the files that need OCR", () => {
+  let dir: string;
+  let keywordIndex: SqliteKeywordIndex;
+
+  before(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "rag-ocr-change-"));
+  });
+
+  beforeEach(() => {
+    keywordIndex = new SqliteKeywordIndex(":memory:");
+  });
+
+  afterEach(() => {
+    keywordIndex.close();
+  });
+
+  after(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * A parser double: a text file gives its text and needs no OCR, an image gives text only when OCR is on and needs
+   * OCR either way (what src/ingestion/ocrNeed.ts says of the two). Every file the build reads is recorded.
+   */
+  function ocrParser(read: string[]) {
+    return {
+      ...inProcessParser,
+      loadFile: async (file: Parameters<typeof inProcessParser.loadFile>[0]) => {
+        read.push(path.basename(file.filePath));
+        const hash = createHash("sha256").update(await fs.readFile(file.filePath)).digest("hex");
+        const metadata = {
+          chunking: "text" as const,
+          documentId: `file:${path.basename(file.filePath)}:0`,
+          sourcePath: file.filePath,
+          sourceType: file.sourceType,
+          sourceHash: hash,
+        };
+        if (path.extname(file.filePath) === ".png") {
+          return file.ocr
+            ? {
+              documents: [new Document({ pageContent: "the photograph of the printed receipt", metadata })],
+              warnings: [],
+              ocrNeed: { needed: true, reason: "image_file" as const },
+            }
+            : { documents: [], warnings: [], ocrNeed: { needed: true, reason: "image_file" as const } };
+        }
+        return {
+          documents: [new Document({ pageContent: paragraph("notes", 6), metadata })],
+          warnings: [],
+          ocrNeed: { needed: false, reason: "has_text" as const },
+        };
+      },
+    } as typeof inProcessParser;
+  }
+
+  it("reads the image again, copies the text file, and the results are those of a full re-index with OCR", async () => {
+    const source = path.join(dir, "text-and-image");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "notes.txt"), paragraph("notes", 6));
+    await fs.writeFile(path.join(source, "photo.png"), "pixels of a receipt");
+    const collection = baseCollection(source);
+
+    const readFirst: string[] = [];
+    const first = await runBuild({ collection, version: "v1", parser: ocrParser(readFirst), keywordIndex });
+    assert.deepEqual(readFirst.sort(), ["notes.txt", "photo.png"], "the first index reads everything");
+    assert.ok(!first.target.records.some((record) => record.document.includes("receipt")), "with OCR off the photo gives nothing");
+    assert.deepEqual(
+      first.ocrNeeds.map(({ filePath, ocrNeed }) => [path.basename(filePath), ocrNeed.needed, ocrNeed.reason]),
+      [["notes.txt", false, "has_text"], ["photo.png", true, "image_file"]],
+      "the build reports what each file it read needs OCR for",
+    );
+
+    const ocrCollection = { ...collection, ocr: true, ocrLanguages: ["tur"] };
+    const readSecond: string[] = [];
+    const events: CreateIndexJobEventInput[] = [];
+    const second = await runBuild({
+      collection: indexedCollection(ocrCollection, "v1"),
+      version: "v2",
+      active: memoryStore(first.target.records),
+      parser: ocrParser(readSecond),
+      keywordIndex,
+      onEvent: (event) => events.push(event),
+      knownOcrNeeds: new Map(first.ocrNeeds.map(({ filePath, ocrNeed }) => [filePath, ocrNeed.needed])),
+    });
+
+    assert.equal(second.result.mode, "incremental", "changing the OCR settings no longer rebuilds everything");
+    assert.equal(second.result.fullReason, null);
+    assert.deepEqual(readSecond, ["photo.png"], "only the file that needs OCR was read again");
+    assert.equal(second.result.reusedFileCount, 1);
+    assert.equal(second.result.reusedChunkCount, first.result.chunkCount);
+    assert.equal(second.embedded.length, 1, "the copied text file was not embedded again");
+    assert.match(second.embedded[0]!, /the photograph of the printed receipt$/, "what was embedded is the OCR'd photo");
+    const mode = events.find((event) => event.code === "INDEX_MODE_SELECTED")!;
+    assert.equal(mode.details?.ocrChanged, true);
+    assert.match(mode.message ?? "", /the OCR settings changed, so the files that need OCR are read again/);
+
+    // Retrieval afterwards: both files are in the new index, and each is found by its own word.
+    const hitsOf = (word: string) => keywordIndex.search("rag_v2", buildKeywordQuery(word)!, 10_000).map((hit) => hit.id);
+    assert.ok(hitsOf("photograph").length > 0, "the OCR'd photograph is searchable");
+    assert.ok(hitsOf("notes").length > 0, "the copied text file is searchable too");
+    assert.deepEqual(second.target.records.map((record) => record.id).sort(), hitsOf("the").sort());
+
+    // And exactly what a full re-index with OCR on would have built.
+    const full = await runBuild({
+      collection: indexedCollection(ocrCollection, "v1"),
+      version: "v2",
+      active: memoryStore([]),
+      mode: "full",
+      parser: ocrParser([]),
+      keywordIndex,
+    });
+    assert.deepEqual(second.target.records, full.target.records);
+  });
+
+  it("reads a file again when its OCR is not known", async () => {
+    const source = path.join(dir, "ocr-unknown");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "notes.txt"), paragraph("notes", 6));
+    const collection = baseCollection(source);
+    const readFirst: string[] = [];
+    const first = await runBuild({ collection, version: "v1", parser: ocrParser(readFirst) });
+
+    // An index built before this knowledge existed has no rows: nothing is copied, everything is read.
+    const readSecond: string[] = [];
+    const second = await runBuild({
+      collection: indexedCollection({ ...collection, ocr: true }, "v1"),
+      version: "v2",
+      active: memoryStore(first.target.records),
+      parser: ocrParser(readSecond),
+    });
+    assert.equal(second.result.mode, "incremental");
+    assert.equal(second.result.reusedFileCount, 0);
+    assert.deepEqual(readSecond, ["notes.txt"]);
+    assert.deepEqual(
+      second.target.records.map(({ document }) => document),
+      first.target.records.map(({ document }) => document),
+    );
   });
 });
 

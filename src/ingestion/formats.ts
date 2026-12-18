@@ -10,6 +10,7 @@ import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
 import { readImage } from "./readers/image.js";
 import type { OcrReadOptions } from "../ocr/tesseract.js";
+import type { OcrNeed } from "./ocrNeed.js";
 
 /**
  * The file formats RAGStation reads: one entry per extension. Everything else derives from this list: the upload
@@ -42,7 +43,16 @@ export type FileWarning = { code: FileWarningCode; message: string };
  */
 export type ChunkingMode = "text" | "markdown" | "rows";
 
-export type FileReadResult = { documents: Document[]; warnings?: FileWarning[] };
+export type FileReadResult = {
+  documents: Document[];
+  warnings?: FileWarning[];
+  /**
+   * Whether the file needs OCR to be searchable, whatever this read did with OCR (see ocrNeed.ts). A reader that
+   * cannot say (it did not look) leaves it out; the image reader always says, and the PDF reader counts its pages
+   * without a text layer whether or not OCR is on.
+   */
+  ocrNeed?: OcrNeed;
+};
 
 /** Per-file reading options that must be serializable: they cross into the parsing worker with the file request. */
 export type FileReadOptions = {

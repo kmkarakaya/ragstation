@@ -1,6 +1,9 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import type {
   CollectionRegistry,
   CreateIndexJobEventInput,
+  DocumentOcrNeed,
   IndexJob,
   IndexJobChanges,
   IndexJobRequestedMode,
@@ -11,6 +14,7 @@ import type { ResolvedConfig } from "../config.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 import { buildPhysicalCollection } from "./buildPhysicalCollection.js";
 import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from "../documents/collectionFiles.js";
+import type { OcrNeed } from "../ingestion/ocrNeed.js";
 import { diffSourceFiles } from "./sourceChanges.js";
 import type { EmbeddingTarget } from "../embeddings/index.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
@@ -179,6 +183,45 @@ export async function runIndexJob(input: {
           .then(async (source) => recordSource(await sourceSnapshot(source.folder)))
           .catch(() => {}); // An unusable folder is reported by the build.
       }
+
+      // What the previous jobs learned about each document's OCR, by the absolute path the index stores. The build
+      // reads it only when the OCR settings changed (then those files alone are read again), and reports what it
+      // learned itself below. Nothing here is fatal: an unusable folder or a missing row means "not known", and a
+      // file whose OCR is not known is read again.
+      const knownOcrNeeds = new Map<string, boolean>();
+      const sourceFolderOf = await resolveCollectionSource(runtimeConfig, collection)
+        .then((source) => source.folder)
+        .catch(() => null);
+      if (sourceFolderOf) {
+        try {
+          for (const record of await registry.listDocumentOcrNeeds({ tenantId: collection.tenantId }, collection.id)) {
+            knownOcrNeeds.set(path.join(sourceFolderOf, record.fileName), record.needed);
+          }
+        } catch (error) {
+          console.warn(`Failed to read the OCR of the documents of ${collection.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      const recordOcrNeeds = async (needs: Array<{ filePath: string; ocrNeed: OcrNeed }>): Promise<void> => {
+        try {
+          const files = [];
+          for (const { filePath, ocrNeed } of needs) {
+            const stats = await fs.stat(filePath).catch(() => null);
+            // No file (deleted while the job read it): nothing to keep. Without a size and time the answer could
+            // never be checked against the file it belongs to, so it is not stored either.
+            if (!stats) continue;
+            files.push({
+              fileName: path.relative(sourceFolderOf!, filePath).split(path.sep).join("/"),
+              needed: ocrNeed.needed,
+              reason: ocrNeed.reason,
+              sizeBytes: stats.size,
+              modifiedAt: stats.mtime.toISOString(),
+            } satisfies DocumentOcrNeed);
+          }
+          await registry.recordDocumentOcrNeeds({ tenantId: collection.tenantId, collectionId: collection.id, files });
+        } catch (error) {
+          console.warn(`Failed to record the OCR of the documents of ${collection.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
       await registry.createPhysicalCollectionRecord({
         name: job.targetPhysicalCollection,
         tenantId: collection.tenantId,
@@ -233,6 +276,8 @@ export async function runIndexJob(input: {
         logEvent: input.logEvent,
         onEvent: (event) => recordJobEvent(registry, jobId, event),
         mode: job.requestedMode,
+        knownOcrNeeds,
+        onOcrNeeds: recordOcrNeeds,
         // The job record shows the mode and the reuse counts while the job runs.
         onPlan: async (plan) => {
           try {

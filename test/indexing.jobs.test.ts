@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { describe, it, before, after } from "node:test";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { startReindexJob, runIndexJob } from "../src/indexing/jobs.js";
@@ -195,6 +197,9 @@ describe("indexing jobs", () => {
       getLastFinishedJobSourceFingerprint: () => null,
       setIndexJobChanges: () => {},
       getLastSucceededJobSourceFiles: () => null,
+      listDocumentOcrNeeds: async () => [],
+      recordDocumentOcrNeeds: async () => {},
+      removeDocumentOcrNeeds: async () => {},
       listFolderCollections: () => [],
       markDocumentsChanged: async () => {},
       listEmbeddingServices: async () => [],
@@ -556,6 +561,54 @@ describe("indexing jobs", () => {
     assert.equal(updatedCollection?.status, "ready");
     assert.equal(updatedCollection?.activePhysicalCollection, "rag_tenant-empty-fail_v_old");
     assert.equal(physical?.status, "failed_build");
+  });
+
+  it("runIndexJob keeps what the build learned about the OCR of the collection's documents", async () => {
+    const context = { tenantId: "tenant-ocr", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "OCR Knowledge");
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const folder = path.join(config.uploadsDir, collection.id);
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "scan.pdf"), "a scanned page");
+    // What the last index knew: nothing yet.
+    assert.deepEqual(await registry.listDocumentOcrNeeds(context, collection.id), []);
+
+    let knownToTheBuild: Map<string, boolean> | undefined;
+    await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig: config,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async (input) => {
+          knownToTheBuild = input.knownOcrNeeds;
+          await input.onOcrNeeds?.([{ filePath: path.join(folder, "scan.pdf"), ocrNeed: { needed: true, reason: "scanned_pages" } }]);
+          return { sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 };
+        },
+      },
+    });
+
+    const stats = await fs.stat(path.join(folder, "scan.pdf"));
+    assert.deepEqual(knownToTheBuild, new Map(), "an index with nothing recorded knows nothing");
+    assert.deepEqual(await registry.listDocumentOcrNeeds(context, collection.id), [
+      { fileName: "scan.pdf", needed: true, reason: "scanned_pages", sizeBytes: stats.size, modifiedAt: stats.mtime.toISOString() },
+    ]);
+
+    // The next job of the collection is told what is known, by the path its chunks carry.
+    const next = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    await runIndexJob({
+      registry,
+      jobId: next.id,
+      runtimeConfig: config,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async (input) => {
+          knownToTheBuild = input.knownOcrNeeds;
+          return { sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 };
+        },
+      },
+    });
+    assert.deepEqual(knownToTheBuild, new Map([[path.join(folder, "scan.pdf"), true]]));
   });
 
   it("runIndexJob returns cancelled status and does not emit failure log when aborted", async () => {

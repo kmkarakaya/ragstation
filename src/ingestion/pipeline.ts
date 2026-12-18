@@ -4,6 +4,7 @@ import path from "node:path";
 import { Document } from "@langchain/core/documents";
 import { normalizeText } from "./transformers/normalizeText.js";
 import { FILE_FORMATS, fileFormatFor, type FileFormat, type FileReadOptions, type FileWarning } from "./formats.js";
+import { ocrNeedFromFormat, type OcrNeed } from "./ocrNeed.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 
 export type UnsupportedSourceFile = {
@@ -17,6 +18,8 @@ export type SourceFileSummary = {
   extension: string;
   sourceType: string;
   loadedDocumentCount: number;
+  /** Whether the file needs OCR to be searchable (src/ingestion/ocrNeed.ts); absent when the file was not read. */
+  ocrNeed?: OcrNeed;
 };
 
 /** A warning about one indexed file (a FILE_WARNING job event). */
@@ -33,7 +36,12 @@ export type IndexingSourceAnalysis = {
 };
 
 /** One file read: its documents (normalized, with ids and hash) and what may need attention about it. */
-export type LoadedFile = { documents: Document[]; warnings: FileWarning[] };
+export type LoadedFile = {
+  documents: Document[];
+  warnings: FileWarning[];
+  /** Whether the file needs OCR to be searchable; absent when the reader did not say. */
+  ocrNeed?: OcrNeed;
+};
 
 export type AnalyzeIndexingSourceOptions = {
   sourcePath: string;
@@ -87,7 +95,7 @@ export async function analyzeIndexingSource(
     }
 
     try {
-      const { documents, warnings } = await loadFile(
+      const { documents, warnings, ocrNeed } = await loadFile(
         { filePath, extension, sourceType, ...(options.ocr ? { ocr: options.ocr } : {}) },
         { signal: options.signal },
       );
@@ -98,6 +106,7 @@ export async function analyzeIndexingSource(
         extension,
         sourceType,
         loadedDocumentCount: documents.length,
+        ...(ocrNeed ? { ocrNeed } : {}),
       });
     } catch (error: any) {
       if (options.signal?.aborted) throw error;
@@ -197,8 +206,9 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr }
   if (!format) throw new Error(`Unsupported file extension: ${extension}`);
   if (format.ocrOnly && !ocr) {
     // Not read or hashed: a server folder (a Documents folder, say) can hold many large photos, and without OCR they
-    // can never give text.
-    return { documents: [], warnings: [noTextWarning(format, false)] };
+    // can never give text. The file type says whether it needs OCR, so nothing is lost by not reading it.
+    const ocrNeed = ocrNeedFromFormat(format);
+    return { documents: [], warnings: [noTextWarning(format, false)], ...(ocrNeed ? { ocrNeed } : {}) };
   }
   const hash = await hashSourceFile(filePath);
   const read = await format.read(filePath, { ...(ocr ? { ocr } : {}) }, signal);
@@ -224,7 +234,9 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr }
   if (documents.length === 0 && !warnings.some((warning) => warning.code === "FILE_OCR_INCOMPLETE")) {
     warnings.push(noTextWarning(format, ocr !== undefined));
   }
-  return { documents, warnings };
+  // Only an OCR-capable format can need OCR; the others never do, whatever their reader said about it.
+  const ocrNeed = read.ocrNeed ?? (format.ocrCapable ? undefined : { needed: false, reason: "has_text" } as const);
+  return { documents, warnings, ...(ocrNeed ? { ocrNeed } : {}) };
 }
 
 function noTextWarning(format: FileFormat, ocrOn: boolean): FileWarning {

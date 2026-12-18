@@ -3,6 +3,7 @@ import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
 import { PDFParse } from "pdf-parse";
 import type { FileReadOptions, FileReadResult, FileWarning } from "../formats.js";
+import { ocrNeedOfPages, type OcrNeed } from "../ocrNeed.js";
 import {
   createTesseractOcrSession,
   OCR_DESIRED_WIDTH,
@@ -64,6 +65,8 @@ type RecognizedPage = OcrRecognition & { failed?: false };
  */
 export class PdfPageLoader extends BaseDocumentLoader {
   warnings: FileWarning[] = [];
+  /** Set once the pages are read: whether this PDF has pages without a text layer (see ocrNeed.ts). */
+  ocrNeed: OcrNeed | null = null;
 
   constructor(
     private readonly filePath: string,
@@ -129,11 +132,11 @@ export class PdfPageLoader extends BaseDocumentLoader {
       let firstFailure: string | undefined;
       let timeLimitedPages = 0;
       let renderStopped: { page: number; laterPages: number } | undefined;
-      const candidates = this.options.ocr
-        ? pages.filter((page: PdfTextPage) => page.text.trim().length < PDF_OCR_TEXT_THRESHOLD_CHARS)
-        : [];
-      const pagesToRead = candidates.slice(0, OCR_MAX_PAGES_PER_FILE);
-      const omittedPages = candidates.length - pagesToRead.length;
+      // Which pages have no usable text layer, counted whether or not OCR is on: that is what the file needs OCR
+      // for, and it is reported whatever this read does with it (src/ingestion/ocrNeed.ts).
+      const candidates = pages.filter((page: PdfTextPage) => page.text.trim().length < PDF_OCR_TEXT_THRESHOLD_CHARS);
+      const pagesToRead = this.options.ocr ? candidates.slice(0, OCR_MAX_PAGES_PER_FILE) : [];
+      const omittedPages = this.options.ocr ? candidates.length - pagesToRead.length : 0;
 
       if (pagesToRead.length > 0) {
         let recognize = this.options.recognizePage;
@@ -199,6 +202,8 @@ export class PdfPageLoader extends BaseDocumentLoader {
         });
       }
 
+      this.ocrNeed = ocrNeedOfPages(candidates.length);
+
       return pages
         .map((page: PdfTextPage) => {
           const ocr = recognized.get(page.num);
@@ -226,5 +231,6 @@ export class PdfPageLoader extends BaseDocumentLoader {
 
 export async function readPdf(filePath: string, options: ReadPdfOptions = {}, signal?: AbortSignal): Promise<FileReadResult> {
   const loader = new PdfPageLoader(filePath, options, signal);
-  return { documents: await loader.load(), warnings: loader.warnings };
+  const documents = await loader.load();
+  return { documents, warnings: loader.warnings, ...(loader.ocrNeed ? { ocrNeed: loader.ocrNeed } : {}) };
 }

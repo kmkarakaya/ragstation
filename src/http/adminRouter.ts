@@ -76,11 +76,14 @@ import {
   listSourceSubfolders,
   resolveCollectionSource,
   resolveSourceFolder,
+  withOcrNeeds,
   type CollectionFile,
   type RejectedUpload,
 } from "../documents/collectionFiles.js";
 import { diffSourceFiles } from "../indexing/sourceChanges.js";
 import { SUPPORTED_EXTENSIONS } from "../ingestion/pipeline.js";
+import { fileFormatFor } from "../ingestion/formats.js";
+import { ocrNeedFromFormat } from "../ingestion/ocrNeed.js";
 import { describeFileFormats } from "../ingestion/formats.js";
 import { concurrencyLimitStates } from "../rag.js";
 import { forgetEmbeddingService, setServiceDocumentLimit } from "../embeddings/scheduler.js";
@@ -1346,7 +1349,10 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       const context = res.locals.requestContext as RequestContext;
       const collection = await requireVisibleCollection(context, collectionId);
       const source = await resolveCollectionSource(runtimeConfig, collection);
-      const files = await listCollectionFiles(source.folder);
+      const listed = await listCollectionFiles(source.folder);
+      // What the index jobs (and the uploads) learned about each file's OCR, joined on the file's name; a file
+      // whose size or modification time changed since it was read has no answer (withOcrNeeds).
+      const files = withOcrNeeds(listed, await deps.registry!.listDocumentOcrNeeds(context, collectionId));
       res.json({
         collectionId,
         // A server-folder collection is read-only here: its files are changed in the folder itself.
@@ -1477,6 +1483,23 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         uploaded.push({ name: checked.name, sizeBytes: file.size, replaced });
       }
 
+      // What an upload says about OCR without reading the file: an image needs OCR whatever its pixels hold (a PDF
+      // is only known once an index job reads it). A replaced document loses the answer of the file it replaced.
+      await deps.registry!.removeDocumentOcrNeeds({ tenantId: context.tenantId, collectionId, fileNames: uploaded.map((file) => file.name) });
+      const imageNeeds = await Promise.all(uploaded.map(async (file) => {
+        const need = ocrNeedFromFormat(fileFormatFor(path.extname(file.name).toLowerCase()));
+        if (!need) return null;
+        const stats = await fs.stat(path.join(folder, file.name)).catch(() => null);
+        return stats
+          ? { fileName: file.name, needed: need.needed, reason: need.reason, sizeBytes: stats.size, modifiedAt: stats.mtime.toISOString() }
+          : null;
+      }));
+      await deps.registry!.recordDocumentOcrNeeds({
+        tenantId: context.tenantId,
+        collectionId,
+        files: imageNeeds.filter((need): need is NonNullable<typeof need> => need !== null),
+      });
+
       await deps.registry!.markDocumentsChanged(context, collectionId);
       const collection = await requireVisibleCollection(context, collectionId);
       res.locals.collectionId = collectionId;
@@ -1536,6 +1559,8 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
 
       await fs.rm(filePath);
+      // Nothing is known about a file that is gone.
+      await deps.registry!.removeDocumentOcrNeeds({ tenantId: context.tenantId, collectionId, fileNames: [fileName] });
       if (removed.chunkCount > 0) {
         await deps.registry!.updateCollection(context, collectionId, {
           chunkCount: Math.max(0, (collection.chunkCount ?? 0) - removed.chunkCount),

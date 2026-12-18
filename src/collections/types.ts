@@ -1,6 +1,7 @@
 import type { DistanceMetric } from "../config.js";
 import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
+import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
 import type { LocalModelStore } from "../localModels/types.js";
 import type { OperationalLogEvent, OperationalLogStatus } from "../observability/logger.js";
 
@@ -213,6 +214,21 @@ export type FullReindexReason =
   | "ocr_changed"
   | "active_index_unreadable"
   | "active_index_incomplete";
+
+/**
+ * What RAGStation knows about one document of a collection: whether it can be searched without OCR, and the file it
+ * was learned from (its size and modification time). The knowledge comes from reading the file (an index job) or,
+ * for an image, from its type; a client shows it while the file is still the one that was read.
+ */
+export type DocumentOcrNeed = {
+  /** File name relative to the collection's folder, with "/" separators (the documents API's `name`). */
+  fileName: string;
+  needed: boolean;
+  reason: OcrNeedReason;
+  /** Size and modification time of the file the answer was learned from. */
+  sizeBytes: number;
+  modifiedAt: string;
+};
 
 /** The build's plan, recorded on the job as soon as it is known and completed at the end. */
 export type IndexJobPlan = {
@@ -746,6 +762,12 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   setIndexJobSourceFingerprint(jobId: string, fingerprint: string, files?: SourceFileStamp[]): void;
   /** Records what the job changed in the file set compared with the last succeeded job (null = unknown). */
   setIndexJobChanges(jobId: string, changes: IndexJobChanges | null): void;
+  /** What RAGStation knows about whether each document of a collection needs OCR (empty when it knows nothing). */
+  listDocumentOcrNeeds(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<DocumentOcrNeed[]>;
+  /** Stores what an index job (or an upload) learned about a file's OCR; replaces the row of the same name. */
+  recordDocumentOcrNeeds(input: { tenantId: string; collectionId: string; files: DocumentOcrNeed[] }): Promise<void>;
+  /** Forgets one document's OCR (a delete, or an upload that replaced the file). */
+  removeDocumentOcrNeeds(input: { tenantId: string; collectionId: string; fileNames: string[] }): Promise<void>;
   /** File list of the collection's newest succeeded job (other than `excludeJobId`) that recorded one, null if none. */
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null;
   /** source_fingerprint of the collection's most recent finished job (any finished status) that recorded one (a job cancelled before it ran did not), null if none. */

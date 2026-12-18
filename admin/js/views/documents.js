@@ -11,6 +11,16 @@ import { settingValues } from "./settings.js";
 
 // ---- Documents tab (a client of the files API) ----
 
+/**
+ * The OCR answer of the documents API for one file (src/ingestion/ocrNeed.ts): a PNG/JPEG (`image_file`), a PDF with
+ * a page without a text layer (`scanned_pages`), a file that needs nothing (`has_text`), or nothing at all (`null`):
+ * RAGStation has not read this file, or not in this form. The first two are the ones the tab marks while the
+ * collection has OCR off; an unknown answer is never guessed at.
+ */
+function needsOcr(file) {
+  return file.ocrNeed === "image_file" || file.ocrNeed === "scanned_pages";
+}
+
 // The uploads of the session, tracked here and not in state.files: resetFilesTab() replaces that object
 // whenever the selection changes, so an upload keeps its own entries and the collection it was started in finds
 // it again when it is opened. An upload that ended stays while a file did not go in, so that opening the
@@ -284,6 +294,16 @@ export function renderCollectionFiles() {
     }
 
     elements.filesList.appendChild(createEl("p", "text-xs text-slate-500", `${formatCount(fileCount)} files · ${formatBytes(data.totalBytes)}`));
+
+    // Files this collection cannot search because its OCR is off. What a file needs is the documents API's answer
+    // (the job that read it, or its type); nothing here works it out, and an unknown answer stays unmarked.
+    const unreadable = state.selectedCollection?.ocr === true ? [] : data.files.filter(needsOcr);
+    if (unreadable.length > 0) {
+        elements.filesList.appendChild(createEl("p", "text-xs text-amber-700",
+            `${formatCount(unreadable.length)} ${unreadable.length === 1 ? "file cannot" : "files cannot"} be searched while OCR is off. `
+            + "Turn OCR on in this collection's Settings, then re-index."));
+    }
+
     const wrapper = createEl("div", "overflow-x-auto rounded-lg border border-slate-200");
     const table = createEl("table", "w-full text-sm");
     const head = createEl("thead", "bg-slate-50 text-xs uppercase text-slate-500");
@@ -297,6 +317,11 @@ export function renderCollectionFiles() {
         const nameCell = createEl("td", "px-3 py-2 text-slate-800 break-all");
         appendText(nameCell, file.name);
         if (!file.supported) nameCell.appendChild(createEl("span", "ml-2 text-xs text-amber-600", "(not indexed)"));
+        if (unreadable.includes(file)) {
+            const badge = createBadge("Needs OCR", "ml-2 bg-rose-100 text-rose-700");
+            badge.title = "No text of its own: turn OCR on in this collection's Settings to read it.";
+            nameCell.appendChild(badge);
+        }
         if (pendingAdded.has(file.name)) nameCell.appendChild(createBadge("Not indexed yet", "ml-2 bg-amber-100 text-amber-700"));
         else if (pendingChanged.has(file.name)) nameCell.appendChild(createBadge("Changed since indexing", "ml-2 bg-sky-100 text-sky-700"));
         row.appendChild(nameCell);
