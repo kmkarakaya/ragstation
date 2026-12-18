@@ -7,6 +7,7 @@ import { config, MIN_CLEANUP_RETENTION_MS } from "../src/config.js";
 import { applySettings, effectiveSettings, validateSettingsChange } from "../src/settings.js";
 import { CLEANUP_RETRY_MAX_MS, CLEANUP_RETRY_MIN_MS, nextCleanupAttempt } from "../src/indexing/cleanup.js";
 import { createMaintenanceCycle } from "../src/server.js";
+import { waitFor } from "./helpers/waitFor.js";
 
 describe("cleanup hardening", () => {
   it("counts only a typed not-found error as already deleted: outside the adapter a message is not an error", () => {
@@ -86,8 +87,7 @@ describe("cleanup hardening", () => {
       let release: () => void = () => {};
       // The second tick may only start once the first run is inside the cleanup, and that is a fact about the
       // machine's speed, not something a sleep can promise: the fake says when it got there.
-      let cleanupStarted!: () => void;
-      const inCleanup = new Promise<void>((resolve) => { cleanupStarted = resolve; });
+      let cleanupEntered = false;
       const cycle = createMaintenanceCycle({
         registry,
         jobRunner: { resumeQueued: async () => 0 },
@@ -96,14 +96,15 @@ describe("cleanup hardening", () => {
         cleanupRetiredPhysicalCollectionsFn: async () => {
           running += 1;
           maxRunning = Math.max(maxRunning, running);
-          cleanupStarted();
+          cleanupEntered = true;
           await new Promise<void>((resolve) => { release = resolve; });
           running -= 1;
           return 0;
         },
       });
       const first = cycle();
-      await inCleanup;
+      // Bounded: if the cycle never reaches the cleanup the test fails in 5 s instead of hanging the whole suite.
+      await waitFor(() => cleanupEntered, "the first maintenance run to enter the cleanup");
       await cycle(); // a tick while the first run is busy: returns at once
       release();
       await first;
