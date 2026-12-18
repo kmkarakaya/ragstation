@@ -84,6 +84,10 @@ describe("cleanup hardening", () => {
       let running = 0;
       let maxRunning = 0;
       let release: () => void = () => {};
+      // The second tick may only start once the first run is inside the cleanup, and that is a fact about the
+      // machine's speed, not something a sleep can promise: the fake says when it got there.
+      let cleanupStarted!: () => void;
+      const inCleanup = new Promise<void>((resolve) => { cleanupStarted = resolve; });
       const cycle = createMaintenanceCycle({
         registry,
         jobRunner: { resumeQueued: async () => 0 },
@@ -92,13 +96,14 @@ describe("cleanup hardening", () => {
         cleanupRetiredPhysicalCollectionsFn: async () => {
           running += 1;
           maxRunning = Math.max(maxRunning, running);
+          cleanupStarted();
           await new Promise<void>((resolve) => { release = resolve; });
           running -= 1;
           return 0;
         },
       });
       const first = cycle();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await inCleanup;
       await cycle(); // a tick while the first run is busy: returns at once
       release();
       await first;
