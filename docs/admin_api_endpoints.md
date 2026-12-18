@@ -159,6 +159,15 @@ What the server is busy with right now, read from its live queues, generation sl
   "rerankModels": [
     { "model": "Horizon-Labs/multilingual-reranker-small", "threads": 6, "state": "ready", "inUse": 1, "waiting": 2 }
   ],
+  "queryEmbeddingCache": [
+    {
+      "target": { "provider": "builtin", "model": "onnx-community/embeddinggemma-2-ONNX", "serviceId": null },
+      "size": 38,
+      "bytes": 244224,
+      "hits": 121,
+      "misses": 402
+    }
+  ],
   "indexJobs": { "running": 2, "queued": 1, "maxConcurrent": 2 },
   "generation": [
     { "target": { "serviceId": "ollama-4f2a9c1b7e" }, "maxParallelRequests": 2, "inFlight": 2, "waiting": 1 }
@@ -176,6 +185,7 @@ What the server is busy with right now, read from its live queues, generation sl
 
 - `embeddingQueues`: one scheduler per embedding target this process has used: every built-in model (`state` `loading`, `ready` or `stopped`) and every external service + model (`state` always `ready`). `busyWith` is what it embeds now (`query` = searches, `document` = an index job's batch, `null` = idle), `queued` what waits and `waitingJobs` how many index jobs have batches waiting. How searches and document batches are scheduled: [concurrency.md](./concurrency.md#what-you-can-rely-on). Built-in entries also have `threads`: the onnxruntime threads the model runs with (`RAG_EMBEDDING_BUILTIN_THREADS`, resolved; see [configuration](./configuration.md)). External services have no `threads`; they have `maxParallelRequests` (the service's setting: index calls at once; the merged search call goes beside them) and `inFlight` (`{ query, document }` calls sent and not answered yet).
 - `rerankModels`: the built-in reranker models loaded or loading in this process (`state` `loading`, `ready`, `stopped` or `failed`), shared by every tenant. A model scores one request at a time: `inUse` is 0 or 1, `waiting` the requests queued for it, `threads` the onnxruntime threads (`RAG_EMBEDDING_BUILTIN_THREADS`). See [concurrency.md](./concurrency.md#reranking).
+- `queryEmbeddingCache`: one entry per embeddings instance this process has made — the cache that answers a question asked before without calling the model again. `size` and `bytes` are what it holds now (`bytes` counts the vectors and a little per entry, not the hash keys, so the real footprint is somewhat higher), `hits` and `misses` are counted since that instance was made, so a cache whose `hits` stay at 0 means every question is asked once. The limits are fixed, not settings: at most 512 entries and an estimated 32 MiB per instance, a 10-minute TTL, and a question over 16 KiB is never cached. What the cache does and does not retain: [concurrency.md](./concurrency.md#what-you-can-rely-on). Another tenant's services are not listed.
 - `indexJobs`: index jobs this server process runs and the ones waiting for a slot (Settings > Load > *Index jobs at once*). The CLI indexer runs in its own process and is not counted.
 - `generation`: one entry per chat service used since the server started: `inFlight` answers being generated, `waiting` answers in RAGStation's queue, and the service's `maxParallelRequests`. Waiting inside the LLM server itself is not visible to RAGStation (it counts in `generationMs`).
 - `process`: measured inside the server process. `cpuPercent` is the share of one core used (user + system, all threads, so the built-in model's and the parsing worker's threads count and the value can exceed 100); `eventLoopLagMs` is how late the main thread's timers fired (a high `p99` or `max` means the HTTP thread was blocked; document parsing and the built-in model run in worker threads, so they do not show up here). CPU and lag cover the last ~10 seconds, sampled once a second; the first read after the server started has no window yet and shows 0. `rssMb` and `heapUsedMb` are current.

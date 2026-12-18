@@ -17,6 +17,7 @@ import {
   type DocumentRequestOptions,
   type EmbeddingSchedulerStatus,
 } from "./scheduler.js";
+import type { QueryEmbeddingCacheStats } from "./queryCache.js";
 import {
   BUILTIN_EMBEDDING_BATCH_SIZE,
   DEFAULT_BUILTIN_EMBEDDING_MODEL,
@@ -30,6 +31,7 @@ import {
 export { EmbeddingHttpError, OpenAICompatibleEmbeddings } from "./openaiCompatibleEmbeddings.js";
 export { BuiltinModelLoadError, builtinModelRuntimeStates, clearLoadedBuiltinModels, closeBuiltinModels, isBuiltinModelCached } from "./builtin.js";
 export { QueryEmbeddingCache } from "./queryCache.js";
+export type { QueryEmbeddingCacheStats } from "./queryCache.js";
 export type { BuiltinModelRuntimeState, EmbeddingWaitReason, QueryEmbeddingHooks } from "./builtin.js";
 export * from "./models.js";
 
@@ -162,7 +164,10 @@ export function documentEmbeddingBatchSize(provider: EmbeddingProvider): number 
 }
 
 /** One instance per provider/model (a built-in model is loaded once, not on every request). */
-const instances = new Map<string, Embeddings>();
+const instances = new Map<string, { embeddings: Embeddings; target: RegisteredTarget }>();
+
+/** What a live instance was made for, kept so GET /v1/admin/runtime can show it without naming a collection. */
+type RegisteredTarget = { provider: EmbeddingProvider; model: string; serviceId: string | null };
 
 /**
  * Embeds a search query and reports its stage: built-in models say when they wait (model loading, an indexing
@@ -267,20 +272,38 @@ export function getEmbeddings(
     key = `${schedulerKey}|${connection.baseUrl}|${connection.version}`;
   }
 
-  let instance = instances.get(key);
-  if (!instance) {
-    if (schedulerKey) {
-      // Forget the instances of this service's earlier URL/key versions (their scheduler is shared and stays).
-      for (const existing of instances.keys()) {
-        if (existing.startsWith(`${schedulerKey}|`)) instances.delete(existing);
-      }
+  const registered = instances.get(key);
+  if (registered) return registered.embeddings;
+  if (schedulerKey) {
+    // Forget the instances of this service's earlier URL/key versions (their scheduler is shared and stays).
+    for (const existing of instances.keys()) {
+      if (existing.startsWith(`${schedulerKey}|`)) instances.delete(existing);
     }
-    instance = target.provider === "builtin"
-      ? new BuiltinEmbeddings({ model: target.model, cacheDir: embedding.cacheDir, threads: embedding.builtinThreads })
-      : createOpenAICompatibleEmbeddings(runtimeConfig, target, undefined, schedulerKey);
-    instances.set(key, instance);
   }
-  return instance;
+  const embeddings = target.provider === "builtin"
+    ? new BuiltinEmbeddings({ model: target.model, cacheDir: embedding.cacheDir, threads: embedding.builtinThreads })
+    : createOpenAICompatibleEmbeddings(runtimeConfig, target, undefined, schedulerKey);
+  instances.set(key, {
+    embeddings,
+    target: { provider: target.provider, model: target.model, serviceId: target.serviceId ?? null },
+  });
+  return embeddings;
+}
+
+export type QueryEmbeddingCacheState = RegisteredTarget & QueryEmbeddingCacheStats;
+
+/**
+ * The query-embedding cache of every embeddings instance this process has made (GET /v1/admin/runtime): how much
+ * it holds and how often a search was answered from it instead of the model. Nothing here names a question.
+ */
+export function queryEmbeddingCacheStates(): QueryEmbeddingCacheState[] {
+  const states: QueryEmbeddingCacheState[] = [];
+  for (const { embeddings, target } of instances.values()) {
+    // Only the two classes that have a cache; a test double passed in by hand has none.
+    if (!(embeddings instanceof BuiltinEmbeddings) && !(embeddings instanceof OpenAICompatibleEmbeddings)) continue;
+    states.push({ ...target, ...embeddings.queryCacheStats });
+  }
+  return states;
 }
 
 export type EmbeddingTargetStatus = {

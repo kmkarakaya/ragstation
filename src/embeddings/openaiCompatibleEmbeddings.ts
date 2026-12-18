@@ -2,7 +2,7 @@ import { Embeddings } from "@langchain/core/embeddings";
 import type { FetchLike } from "../providers/openaiCompatible.js";
 import type { QueryEmbeddingHooks } from "./builtin.js";
 import { abortError, type DocumentRequestOptions, type EmbeddingScheduler, type EmbedKind } from "./scheduler.js";
-import { QueryEmbeddingCache } from "./queryCache.js";
+import { QueryEmbeddingCache, type QueryEmbeddingCacheStats } from "./queryCache.js";
 
 /**
  * Embeddings from any OpenAI-compatible `/v1/embeddings` API (Ollama, LM Studio, vLLM, OpenAI...). Every call
@@ -193,6 +193,11 @@ export class OpenAICompatibleEmbeddings extends Embeddings {
     return this.embedDocumentBatch(documents.map(({ text, title }) => (title ? `${title}\n\n${text}` : text)), options);
   }
 
+  /** What GET /v1/admin/runtime shows for this service's query cache: entries held, bytes and hits/misses. */
+  get queryCacheStats(): QueryEmbeddingCacheStats {
+    return this.queryCache.stats();
+  }
+
   /** `hooks` report the query's stage (retrieve/query); `hooks.signal` takes it out of the queue. */
   async embedQuery(text: string, hooks: QueryEmbeddingHooks = {}): Promise<number[]> {
     if (hooks.signal?.aborted) throw abortError();
@@ -203,7 +208,8 @@ export class OpenAICompatibleEmbeddings extends Embeddings {
       onWaiting: hooks.onWaiting,
       onStart: hooks.onStart,
       queueTimeout: hooks.queueTimeout,
-      getCached: () => this.queryCache.get(text),
+      // Not counted: this is the search above looking again, not a second search.
+      getCached: () => this.queryCache.peek(text),
       onResolved: (vector) => this.queryCache.set(text, vector),
     });
   }

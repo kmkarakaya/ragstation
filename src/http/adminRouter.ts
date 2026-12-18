@@ -89,7 +89,7 @@ import { rerankRuntimeStates } from "../reranking/builtinReranker.js";
 import { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/index.js";
 import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
 import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../ocr/settings.js";
-import { externalEmbeddingQueueStates } from "../embeddings/index.js";
+import { externalEmbeddingQueueStates, queryEmbeddingCacheStates } from "../embeddings/index.js";
 import { waitingForSlotMessage } from "../indexing/jobRunner.js";
 import { LLM_CONCURRENCY_NOTE } from "../chat.js";
 import { EMBEDDING_PROVIDERS } from "../embeddings/models.js";
@@ -1084,6 +1084,12 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
             inFlight: limit.inUse,
             waiting: limit.waiting,
           })),
+        // One entry per embeddings instance this process has made: its query-embedding cache (how many vectors it
+        // holds and how often a search was answered from it instead of the model). Another tenant's services are
+        // not listed, like the queues above; no entry names a question or a collection.
+        queryEmbeddingCache: queryEmbeddingCacheStates()
+          .filter((state) => visibleEmbeddingService(state.serviceId))
+          .map(({ provider, model, serviceId, ...stats }) => ({ target: { provider, model, serviceId }, ...stats })),
         process: processStats.read(),
         uptimeSec: Math.floor(process.uptime()),
       });

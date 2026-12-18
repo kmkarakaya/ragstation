@@ -12,7 +12,7 @@ import {
   type DocumentRequestOptions,
   type EmbeddingSchedulerStatus,
 } from "./scheduler.js";
-import { QueryEmbeddingCache } from "./queryCache.js";
+import { QueryEmbeddingCache, type QueryEmbeddingCacheStats } from "./queryCache.js";
 
 /**
  * In-process embeddings (transformers.js on CPU). The model is downloaded into cacheDir on first use and
@@ -371,6 +371,11 @@ export class BuiltinEmbeddings extends Embeddings {
     return this.scheduler().embedDocuments(documents.map((document) => builtinDocumentInput(this.spec, document)), options);
   }
 
+  /** What GET /v1/admin/runtime shows for this model's query cache: entries held, bytes and hits/misses. */
+  get queryCacheStats(): QueryEmbeddingCacheStats {
+    return this.queryCache.stats();
+  }
+
   /**
    * `hooks` (optional, used by retrieve/query to report their stage) say when the request has to wait (for the
    * model to load, for an indexing batch, for other searches) and when the model starts on it; `hooks.signal`
@@ -393,7 +398,8 @@ export class BuiltinEmbeddings extends Embeddings {
       onWaiting: hooks.onWaiting,
       onStart: hooks.onStart,
       queueTimeout,
-      getCached: () => this.queryCache.get(text),
+      // Not counted: this is the search above looking again, not a second search.
+      getCached: () => this.queryCache.peek(text),
       onResolved: (vector) => this.queryCache.set(text, vector),
     });
   }

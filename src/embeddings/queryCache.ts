@@ -13,6 +13,18 @@ export type QueryEmbeddingCacheOptions = {
   now?: () => number;
 };
 
+/** Counters of one query-embedding cache; `size`/`bytes` are what it holds now, `hits`/`misses` since it was made. */
+export type QueryEmbeddingCacheStats = {
+  /** Entries held now, within the limits above. */
+  size: number;
+  /** Estimated bytes of the vectors held now (`bytes` counts the vectors and a little per entry, not the keys). */
+  bytes: number;
+  /** Searches answered from the cache since the cache was made. */
+  hits: number;
+  /** Searches that were not in the cache (also the ones too long to cache). */
+  misses: number;
+};
+
 type CacheEntry = {
   vector: readonly number[];
   expiresAt: number;
@@ -42,25 +54,29 @@ export class QueryEmbeddingCache {
     this.now = options.now ?? Date.now;
   }
 
+  /** A search's own lookup: counted as one hit or one miss, whatever the answer. */
   get(text: string): number[] | undefined {
-    if (Buffer.byteLength(text) > this.maxQueryBytes) {
-      this.misses += 1;
-      return undefined;
-    }
+    const vector = this.peek(text);
+    if (vector === undefined) this.misses += 1;
+    else this.hits += 1;
+    return vector;
+  }
+
+  /**
+   * The same lookup without counting it. The scheduler looks a query up again just before it dispatches the call,
+   * which is the search that already counted its miss, not a second search.
+   */
+  peek(text: string): number[] | undefined {
+    if (Buffer.byteLength(text) > this.maxQueryBytes) return undefined;
     const key = queryCacheKey(text);
     const entry = this.entries.get(key);
-    if (!entry) {
-      this.misses += 1;
-      return undefined;
-    }
+    if (!entry) return undefined;
     if (this.now() >= entry.expiresAt) {
       this.delete(key, entry);
-      this.misses += 1;
       return undefined;
     }
     this.entries.delete(key);
     this.entries.set(key, entry);
-    this.hits += 1;
     return entry.vector.slice();
   }
 
@@ -90,7 +106,8 @@ export class QueryEmbeddingCache {
     return this.entries.size;
   }
 
-  stats(): { size: number; bytes: number; hits: number; misses: number } {
+  /** What GET /v1/admin/runtime shows. Counters are for the life of the cache, not per window. */
+  stats(): QueryEmbeddingCacheStats {
     return { size: this.entries.size, bytes: this.bytes, hits: this.hits, misses: this.misses };
   }
 

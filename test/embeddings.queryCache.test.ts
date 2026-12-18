@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { config } from "../src/config.js";
 import {
+  clearEmbeddingInstances,
   embedQueryWithStages,
   getEmbeddings,
   QueryEmbeddingCache,
+  queryEmbeddingCacheStates,
 } from "../src/embeddings/index.js";
 import { EmbeddingScheduler } from "../src/embeddings/scheduler.js";
 
@@ -168,3 +172,57 @@ describe("EmbeddingScheduler query cache callbacks", () => {
   });
 });
 
+describe("queryEmbeddingCacheStates", () => {
+  it("shows what each instance holds, and gives a changed service URL or key a fresh cache", async () => {
+    // The server's instances are made without a fetch of their own, so this test answers on a real port.
+    let calls = 0;
+    const fake = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        calls += 1;
+        const texts = JSON.parse(body).input as string[];
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data: texts.map((_text, index) => ({ index, embedding: [0.25, 0.75] })) }));
+      });
+    });
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(fake.address() as AddressInfo).port}/v1`;
+    const target = (version: string) => ({
+      provider: "openai-compatible" as const,
+      model: "freshness-model",
+      serviceId: "svc-freshness",
+      connection: { serviceId: "svc-freshness", baseUrl, apiKey: "test", version },
+    });
+    const states = () => queryEmbeddingCacheStates().filter((state) => state.model === "freshness-model");
+
+    try {
+      assert.deepEqual(states(), [], "nothing embedded yet");
+      getEmbeddings(config, target("v1"), { fetch: async () => { throw new Error("not used"); } });
+      assert.deepEqual(states(), [], "an instance made with its own fetch belongs to its caller, not to the server");
+
+      const before = getEmbeddings(config, target("v1"));
+      await before.embedQuery("what is RAG?");
+      assert.equal(states().length, 1, JSON.stringify(states()));
+      assert.equal(states()[0]?.size, 1);
+      assert.equal(states()[0]?.misses, 1);
+      assert.equal(states()[0]?.hits, 0);
+      assert.ok(states()[0]!.bytes > 0);
+      await before.embedQuery("what is RAG?");
+      assert.equal(states()[0]?.hits, 1);
+
+      // The service's URL or key changed: a new instance, so the vectors of the old connection are not reused.
+      const after = getEmbeddings(config, target("v2"));
+      assert.notEqual(after, before);
+      assert.equal(states().length, 1, "the instance of the old version is forgotten, not added to");
+      assert.equal(states()[0]?.size, 0, "the fresh cache holds nothing");
+      await after.embedQuery("what is RAG?");
+      assert.equal(calls, 2, "the same question is embedded again on the new connection");
+      assert.equal(states()[0]?.size, 1);
+    } finally {
+      fake.closeAllConnections?.();
+      await new Promise<void>((resolve) => fake.close(() => resolve()));
+      clearEmbeddingInstances();
+    }
+  });
+});

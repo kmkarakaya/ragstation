@@ -4432,8 +4432,43 @@ components:
             (first use after a start; the first use ever also downloads it). Never names collections or tenants.
     RuntimeResponse:
       type: object
-      required: [embeddingQueues, indexJobs, generation, process, uptimeSec]
+      required: [embeddingQueues, queryEmbeddingCache, indexJobs, generation, process, uptimeSec]
       properties:
+        queryEmbeddingCache:
+          type: array
+          description: >-
+            One entry per embeddings instance this process has made: the cache that answers a repeated question
+            without calling the model again (up to 512 entries and an estimated 32 MiB per instance, 10-minute
+            TTL). `hits`/`misses` count since the instance was made, so a cache that never hits means every
+            question is asked once. Another tenant's services are not listed. No entry names a question.
+          items:
+            type: object
+            required: [target, size, bytes, hits, misses]
+            properties:
+              target:
+                type: object
+                required: [provider, model, serviceId]
+                properties:
+                  provider:
+                    type: string
+                  model:
+                    type: string
+                  serviceId:
+                    type: [string, "null"]
+              size:
+                type: integer
+                description: Entries held now.
+              bytes:
+                type: integer
+                description: >-
+                  Estimated bytes of the vectors held now. It counts the vectors and a little per entry, not the
+                  hash keys, so the real footprint is somewhat higher.
+              hits:
+                type: integer
+                description: Searches answered from the cache.
+              misses:
+                type: integer
+                description: Searches that were not in the cache (also the ones over 16 KiB, which are never cached).
         embeddingQueues:
           type: array
           description: >-

@@ -336,9 +336,16 @@ describe("a request that waits too long in the model's queue gets 503 with Retry
       releaseLoad();
       await loading;
 
-      assert.deepEqual(Object.keys(runtime).sort(), ["embeddingQueues", "generation", "indexJobs", "process", "rerankModels", "uptimeSec"]);
+      assert.deepEqual(Object.keys(runtime).sort(), ["embeddingQueues", "generation", "indexJobs", "process", "queryEmbeddingCache", "rerankModels", "uptimeSec"]);
       assert.ok(Array.isArray(runtime.embeddingQueues));
       assert.ok(Array.isArray(runtime.generation));
+      // The query cache of the instance made for the collection's model; embedQuery is stubbed in this file, so
+      // nothing was ever stored in it, but the entry is there with its counters.
+      const cacheEntry = runtime.queryEmbeddingCache.find((entry: any) => entry.target.model === MODEL);
+      assert.deepEqual(Object.keys(cacheEntry).sort(), ["bytes", "hits", "misses", "size", "target"]);
+      assert.deepEqual(cacheEntry.target, { provider: "builtin", model: MODEL, serviceId: null });
+      assert.equal(cacheEntry.size, 0);
+      assert.deepEqual(Object.keys(runtime.queryEmbeddingCache[0]).sort(), ["bytes", "hits", "misses", "size", "target"]);
       assert.deepEqual(runtime.indexJobs, { running: 1, queued: 0, maxConcurrent: 2 });
       assert.ok(Number.isInteger(runtime.uptimeSec));
       assert.deepEqual(Object.keys(runtime.process).sort(), ["cores", "cpuPercent", "eventLoopLagMs", "heapUsedMb", "rssMb"]);
