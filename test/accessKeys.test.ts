@@ -12,6 +12,7 @@ import { normalizeAllowedOrigin } from "../src/http/accessKeyRoutes.js";
 import { createAdminAuthService } from "../src/http/adminAuth.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import { seedAdminUsers, TEST_PASSWORD } from "./helpers/authSession.js";
+import { waitFor } from "./helpers/waitFor.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import { isOriginAllowed, isSameOrigin } from "../src/http/ragAccess.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
@@ -466,7 +467,9 @@ describe("the public RAG API with access keys", () => {
     await running;
     client.abort();
     await pending;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The row comes when the server notices the client is gone (src/observability/logger.ts writes it on the
+    // response's close), which is after the client gave up: wait for the row, not for a fixed time.
+    await waitFor(() => logs.some((event) => event.operation === "retrieve"), "the 499 row of the request the client hung up");
     const rows = logs.filter((event) => event.operation === "retrieve");
     assert.equal(rows.length, 1);
     assert.deepEqual([rows[0]!.status, rows[0]!.errorCode, rows[0]!.details?.statusCode, rows[0]!.details?.cause, rows[0]!.details?.k],

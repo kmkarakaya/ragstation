@@ -3106,24 +3106,32 @@ describe("v1 admin and rag api endpoints", () => {
       activeVersion: 'v-p24-signal',
     });
 
+    // Two promises the code path under test resolves, so the test never waits on a clock: `guardEntered`
+    // says the guard is running and holds the signal (its abort listeners exist only from this moment),
+    // `guardSawAbort` says whether the abort reached that signal.
+    let markGuardEntered!: () => void;
+    const guardEntered = new Promise<void>((resolve) => { markGuardEntered = resolve; });
+    let markGuardSawAbort!: (aborted: boolean) => void;
+    const guardSawAbort = new Promise<boolean>((resolve) => { markGuardSawAbort = resolve; });
+
     let resolveCalled = false;
     let signalCapturedInGuard: AbortSignal | undefined;
-    resolveReadableCollectionOverride = async (req: any, deps: any, runtimeConfig: any, options?: any) => {
+    resolveReadableCollectionOverride = async (_req: any, _deps: any, _runtimeConfig: any, options?: any) => {
       resolveCalled = true;
       signalCapturedInGuard = options?.abortSignal;
-      
-      if (signalCapturedInGuard) {
-        // If signal exists, we can wait a bit to ensure we see the abort
-        if (signalCapturedInGuard.aborted) return { id: collectionId, status: 'ready', activePhysicalCollection, activeVersion: 'v-p24-signal' } as any;
-        
-        await new Promise((resolve) => {
-          const timeout = setTimeout(resolve, 100); // Max wait 100ms
-          signalCapturedInGuard!.addEventListener('abort', () => {
-            clearTimeout(timeout);
-            resolve(true);
-          }, { once: true });
-        });
-      }
+      markGuardEntered();
+
+      // Stay in flight until the abort reaches the signal, so the abort lands on an open response and
+      // `createRequestAbortSignal` in src/http/ragRouter.ts still has somewhere to report it to. The 2 s
+      // cap only bounds how long a broken build takes to fail; passing needs the event, not the clock.
+      const signal = signalCapturedInGuard;
+      const aborted = signal
+        ? await Promise.race([
+            new Promise<boolean>((resolve) => signal.addEventListener('abort', () => resolve(true), { once: true })),
+            new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000)),
+          ])
+        : false;
+      markGuardSawAbort(aborted);
 
       return {
         id: collectionId,
@@ -3142,11 +3150,11 @@ describe("v1 admin and rag api endpoints", () => {
         signal: controller.signal,
       });
 
-      // Give it a bit more time to reach the handler and start waiting
-      await new Promise(resolve => setTimeout(resolve, 20));
-      
+      // Abort once the guard holds the signal. A request that answers before it ever reaches the guard
+      // settles `fetchPromise` first, and the assertions below then fail instead of the test hanging.
+      await Promise.race([guardEntered, fetchPromise.then(() => undefined, () => undefined)]);
       controller.abort();
-      
+
       await fetchPromise;
     } catch (err: any) {
       if (err.name !== 'AbortError') throw err;
@@ -3154,13 +3162,9 @@ describe("v1 admin and rag api endpoints", () => {
       resolveReadableCollectionOverride = undefined;
     }
 
-    for (let i = 0; i < 20 && !signalCapturedInGuard?.aborted; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-
     assert.ok(resolveCalled, 'resolveReadableCollectionOverride should have been called');
     assert.ok(signalCapturedInGuard, 'Signal should have been captured in guard (req.signal might be missing in this Node/Express version)');
-    assert.ok(signalCapturedInGuard?.aborted, 'Captured signal should be aborted');
+    assert.ok(await guardSawAbort, 'the abort signal the router passes to the readability guard was never aborted');
   });
 
   it("normal retrieve requests do not abort RAG work when the request body is closed", async () => {

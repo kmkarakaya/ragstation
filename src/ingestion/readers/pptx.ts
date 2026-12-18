@@ -1,9 +1,8 @@
-import fs from "node:fs/promises";
 import path from "node:path";
-import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
+import { loadZipFile, type ZipArchive } from "./zipFile.js";
 import type { FileReadResult } from "../formats.js";
 
 const NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -103,33 +102,28 @@ function parseRelationships(xml: string, baseDir: string): Relationship[] {
   });
 }
 
-async function readEntry(zip: JSZip, name: string): Promise<string | null> {
-  const entry = zip.file(name);
-  return entry ? entry.async("string") : null;
-}
-
 /** Slide parts in presentation order; falls back to the numeric order of ppt/slides/slideN.xml. */
-async function slidePaths(zip: JSZip): Promise<string[]> {
-  const presentation = await readEntry(zip, "ppt/presentation.xml");
-  const rels = await readEntry(zip, "ppt/_rels/presentation.xml.rels");
+async function slidePaths(archive: ZipArchive): Promise<string[]> {
+  const presentation = await archive.readText("ppt/presentation.xml");
+  const rels = await archive.readText("ppt/_rels/presentation.xml.rels");
   if (presentation && rels) {
     const byId = new Map(parseRelationships(rels, "ppt").map((rel) => [rel.id, rel.target]));
     const ordered = descendants(parseXml(presentation), NS_P, "sldId")
       .map((slideId) => byId.get(slideId.getAttributeNS(NS_R, "id") ?? ""))
-      .filter((target): target is string => typeof target === "string" && zip.file(target) !== null);
+      .filter((target): target is string => typeof target === "string" && archive.has(target));
     if (ordered.length > 0) return ordered;
   }
-  return Object.keys(zip.files)
+  return Object.keys(archive.zip.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
     .sort((left, right) => Number(left.match(/(\d+)\.xml$/)![1]) - Number(right.match(/(\d+)\.xml$/)![1]));
 }
 
-async function slideNotes(zip: JSZip, slidePath: string): Promise<string[]> {
+async function slideNotes(archive: ZipArchive, slidePath: string): Promise<string[]> {
   const relsPath = `${path.posix.dirname(slidePath)}/_rels/${path.posix.basename(slidePath)}.rels`;
-  const rels = await readEntry(zip, relsPath);
+  const rels = await archive.readText(relsPath);
   if (!rels) return [];
   const notesPath = parseRelationships(rels, path.posix.dirname(slidePath)).find((rel) => rel.type.endsWith(REL_NOTES))?.target;
-  const notes = notesPath ? await readEntry(zip, notesPath) : null;
+  const notes = notesPath ? await archive.readText(notesPath) : null;
   if (!notes) return [];
   return collectShapes(parseXml(notes))
     .filter((shape) => shape.placeholder === "body")
@@ -143,19 +137,19 @@ export class PptxLoader extends BaseDocumentLoader {
   }
 
   async load(): Promise<Document[]> {
-    const zip = await JSZip.loadAsync(await fs.readFile(this.filePath));
-    const slides = await slidePaths(zip);
+    const archive = await loadZipFile(this.filePath);
+    const slides = await slidePaths(archive);
     if (slides.length === 0) throw new Error("Not a PowerPoint presentation: it has no slides.");
     const documents: Document[] = [];
 
     for (const [index, slidePath] of slides.entries()) {
-      const xml = await readEntry(zip, slidePath);
+      const xml = await archive.readText(slidePath);
       if (!xml) continue;
       const shapes = collectShapes(parseXml(xml)).filter((shape) => shape.placeholder === null || !SKIPPED_PLACEHOLDERS.has(shape.placeholder));
       const isTitle = (shape: ShapeText) => shape.placeholder === "title" || shape.placeholder === "ctrTitle";
       const title = shapes.filter(isTitle).flatMap((shape) => shape.lines).join(" ");
       const lines = shapes.filter((shape) => !isTitle(shape)).flatMap((shape) => shape.lines);
-      const notes = await slideNotes(zip, slidePath);
+      const notes = await slideNotes(archive, slidePath);
 
       const parts: string[] = [];
       if (title) parts.push(`# ${title}`);

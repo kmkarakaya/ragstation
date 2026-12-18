@@ -6805,8 +6805,9 @@ components:
             FILE_SKIPPED: a file could not be read and is not in the index (details: file, reason). FILE_WARNING: a
             file was indexed, but something about it may need attention (details: file, code, message; code is
             FILE_HAS_NO_TEXT for a file without readable text (for example a scanned PDF while OCR is off),
-            FILE_NOT_UTF8 for a text file that is not valid UTF-8, FILE_OCR_INCOMPLETE when some scanned pages or an
-            image could not be OCR'd, or FILE_OCR_LOW_CONFIDENCE when OCR text may contain mistakes). At most 50 of
+            FILE_NOT_UTF8 for a text file that is not valid UTF-8, FILE_ENCRYPTED_PARTS when part of an e-book is
+            encrypted and could not be read, FILE_OCR_INCOMPLETE when some scanned pages or an image could not be
+            OCR'd, or FILE_OCR_LOW_CONFIDENCE when OCR text may contain mistakes). At most 50 of
             these events per job; SOURCE_ANALYSIS_COMPLETED still counts every unsupported or skipped file.
         level:
           type: string

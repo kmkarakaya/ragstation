@@ -1,18 +1,83 @@
-import { adminCollectionFilesUrl, adminMutationRequest, apiRequest, normalizeError } from "../api.js";
+import { adminCollectionFilesUrl, adminMutationRequest, adminUploadRequest, apiRequest, normalizeError } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
-import { SLOW_SERVER_TEXT, appendText, clearNode, createBadge, createButton, createEl, formatBytes, formatCount, formatDateTime, showErrorToast, showToast, startSlowNotice } from "../dom.js";
+import { SLOW_SERVER_TEXT, appendChildren, appendText, clearNode, createBadge, createButton, createEl, formatBytes, formatCount, formatDateTime, showErrorToast, showToast, startSlowNotice } from "../dom.js";
 import { describeUploadLimits } from "../serverInfo.js";
 import { elements, state } from "../state.js";
+import { applyRequestProgress, runUpload, uploadFinishedMessage, uploadReportComplete } from "../uploads.js";
 import { loadAdminCollectionDetail, mergeCollectionIntoState } from "./collections.js";
 import { reindexCollection, renderCollectionIndexStateBanner } from "./inspector.js";
 import { settingValues } from "./settings.js";
 
 // ---- Documents tab (a client of the files API) ----
 
+// The uploads of the session, tracked here and not in state.files: resetFilesTab() replaces that object
+// whenever the selection changes, so an upload keeps its own entries and the collection it was started in finds
+// it again when it is opened. An upload that ended stays while a file did not go in, so that opening the
+// collection shows its report; one that ended with every file stored is dropped, the document list saying all
+// of it. A set and not one variable because a collection switch leaves its upload running while another one may
+// start in the collection opened, and a sign-out has to reach every one of them. A collection has at most one
+// upload of its own at a time: the tab refuses a second while it shows the first (uploadCollectionDocuments).
+const uploads = new Set();
+
+/**
+ * The session has ended (sign-out): no further batch of an upload still sending goes out, and the ones that have
+ * ended leave the screen with it. What already went up stays in the collection it went to; the files still to
+ * come are only marked as not sent in the upload's own report, which is not shown anywhere: a stopped upload
+ * draws nothing and toasts nothing (uploadCollectionDocuments), so the next sign-in sees neither that upload
+ * nor its report. They leave the set here as well: nothing can show one again (showUploadOf() skips a stopped
+ * upload, and the ones that ended have already been through endUpload()), so staying would hold the picked
+ * files and their report for the session that follows for nothing.
+ */
+export function stopUploadsInFlight() {
+    // The set is emptied and every upload marked, over a copy: the flag is what keeps a stopped upload from
+    // sending its next batch (the loop asks the upload itself), while the set is only what a collection's tab
+    // can show again.
+    const session = [...uploads];
+    uploads.clear();
+    for (const upload of session) upload.stopped = true;
+}
+
 export function resetFilesTab() {
-    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [] };
+    // An upload started in the collection that is closing is not stopped here: the user picked those files for
+    // that collection, so its remaining batches still go there. It only stops drawing until that collection is
+    // opened again, because the state.files it drew into is replaced below.
+    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
+    showUploadOf(state.selectedCollection?.id);
     renderCollectionFiles();
+}
+
+/**
+ * Shows the collection's upload in the tab just built: the one still sending, whose bars move and which no
+ * second upload may run beside, or the last one that ended with a file that did not go in. A collection with
+ * neither shows no upload. The entries are the upload's own array, which is what makes uploadIsOnScreen() true
+ * again, so the upload goes on as if the user had never left.
+ */
+function showUploadOf(collectionId) {
+    if (!collectionId) return;
+    let ended = null;
+    for (const upload of uploads) {
+        if (upload.collectionId !== collectionId || upload.stopped) continue;
+        if (!upload.done) {
+            state.files.upload = { entries: upload.entries };
+            state.files.uploading = true;
+            return;
+        }
+        ended = upload;
+    }
+    if (!ended) return;
+    state.files.upload = { entries: ended.entries };
+    state.files.rejected = [...ended.report.rejected, ...ended.report.notSent];
+}
+
+/**
+ * True while the tab on screen still shows this upload. A collection switch or a sign-out replaces state.files,
+ * so an upload that is no longer the one the tab shows neither draws into it nor writes to it; opening the
+ * collection it was started in again puts it back (showUploadOf), except after a sign-out, which takes it for
+ * good: the next session sees neither the upload nor its report.
+ */
+function uploadIsOnScreen(upload) {
+    return state.files.upload?.entries === upload.entries;
 }
 
 export function setFilesUploadStatus(text) {
@@ -142,6 +207,10 @@ function renderFolderIndexStatus(folderIndex, fileCount) {
 
 export function renderCollectionFiles() {
     if (!elements.tabFiles) return;
+    // Drawn before anything else: this function returns early for a collection with no documents yet and for one
+    // still loading, and the upload report has to disappear or stay in those cases too. The panel is a sibling
+    // of the file list, not a child of it, so clearing the list does not touch it.
+    renderUploadProgress();
     const files = state.files || {};
     const data = files.data;
     const canManage = canAdminAction("manageDocuments");
@@ -253,6 +322,98 @@ export function renderCollectionFiles() {
     }
 }
 
+/** A progress bar: a track with a colored fill at the given width (0 to 100). */
+function createProgressBar(percent, fillClass) {
+    const track = createEl("div", "h-2 overflow-hidden rounded-full bg-slate-200");
+    const fill = createEl("div", `h-full rounded-full transition-all duration-150 ${fillClass}`);
+    fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    track.appendChild(fill);
+    return track;
+}
+
+/** The fill color of a file's bar: indigo while sending, green when done, red when refused or failed. */
+function uploadBarClass(status) {
+    if (status === "done") return "bg-emerald-500";
+    if (status === "rejected" || status === "failed") return "bg-rose-500";
+    if (status === "skipped") return "bg-slate-400";
+    if (status === "pending") return "bg-slate-300";
+    return "bg-indigo-600";
+}
+
+/** The color of a file's status text, matching its bar. */
+function uploadStatusClass(status) {
+    if (status === "done") return "text-emerald-700";
+    if (status === "rejected" || status === "failed") return "text-rose-700";
+    if (status === "uploading") return "text-slate-600";
+    return "text-slate-500";
+}
+
+function uploadStatusText(entry, percent) {
+    if (entry.status === "uploading") return `${percent}% · ${formatBytes(entry.loaded)} of ${formatBytes(entry.total)}`;
+    if (entry.status === "done") return "Done";
+    if (entry.status === "pending") return "Waiting";
+    if (entry.status === "skipped") return "Not uploaded";
+    return entry.reason || "Not uploaded";
+}
+
+/** The upload progress: one bar for the whole upload and, for more than one file, one bar per file. */
+export function renderUploadProgress() {
+    const panel = elements.filesUploadProgress;
+    if (!panel) return;
+    const entries = state.files.upload?.entries;
+    if (!entries || entries.length === 0) {
+        panel.classList.add("hidden");
+        clearNode(panel);
+        return;
+    }
+    panel.classList.remove("hidden");
+    clearNode(panel);
+
+    const totalBytes = entries.reduce((sum, entry) => sum + entry.total, 0);
+    const loadedBytes = entries.reduce((sum, entry) => sum + (entry.status === "done" ? entry.total : entry.loaded), 0);
+    const totalPercent = totalBytes > 0 ? Math.floor((loadedBytes / totalBytes) * 100) : 0;
+    const finished = entries.filter((entry) => entry.status !== "pending" && entry.status !== "uploading").length;
+
+    const header = createEl("div", "flex items-center justify-between text-xs");
+    appendChildren(header, [
+        createEl("span", "font-semibold text-slate-700", `Uploading documents: ${finished} of ${entries.length} files`),
+        createEl("span", "text-slate-500", `${formatBytes(loadedBytes)} of ${formatBytes(totalBytes)} · ${totalPercent}%`),
+    ]);
+    const total = createEl("div", "space-y-1");
+    appendChildren(total, [header, createProgressBar(totalPercent, "bg-indigo-600")]);
+    panel.appendChild(total);
+
+    if (entries.length > 1) {
+        const list = createEl("ul", "mt-3 max-h-56 space-y-2 overflow-y-auto");
+        for (const entry of entries) {
+            const percent = entry.total > 0 ? Math.floor((entry.loaded / entry.total) * 100) : 0;
+            const row = createEl("div", "flex items-center justify-between gap-2 text-xs");
+            const name = createEl("span", "truncate text-slate-700", entry.file.name);
+            name.title = entry.file.name;
+            appendChildren(row, [
+                name,
+                createEl("span", `shrink-0 ${uploadStatusClass(entry.status)}`, uploadStatusText(entry, percent)),
+            ]);
+            const item = createEl("li", "space-y-1");
+            appendChildren(item, [row, createProgressBar(percent, uploadBarClass(entry.status))]);
+            list.appendChild(item);
+        }
+        panel.appendChild(list);
+    }
+}
+
+let uploadProgressFrameRequested = false;
+
+/** Progress events arrive many times a second; one redraw per animation frame is plenty. */
+function scheduleUploadProgressRender() {
+    if (uploadProgressFrameRequested) return;
+    uploadProgressFrameRequested = true;
+    requestAnimationFrame(() => {
+        uploadProgressFrameRequested = false;
+        renderUploadProgress();
+    });
+}
+
 export async function refreshSelectedCollectionAfterFileChange() {
     const id = state.selectedCollection?.id;
     if (!id) return;
@@ -276,41 +437,102 @@ export async function uploadCollectionDocuments(fileList) {
         showToast("Your role cannot upload documents.", "error");
         return;
     }
+    // One upload at a time in this tab: a second one while a batch is running would mix the two reports. This
+    // is also what keeps an upload of the collection open from being started twice: showUploadOf() set the flag
+    // when the tab came back to it. An upload of another collection does not block one here.
     if (state.files.uploading) return;
+    const entries = files.map((file) => ({ file, status: "pending", loaded: 0, total: file.size }));
+    // The name the toast uses when this tab is gone: the collection these files were picked for, which is not
+    // the one open when the upload ends. It is taken now, while the selection is still the one that picked them.
+    const upload = { collectionId: collection.id, collectionName: collection.displayName || collection.id, entries, stopped: false };
+    // These files replace what this collection's tab showed before: a report of an earlier upload is not shown
+    // again once the user has moved on to a new one. (An upload of the collection still sending cannot be here,
+    // the guard above refuses it.)
+    for (const earlier of uploads) {
+        if (earlier.collectionId === collection.id && earlier.done) uploads.delete(earlier);
+    }
+    uploads.add(upload);
     state.files.uploading = true;
     state.files.rejected = [];
+    // Both limits are the server's, read from GET /v1/admin/server-info; the panel keeps no copy of them.
+    // Until the server has answered (or if it could not) one file goes per request and the size check is off,
+    // so the server's own answer says what the limits are instead of a number guessed here.
+    const maxPerRequest = Number(state.serverInfo?.uploads?.maxFilesPerRequest);
+    const maxBytes = Number(state.serverInfo?.uploads?.maxFileSizeBytes);
+    state.files.upload = { entries };
     renderCollectionFiles();
-    const uploaded = [];
+    let report = null;
     try {
-        // One request per batch of the server's per-request limit; each mutation gets its own action token.
-        const batchSize = state.serverInfo?.uploads?.maxFilesPerRequest || files.length;
-        for (let start = 0; start < files.length; start += batchSize) {
-            const batch = files.slice(start, start + batchSize);
-            setFilesUploadStatus(`Uploading ${start + 1}-${start + batch.length} of ${files.length}...`);
-            const form = new FormData();
-            batch.forEach((file) => form.append("files", file, file.name));
-            try {
-                const result = await adminMutationRequest(adminCollectionFilesUrl(collection.id), { method: "POST", body: form });
-                uploaded.push(...(result?.uploaded || []));
-                state.files.rejected.push(...(result?.rejected || []));
-            } catch (error) {
-                if (Array.isArray(error?.details?.rejected)) state.files.rejected.push(...error.details.rejected);
-                else throw error;
+        report = await runUpload({
+            entries,
+            maxPerRequest,
+            maxBytes,
+            formatSize: formatBytes,
+            stopped: () => upload.stopped,
+            // A collection switch took the tab away: the upload goes on, but nothing of it is drawn any more.
+            onBatch: () => {
+                if (uploadIsOnScreen(upload)) renderUploadProgress();
+            },
+            send: (batch) => {
+                const form = new FormData();
+                for (const entry of batch) form.append("files", entry.file, entry.file.name);
+                return adminUploadRequest(adminCollectionFilesUrl(upload.collectionId), form, {
+                    onProgress: (loaded, total) => {
+                        applyRequestProgress(batch, loaded, total);
+                        scheduleUploadProgressRender();
+                    },
+                });
+            },
+        });
+        if (uploadIsOnScreen(upload)) {
+            // Reported where the server's refusals are, so the list and the toast count every file that did not go up.
+            state.files.rejected.push(...report.rejected, ...report.notSent);
+            if (report.error) showErrorToast(report.error, "Upload failed");
+            if (report.uploaded.length > 0) {
+                showToast(report.uploaded.length === 1 ? "Uploaded 1 document. Re-index to make it searchable." : `Uploaded ${report.uploaded.length} documents. Re-index to make them searchable.`, "success");
             }
+            if (state.files.rejected.length > 0) {
+                showToast(`${state.files.rejected.length} file(s) were not uploaded. See the Documents tab.`, "error");
+            }
+        } else if (!upload.stopped) {
+            // A collection switch took the tab away, and nothing of this upload is on screen, so the toast is the
+            // whole report: it names the collection the files went to and what became of each of them.
+            const errorText = report.error ? normalizeError(report.error).message : "";
+            showToast(uploadFinishedMessage(upload.collectionName, report, errorText), report.error || report.uploaded.length === 0 ? "error" : "success");
         }
-        if (uploaded.length > 0) {
-            showToast(uploaded.length === 1 ? "Uploaded 1 document. Re-index to make it searchable." : `Uploaded ${uploaded.length} documents. Re-index to make them searchable.`, "success");
-        }
-        if (state.files.rejected.length > 0) {
-            showToast(`${state.files.rejected.length} file(s) were not uploaded. See the Documents tab.`, "error");
-        }
-    } catch (error) {
-        showErrorToast(error, "Upload failed");
+        // Stopped means the session ended: the report would land over the login screen, so it is not shown.
     } finally {
-        state.files.uploading = false;
-        setFilesUploadStatus("");
-        await refreshSelectedCollectionAfterFileChange();
+        endUpload(upload, report);
+        await finishUploadOnScreen(upload);
     }
+}
+
+/**
+ * The upload has ended. It stays with the collection only while it has something to show there: the report of
+ * the files that did not go in, which the "Not uploaded" list gives with their reasons and a toast that has
+ * gone away does not. A clean upload is dropped — its documents are in the list — and so is a stopped one
+ * (sign-out): the session is over and its reports go with it.
+ */
+function endUpload(upload, report) {
+    upload.done = true;
+    upload.report = report;
+    if (!report || upload.stopped || uploadReportComplete(upload.entries)) uploads.delete(upload);
+}
+
+/**
+ * Ends the upload in the tab that shows it: the drop zone is usable again and a clean report hands over to the
+ * document list. An upload left behind by a collection switch or by a sign-out is not in that tab any more, so
+ * it says nothing about the one that is open now; the collection it belongs to finds it again through
+ * showUploadOf(), while its upload is running or its report is one worth keeping.
+ */
+async function finishUploadOnScreen(upload) {
+    if (!uploadIsOnScreen(upload)) return;
+    state.files.uploading = false;
+    setFilesUploadStatus("");
+    // A clean upload hands over to the document list; a report of refused or unsent files stays until the next upload.
+    if (uploadReportComplete(upload.entries)) state.files.upload = null;
+    await refreshSelectedCollectionAfterFileChange();
+    renderCollectionFiles();
 }
 
 export async function deleteCollectionDocument(fileName) {

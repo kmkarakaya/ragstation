@@ -9,6 +9,7 @@ import { CallSlots, EmbeddingScheduler, embeddingSchedulers, forgetEmbeddingServ
 import { Semaphore } from "../src/http/semaphore.js";
 import { answerQuestion, clearConcurrencyLimits, concurrencyLimitStates, forgetGenerationLimit, RagQueryError, setGenerationLimit } from "../src/rag.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
+import { waitFor } from "./helpers/waitFor.js";
 
 /**
  * Per-service maxParallelRequests: a chat service generates at most that many answers at once (the rest wait in
@@ -68,10 +69,19 @@ function ask(target: ChatTarget, tenantId = "t1", abortSignal?: AbortSignal) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+/** How many answers wait in one chat service's generation queue. */
+const waitingCount = (serviceId: string) => concurrencyLimitStates().find((entry) => entry.target.serviceId === serviceId)?.waiting ?? 0;
+
+/**
+ * One turn of the event loop, not a budget: the promise chain of a released call reaches the scheduler in
+ * microtasks, so a turn is always enough for it. Used only where there is no count to wait for.
+ */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 async function releaseAll() {
   while (releases.length > 0) {
     releases.shift()!();
-    await tick();
+    await nextTurn();
   }
 }
 
@@ -87,7 +97,9 @@ describe("chat service maxParallelRequests", () => {
     const slow = chatTarget("svc-two", 2);
     const other = chatTarget("svc-one", 1);
     const answers = [ask(slow), ask(slow), ask(slow), ask(slow), ask(other)];
-    await tick();
+    // The fake LLM records every answer that reaches it, so wait for the three the limits admit instead of
+    // for a fixed time: the counts below are then about the limits and not about the machine's speed.
+    await waitFor(() => releases.length === 3, "the three answers the two limits admit to reach the fake LLM");
     assert.equal(inProgress.get("http://svc-two.test/v1"), 2, "two at once on the service that allows two");
     assert.equal(inProgress.get("http://svc-one.test/v1"), 1, "the other service runs beside it");
     const state = concurrencyLimitStates().find((entry) => entry.target.serviceId === "svc-two")!;
@@ -99,11 +111,11 @@ describe("chat service maxParallelRequests", () => {
 
   it("applies a changed maxParallelRequests to the next request, without a restart", async () => {
     const first = [ask(chatTarget("svc-live", 1)), ask(chatTarget("svc-live", 1))];
-    await tick();
+    await waitFor(() => releases.length === 1, "the first answer to reach the fake LLM");
     assert.equal(inProgress.get("http://svc-live.test/v1"), 1);
     // The admin raised it to 3 (the service's version changes with every edit).
     const more = [ask(chatTarget("svc-live", 3, "v2")), ask(chatTarget("svc-live", 3, "v2"))];
-    await tick();
+    await waitFor(() => releases.length === 3, "the raised limit to start the waiting and the new answers");
     assert.equal(inProgress.get("http://svc-live.test/v1"), 3, "the waiting request and the new ones start");
     await releaseAll();
     await Promise.all([...first, ...more]);
@@ -121,7 +133,7 @@ describe("chat service maxParallelRequests", () => {
       chatTarget: target,
       vectorStoreAdapter,
     });
-    await tick();
+    await waitFor(() => releases.length === 1, "the holding answer to reach the fake LLM");
     const waiting = answerQuestion("wait", {
       collectionName: "limits",
       embeddingProvider: "builtin",
@@ -139,7 +151,7 @@ describe("chat service maxParallelRequests", () => {
 
     const controller = new AbortController();
     const aborted = ask(target, "t1", controller.signal).then(() => null, (caught: unknown) => caught);
-    await tick();
+    await waitFor(() => waitingCount("svc-timeout") === 1, "the request to reach the generation queue");
     assert.equal(concurrencyLimitStates().find((entry) => entry.target.serviceId === "svc-timeout")!.waiting, 1);
     controller.abort();
     await aborted;
@@ -152,13 +164,14 @@ describe("chat service maxParallelRequests", () => {
     const target = chatTarget("svc-shared", 1);
     const order: string[] = [];
     const holder = ask(target, "a");
-    await tick();
+    await waitFor(() => releases.length === 1, "the holding answer to reach the fake LLM");
     const queued = [
       ask(target, "a").then(() => order.push("a2")),
       ask(target, "a").then(() => order.push("a3")),
       ask(target, "b").then(() => order.push("b1")),
     ];
-    await tick();
+    // The order below is only about the queue's order once all three are in it.
+    await waitFor(() => waitingCount("svc-shared") === 3, "the three answers to reach the generation queue");
     await releaseAll();
     await Promise.all([holder, ...queued]);
     assert.equal(order.indexOf("b1") < order.indexOf("a3"), true, `tenant b is not behind all of tenant a: ${order.join(",")}`);
@@ -207,16 +220,18 @@ describe("embedding service maxParallelRequests", () => {
     try {
       const embeddings = getEmbeddings(runtimeConfig, embeddingTarget(2, "v1"), { fetch: fetchImpl }) as any;
       const documents = ["d1", "d2", "d3", "d4"].map((text, index) => embeddings.embedDocumentBatch([text], { jobId: `job-${index}` }));
-      await tick();
+      // The fake endpoint records every call it gets, so each step waits for the calls it expects to have
+      // arrived instead of for a fixed time.
+      await waitFor(() => calls.length === 2, "the service's two index calls to arrive");
       assert.equal(calls.length, 2, "two index calls at once");
       const query = embeddings.embedQuery("q");
-      await tick();
+      await waitFor(() => calls.length === 3, "the search call to arrive");
       assert.equal(calls.length, 3, "the search call goes beside them");
       assert.deepEqual(calls[2].input, ["q"]);
       calls[2].release();
       await query;
       for (const call of calls.splice(0)) call.release();
-      await tick();
+      await waitFor(() => calls.length === 2, "the last two index calls to arrive");
       for (const call of calls.splice(0)) call.release();
       await Promise.all(documents);
     } finally {
@@ -259,15 +274,20 @@ describe("per-service limits: shared by models, applied at once, forgotten on de
       modelB.embedDocuments(["b1"], { jobId: "jb" }),
       modelB.embedDocuments(["b2"], { jobId: "jb" }),
     ];
-    await tick();
+    await waitFor(() => held.length === 2, "the service's two index calls to start");
     assert.equal(inFlight, 2, "the service gets 2 index calls at once, whatever the models");
     // A raised limit starts a waiting call at once, without waiting for a call to finish or a new request.
     slots.setLimit(3);
-    await tick();
+    await waitFor(() => held.length === 3, "the raised limit to start the third call");
     assert.equal(inFlight, 3);
-    while (held.length > 0) {
-      held.shift()!();
-      await tick();
+    // Every call is released; each finish lets the scheduler start the next one, so the loop waits for the
+    // call that is held rather than ticking and hoping it got there.
+    let finished = 0;
+    batches.forEach((batch) => void batch.then(() => { finished += 1; }));
+    while (finished < batches.length) {
+      await waitFor(() => held.length > 0, "a call to be held");
+      held.splice(0).forEach((release) => release());
+      await nextTurn();
     }
     await Promise.all(batches);
     assert.equal(maxInFlight, 3);
@@ -297,12 +317,12 @@ describe("per-service limits: shared by models, applied at once, forgotten on de
   it("a chat service's edited maxParallelRequests starts waiting answers at once; a delete forgets its limit", async () => {
     const target = chatTarget("svc-live", 1);
     const first = ask(target);
-    await tick();
+    await waitFor(() => releases.length === 1, "the first answer to reach the fake LLM");
     const waiting = [ask(target), ask(target)];
-    await tick();
+    await waitFor(() => waitingCount("svc-live") === 2, "the two answers to reach the generation queue");
     assert.equal(inProgress.get("http://svc-live.test/v1"), 1);
     setGenerationLimit("svc-live", 3);
-    await tick();
+    await waitFor(() => releases.length === 3, "the new limit to start the waiting answers");
     assert.equal(inProgress.get("http://svc-live.test/v1"), 3, "the waiting answers started without a new request");
     await releaseAll();
     await Promise.all([first, ...waiting]);

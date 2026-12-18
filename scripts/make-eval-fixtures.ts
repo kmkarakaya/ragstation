@@ -8,6 +8,9 @@
  * The PDF is written by hand (PDF 1.4, Helvetica) and the Office files are minimal OOXML packages built with jszip,
  * so no authoring tool is needed. They are valid enough for parsers (mammoth, pdf.js, zip + XML readers); the PPTX
  * has no slide master / notes master, which PowerPoint itself would want, but text extractors do not.
+ *
+ * `rag-kisa-rehber.epub` is not generated here: it is a hand-written e-book (a short RAG primer in Turkish, seven
+ * chapters, `OPS/content.opf` names its author) committed as the evaluation fixture. This script leaves it alone.
  */
 import fs from "node:fs";
 import path from "node:path";

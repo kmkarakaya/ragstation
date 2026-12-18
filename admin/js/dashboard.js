@@ -10,7 +10,7 @@ import { emptyChatSettingsState, loadChatServicesView, loadChatSettings, resetDe
 import { resetChatbotTab } from "./views/chatbot.js";
 import { emptyDefaultPromptState } from "./views/promptEditor.js";
 import { loadCollections } from "./views/collections.js";
-import { loadCollectionFiles } from "./views/documents.js";
+import { loadCollectionFiles, stopUploadsInFlight } from "./views/documents.js";
 import { emptyModelDiscovery, loadConfigDefaults, loadModelDiscovery } from "./views/editor.js";
 import { loadHealth } from "./views/health.js";
 import { resetReadinessAndPlayground, updateReadinessTab } from "./views/inspector.js";
@@ -79,7 +79,12 @@ export function resetDashboardState() {
     state.auditAccessKeys = [];
     state.auditAccessKeysError = null;
     state.jobListStatusFilter = "all";
-    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [] };
+    // The session is over: no batch of an upload still sending goes out, and the reports of the ones that ended
+    // leave the screen with it, so the next sign-in sees neither. What already went up stays in the collection
+    // it went to; the files still to come are only marked as not sent in the upload's own report, and nothing of
+    // it is shown — the stopped upload toasts nothing and draws nothing (views/documents.js).
+    stopUploadsInFlight();
+    state.files = { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null };
     state.modelDiscovery = emptyModelDiscovery();
     state.configDefaults = { loaded: false, collectionDefaults: null, modelDefaults: null, chat: null };
     state.jobDetailId = null;

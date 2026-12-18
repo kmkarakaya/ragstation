@@ -10,6 +10,7 @@ RAGStation indexes these file types:
 - Word documents (.doc and .docx); .docx keeps its headings, lists and tables
 - PowerPoint presentations (.pptx); each slide is one passage, with its speaker notes
 - Web pages (.html and .htm); the text is kept, scripts, styles, menus and footers are left out
+- E-books (.epub); each chapter is read in the book's order, and its headings become sections
 - Tables as CSV (.csv, separated by a comma or a semicolon) and Excel (.xlsx, every sheet); each row becomes one line such as "Name: Ada; City: Ankara"
 - Images (.png, .jpg and .jpeg); the whole image is read with OCR when the collection has OCR switched on
 
@@ -17,7 +18,7 @@ Files of other types are refused when you upload them, and the upload reports wh
 
 ## Where in the file is a passage?
 
-Each search result tells you where its passage is: the page of a PDF, the slide of a presentation, the section (the headings above it, such as "Benefits > Leave") of a Markdown, Word or HTML file, and the sheet and rows of a table. Plain text and image files have no location.
+Each search result tells you where its passage is: the page of a PDF, the slide of a presentation, the section (the headings above it, such as "Benefits > Leave") of a Markdown, Word, HTML or EPUB file, and the sheet and rows of a table. Plain text and image files have no location.
 
 ## What if a file cannot be searched?
 
