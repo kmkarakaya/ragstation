@@ -86,6 +86,11 @@ type SqliteRegistryOptions = {
    * snapshot names, so a collection whose active index was built in another shows reindex_required.
    */
   vectorStore?: string;
+  /**
+   * The database the server is switching away from (RAG_VECTOR_STORE_PREVIOUS), or none: a collection whose active
+   * index is still there shows `indexState.readsPreviousVectorStore`.
+   */
+  previousVectorStore?: string | null;
 };
 
 type CollectionRow = {
@@ -256,6 +261,7 @@ type PhysicalCollectionRow = {
   delete_after: string | null;
   deleted_at: string | null;
   cleanup_error: string | null;
+  vector_store: string | null;
 };
 
 type OperationalLogRow = {
@@ -286,7 +292,7 @@ export function createSqliteCollectionRegistry(options: SqliteRegistryOptions): 
   const db = openDatabase(options.dbPath);
   initializeSchema(db);
 
-  return new SqliteCollectionRegistry(db, options.vectorStore ?? "chroma");
+  return new SqliteCollectionRegistry(db, options.vectorStore ?? "chroma", options.previousVectorStore ?? null);
 }
 
 function openDatabase(dbPath: string): SqliteDatabase {
@@ -399,6 +405,7 @@ function initializeSchema(db: SqliteDatabase): void {
       delete_after TEXT,
       deleted_at TEXT,
       cleanup_error TEXT,
+      vector_store TEXT,
       FOREIGN KEY(collection_id) REFERENCES collections(id)
     );
 
@@ -616,6 +623,21 @@ function migrateSchema(db: SqliteDatabase): void {
   // Audit log: the access key a public request used, and the client address (admin requests; public ones when on).
   ensureColumn(db, "operational_logs", "access_key_id", "TEXT");
   ensureColumn(db, "operational_logs", "client_ip", "TEXT");
+  // The vector database each index version lives in, so a server switching databases (RAG_VECTOR_STORE_PREVIOUS)
+  // reads and drops it there. Versions recorded before it get their collection's: the database its active index
+  // was built in (the snapshot's vectorStore; none = chroma, the only one there was before snapshots named it).
+  if (!columnExists(db, "physical_collections", "vector_store")) {
+    ensureColumn(db, "physical_collections", "vector_store", "TEXT");
+    db.exec(`
+      UPDATE physical_collections
+      SET vector_store = COALESCE(
+        (SELECT json_extract(c.indexed_snapshot_json, '$.vectorStore') FROM collections c
+          WHERE c.id = physical_collections.collection_id AND json_valid(c.indexed_snapshot_json)),
+        'chroma'
+      )
+      WHERE vector_store IS NULL
+    `);
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_operational_logs_access_key_desc
     ON operational_logs(tenant_id, access_key_id, id DESC) WHERE access_key_id IS NOT NULL`);
   // Collections no longer read a folder on the server: each one's documents live in <uploadsDir>/<id>, worked out
@@ -649,7 +671,11 @@ function dropColumnIfExists(db: SqliteDatabase, tableName: string, columnName: s
 }
 
 class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, ServerSettingsStore, LocalModelStore {
-  constructor(private readonly db: SqliteDatabase, private readonly vectorStore: string = "chroma") {}
+  constructor(
+    private readonly db: SqliteDatabase,
+    private readonly vectorStore: string = "chroma",
+    private readonly previousVectorStore: string | null = null,
+  ) {}
 
   // ---- Server settings (admin panel: Settings; see src/settings.ts). A missing row means the default. ----
 
@@ -997,7 +1023,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     const rows = this.db
       .prepare("SELECT * FROM collections WHERE source_folder IS NOT NULL AND status != 'archived' ORDER BY created_at, id")
       .all() as CollectionRow[];
-    return rows.map((row) => mapCollectionRow(row, this.vectorStore));
+    return rows.map((row) => mapCollectionRow(row, this.vectorStore, this.previousVectorStore));
   }
 
   async listVisibleCollections(context: RequestContext): Promise<RagCollection[]> {
@@ -1005,7 +1031,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       .prepare("SELECT * FROM collections WHERE tenant_id = ? AND status != 'archived' ORDER BY updated_at DESC")
       .all(context.tenantId) as CollectionRow[];
 
-    return rows.map((row) => mapCollectionRow(row, this.vectorStore));
+    return rows.map((row) => mapCollectionRow(row, this.vectorStore, this.previousVectorStore));
   }
 
   async listEmbeddingServices(context: RequestContext): Promise<ServiceConnection[]> {
@@ -1311,7 +1337,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       .prepare("SELECT * FROM collections WHERE tenant_id = ? AND id = ? AND status != 'archived'")
       .get(context.tenantId, collectionId) as CollectionRow | undefined;
 
-    return row ? mapCollectionRow(row, this.vectorStore) : null;
+    return row ? mapCollectionRow(row, this.vectorStore, this.previousVectorStore) : null;
   }
 
   async listPhysicalCollectionsForCollection(
@@ -2694,13 +2720,14 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     collectionId: string;
     version: string;
     storeConfiguration: Record<string, unknown>;
+    vectorStore?: string;
   }): Promise<PhysicalCollectionRecord> {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO physical_collections (
-        name, tenant_id, collection_id, version, status, chroma_configuration_json, created_at
+        name, tenant_id, collection_id, version, status, chroma_configuration_json, created_at, vector_store
       ) VALUES (
-        @name, @tenantId, @collectionId, @version, 'building', @storeConfigurationJson, @now
+        @name, @tenantId, @collectionId, @version, 'building', @storeConfigurationJson, @now, @vectorStore
       )
     `).run({
       name: input.name,
@@ -2708,7 +2735,9 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       collectionId: input.collectionId,
       version: input.version,
       storeConfigurationJson: JSON.stringify(input.storeConfiguration),
-      now
+      now,
+      // Every index is built in the server's own database.
+      vectorStore: input.vectorStore ?? this.vectorStore,
     });
 
     const row = this.db.prepare("SELECT * FROM physical_collections WHERE name = ?").get(input.name) as PhysicalCollectionRow;
@@ -2764,6 +2793,25 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     `).all(nowIso, limit) as PhysicalCollectionRow[];
 
     return rows.map(mapPhysicalCollectionRow);
+  }
+
+  async listPhysicalCollectionNamesInStore(vectorStore: string): Promise<string[]> {
+    // Every record but a finished deletion: an active index, a retired one waiting for its drop, a failed build.
+    const rows = this.db.prepare(`
+      SELECT name FROM physical_collections
+      WHERE vector_store = ? AND status != 'deleted'
+    `).all(vectorStore) as Array<{ name: string }>;
+    return rows.map((row) => row.name);
+  }
+
+  async countCollectionsInStore(vectorStore: string): Promise<number> {
+    // Server-wide, like the rest of /ready's operations summary: collections whose active index is in this database.
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM collections c
+      JOIN physical_collections p ON p.name = c.active_physical_collection
+      WHERE p.vector_store = ? AND c.status != 'archived'
+    `).get(vectorStore) as { count: number };
+    return row.count;
   }
 
   async listLivePhysicalCollectionNames(): Promise<string[]> {
@@ -3085,7 +3133,7 @@ function parseOcrLanguagesJson(json: string | null): string[] {
   }
 }
 
-function mapCollectionRow(row: CollectionRow, vectorStore: string): RagCollection {
+function mapCollectionRow(row: CollectionRow, vectorStore: string, previousVectorStore: string | null = null): RagCollection {
   const activeSnapshot = parseCollectionIndexSnapshotJson(row.indexed_snapshot_json);
   const collection: RagCollection = {
     id: row.id,
@@ -3130,7 +3178,7 @@ function mapCollectionRow(row: CollectionRow, vectorStore: string): RagCollectio
 
   return {
     ...collection,
-    indexState: buildCollectionIndexState({ ...collection, vectorStore }, activeSnapshot),
+    indexState: buildCollectionIndexState({ ...collection, vectorStore }, activeSnapshot, undefined, previousVectorStore),
   };
 }
 
@@ -3301,6 +3349,7 @@ function mapPhysicalCollectionRow(row: PhysicalCollectionRow): PhysicalCollectio
     deleteAfter: row.delete_after ?? undefined,
     deletedAt: row.deleted_at ?? undefined,
     cleanupError: row.cleanup_error ?? undefined,
+    vectorStore: row.vector_store ?? undefined,
   };
 }
 

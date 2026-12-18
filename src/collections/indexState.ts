@@ -124,6 +124,8 @@ export function buildCollectionIndexState(
   > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null; ocr?: boolean; ocrLanguages?: readonly string[] | null; vectorStore?: string },
   activeSnapshot: CollectionIndexSnapshot | null,
   currentFormatVersion: number = INDEX_FORMAT_VERSION,
+  /** The database the server is switching away from (RAG_VECTOR_STORE_PREVIOUS), when it is. */
+  previousVectorStore: string | null = null,
 ): CollectionIndexState {
   const desiredSnapshot = buildCollectionIndexSnapshot(collection);
   const documentsChanged = collection.documentsChanged === true;
@@ -141,7 +143,15 @@ export function buildCollectionIndexState(
     documentsChanged,
     reasons,
     note,
+    ...(previousVectorStore ? { readsPreviousVectorStore } : {}),
   });
+  // Searches read the previous database while the active index is still there (the switch has not reached it).
+  const readsPreviousVectorStore = Boolean(
+    previousVectorStore
+    && collection.activePhysicalCollection
+    && activeSnapshot
+    && snapshotFieldValue(activeSnapshot, "vectorStore") === previousVectorStore,
+  );
 
   if (!collection.activePhysicalCollection) {
     return state("no_active_index", ["no_active_index"], [...INDEX_SNAPSHOT_FIELDS],
@@ -169,6 +179,10 @@ export function buildCollectionIndexState(
 
   if (reasons.length === 0) {
     return state("synced", [], [], "The index matches the saved settings.");
+  }
+  if (readsPreviousVectorStore) {
+    return state("reindex_required", reasons, changedFields,
+      `The server is switching to another vector database (${desiredSnapshot.vectorStore}). Until this collection is re-indexed, searches read its current index in the previous one (${previousVectorStore}).`);
   }
   return state("reindex_required", reasons, changedFields, REASON_NOTES[reasons[0]]);
 }

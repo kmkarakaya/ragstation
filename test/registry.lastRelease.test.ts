@@ -31,6 +31,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string]> = [
   ["collections", "ocr_languages"],
   ["operational_logs", "access_key_id"],
   ["operational_logs", "client_ip"],
+  ["physical_collections", "vector_store"],
 ];
 
 /**
