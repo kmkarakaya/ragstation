@@ -27,6 +27,8 @@ For these changes, open an issue first and wait for a yes from the maintainer:
 
 This saves you from building something that cannot be merged.
 
+What happens after you open that issue: the maintainer answers it. When you offered a pull request in the issue, the answer is a yes or a no, with the guidance that goes with it — the design question to settle, the smaller change that would fit, or the reason it is not planned ([roadmap, Not planned](docs/roadmap.md#not-planned)). Then open the pull request. An issue without a yes stays open, and the work started on it may not be merged.
+
 Read these before larger work:
 
 - [docs/roadmap.md](docs/roadmap.md): what is planned, and under "Not planned" what is left out on purpose.
@@ -48,6 +50,12 @@ Run these and fix what fails:
 - `npm run test:integration`, when Chroma is running (`docker compose up -d chroma`)
 - `npm run build:admin-css`, when you changed Tailwind classes in `admin/` (the built CSS is committed; CI fails when it is stale)
 - `npm run eval`, when you changed how files are read, chunked or retrieved. Run it before and after, and write both sets of numbers in the pull request.
+
+## The CHANGELOG entry
+
+A change users can see adds one entry of its own under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md): a bullet that says what changed and, when updating needs something done, that too.
+
+Leave the summary paragraph at the top of `## Unreleased` as it is. The maintainer writes it when the version is cut ([RELEASING.md](RELEASING.md)), so two pull requests do not edit the same line and collide.
 
 ## Design principles
 
