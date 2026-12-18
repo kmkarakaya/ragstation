@@ -52,18 +52,13 @@ export function decideIndexMode(input: {
   if (input.vectorStore !== undefined && (snapshot.vectorStore ?? "chroma") !== input.vectorStore) return full("vector_store_changed");
   if (snapshot.formatVersion !== (input.formatVersion ?? INDEX_FORMAT_VERSION)) return full("format_version_changed");
   const snapshotOcr = snapshot.ocr === true;
-  let snapshotLanguages: string[] | null;
-  try {
-    snapshotLanguages = snapshotOcr ? normalizeOcrLanguages(snapshot.ocrLanguages) : null;
-  } catch {
-    // Stored data can come from another version whose language rules differ. Treat it as not reusable;
-    // live collection settings are validated before they reach this decision and may still throw.
-    return full("ocr_changed");
-  }
+  const snapshotLanguages = snapshotOcr ? normalizeStoredOcrLanguages(snapshot.ocrLanguages) : null;
+  // Live settings are validated before they reach this decision and may still throw.
   const desiredLanguages = input.ocr ? normalizeOcrLanguages(input.ocrLanguages) : null;
   // OCR changes what the bytes of a file that needs OCR become. The other files are untouched by it, so the job
   // stays incremental and reads only those files again (ocrChanged; the build filters what it copies with the
-  // OCR each file needs, which the index jobs keep).
+  // OCR each file needs, which the index jobs keep). A stored list this version cannot read (null while OCR was
+  // on) never equals a list it can, so it counts as a change too: no rebuild, the OCR files are read again.
   const ocrChanged = snapshotOcr !== input.ocr || JSON.stringify(snapshotLanguages) !== JSON.stringify(desiredLanguages);
   // A loader or splitter upgrade can turn the same file into other chunks (snapshots without a fingerprint: rebuild).
   // While OCR changed, the fingerprint is compared without its OCR part: the tesseract versions are in it only
@@ -92,6 +87,19 @@ export function decideIndexMode(input: {
   if (snapshot.chunkSize !== input.chunkSize || snapshot.chunkOverlap !== input.chunkOverlap) return full("chunk_settings_changed");
   if (snapshot.distanceMetric !== input.distanceMetric) return full("distance_metric_changed");
   return { mode: "incremental", fullReason: null, ...(ocrChanged ? { ocrChanged: true } : {}) };
+}
+
+/**
+ * The language list an index snapshot stored, or null when this version cannot read it (a version with other
+ * language rules or bounds wrote it). The registry never hands out such a snapshot — parseCollectionIndexSnapshot
+ * drops it, and the job then reports `snapshot_missing` — so this only guards another caller.
+ */
+function normalizeStoredOcrLanguages(value: readonly string[] | null | undefined): string[] | null {
+  try {
+    return normalizeOcrLanguages(value);
+  } catch {
+    return null;
+  }
 }
 
 /** The chunks of one indexed file, grouped by loaded document (a PDF page...) in their original order. */

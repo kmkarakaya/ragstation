@@ -143,13 +143,22 @@ describe("decideIndexMode", () => {
     }).mode, "incremental");
   });
 
-  it("rebuilds fully when a stored OCR language list cannot be normalized by this version", () => {
+  it("reads the files that need OCR again when a stored OCR language list cannot be normalized", () => {
+    // More languages than this version allows: the job stays incremental, those files are read again with the
+    // settings it has now, and the rest is copied. No reason forces a rebuild (ocr_changed is gone from the code).
     assert.deepEqual(decideIndexMode({
       ...same,
       activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"] },
       ocr: true,
       ocrLanguages: ["eng"],
-    }), { mode: "full", fullReason: "ocr_changed" });
+    }), { mode: "incremental", fullReason: null, ocrChanged: true });
+    // The same, with OCR switched off since the index was built.
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["kur"] },
+      ocr: false,
+      ocrLanguages: null,
+    }), { mode: "incremental", fullReason: null, ocrChanged: true });
   });
 
   it("copies from an openai-compatible index built on the same endpoint", () => {
