@@ -660,6 +660,7 @@ The prompt chain (the text the built-in rules above are the last link of):
 
 Important architectural decision:
 
+- The chat model is outside RAGStation, and stays there. Nothing that writes answers is bundled with the server or loaded into it or its worker threads: the only generation call is `model.invoke` in [src/rag.ts](../src/rag.ts), against the `ChatOpenAICompletions` client of [src/chat.ts](../src/chat.ts), pointed at a service the admin added. The decision and its reasons (hardware, dependencies, what organisations already run): [roadmap.md, Not planned](roadmap.md#not-planned).
 - The backend does not return a fake or placeholder answer to the user.
 - The "no answer" decision is represented in the API layer as a JSON error contract.
 - So the model producing a fallback is not product behavior but a contract violation.

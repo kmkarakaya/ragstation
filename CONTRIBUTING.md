@@ -55,7 +55,7 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
 
 ### What RAGStation is
 
-- **Retrieval first.** RAGStation finds the evidence in your documents (`/retrieve`). Answering with a chat model (`/query`) is optional. The chat model runs outside RAGStation, so its limits are stated honestly, never promised away.
+- **Retrieval first.** RAGStation finds the evidence in your documents (`/retrieve`). Answering with a chat model (`/query`) is optional. The chat model runs outside RAGStation — it is never bundled with, or run inside, the server — so its limits are stated honestly, never promised away. Why, and what does run inside: [roadmap, Not planned](docs/roadmap.md#not-planned).
 - **One server, one organisation.** The admin is the server's owner. Several organisations run several servers.
 - **No conversation history.** Each `/query` question is answered on its own and RAGStation stores no conversations. An app that needs follow-up questions keeps the conversation itself.
 - **A product others install.** Nothing depends on one machine: no absolute paths in the registry, no tests against a particular LLM server.
