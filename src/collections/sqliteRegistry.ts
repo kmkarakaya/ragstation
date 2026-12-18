@@ -15,13 +15,6 @@ import {
 } from "./indexState.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
-
-const OCR_NEED_REASONS: readonly string[] = ["image_file", "scanned_pages", "has_text"];
-
-/** A stored reason this version knows; a row from another version is read as "no OCR needed", never as an error. */
-function isOcrNeedReason(value: string): value is OcrNeedReason {
-  return OCR_NEED_REASONS.includes(value);
-}
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
 import type { OperationalLogEvent } from "../observability/logger.js";
 import { AdminUserError, type AdminRole, type AdminUser, type AdminUserStore } from "../admin/users.js";
@@ -78,6 +71,13 @@ import type {
   UpdateCollectionPatch,
 } from "./types.js";
 import { DEFAULT_MAX_PARALLEL_REQUESTS } from "./types.js";
+
+const OCR_NEED_REASONS: readonly string[] = ["image_file", "scanned_pages", "has_text"];
+
+/** A stored reason this version knows; a row from another version is read as "no OCR needed", never as an error. */
+function isOcrNeedReason(value: string): value is OcrNeedReason {
+  return OCR_NEED_REASONS.includes(value);
+}
 
 type SqliteRegistryOptions = {
   dbPath: string;
