@@ -666,7 +666,7 @@ Every `retrieve` and `query` response has `timings` (milliseconds), so a client 
 | Field | Meaning |
 | --- | --- |
 | `queueMs` | Waiting before the query embedding started: the built-in model loading, or the model's queue (an indexing batch or other searches ahead) |
-| `embeddingMs` | Embedding the question |
+| `embeddingMs` | Embedding the question. Close to 0 when the same question was asked before and the answer came from the server's query-embedding cache: then nothing waited and nothing was embedded, so there is no `queued` and no `embedding` stage either ([concurrency.md](./concurrency.md#what-you-can-rely-on)) |
 | `searchMs` | The vector search in the vector store |
 | `keywordSearchMs` | The keyword search, loading the passages only it found and merging the two rankings; only when the collection has hybrid search ([Hybrid search](#hybrid-search)) |
 | `rerankMs` | Scoring the passages with the reranker; only when the collection has one |
