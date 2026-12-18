@@ -52,7 +52,7 @@ What one backend process guarantees when several collections, users and jobs sha
 
 ## Publishing a collection to apps and websites
 
-Access keys (admin panel: a collection's **Use in your app** tab, or `/v1/admin/collections/:id/access-keys`) let apps and web pages read one collection; the same tab gives the code (chat widget, JavaScript, curl, PowerShell, Python). Keys are stored in the registry in plain text and shown to admins. What a key can do and how CORS works: [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
+Access keys (admin panel: a collection's **Use in your app** tab, or `/v1/admin/collections/:id/access-keys`) let apps and web pages read one collection; the same tab gives the code (chat widget, JavaScript, curl, PowerShell, Python, and the setup of an AI assistant for the [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp)). Keys are stored in the registry in plain text and shown to admins. What a key can do and how CORS works: [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
 Before a server is reachable from the internet:
 
