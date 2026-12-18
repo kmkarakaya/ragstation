@@ -10,7 +10,13 @@ import { collectionFolder } from "../src/documents/collectionFiles.js";
 import type { EmbeddingTargetStatus } from "../src/embeddings/index.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
-import { ensureSampleCollection, findSampleSourcePath, SAMPLE_COLLECTION_NAME } from "../src/samples/sampleCollection.js";
+import { DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CANDIDATES } from "../src/reranking/models.js";
+import {
+  ensureSampleCollection,
+  findSampleSourcePath,
+  SAMPLE_COLLECTION_NAME,
+  SAMPLE_OCR_LANGUAGES,
+} from "../src/samples/sampleCollection.js";
 
 const silentLog = { log: () => {}, error: () => {} };
 
@@ -77,6 +83,31 @@ describe("first-run sample collection", () => {
     assert.deepEqual((await readdir(path.join(projectRoot, "data", "sample"))).sort(), [".hidden.md", "doc.md", "notes.xyz"]);
     assert.equal(collections[0].embeddingProvider, "builtin");
     assert.equal(started.length, 1);
+  });
+
+  it("switches every optional feature on, however the server's defaults for new collections are set", async () => {
+    // The server setting of a new collection is off here (its default is on), to show the sample collection does
+    // not follow it: a new user must be able to try every feature on the sample, whichever way the server is set.
+    const defaultsOff = {
+      ...runtimeConfig,
+      collectionDefaults: { ...runtimeConfig.collectionDefaults, hybridSearch: false, neighbourPassages: false },
+    };
+    const result = await ensureSampleCollection({
+      registry, jobRunner: recordingRunner([]), runtimeConfig: defaultsOff, log: silentLog, checkEmbedding: availableBuiltin,
+    });
+    assert.equal(result.status, "created-and-indexing");
+
+    const [sample] = await registry.listVisibleCollections({ tenantId: "default", userId: "x", requestId: "r" });
+    assert.equal(sample.hybridSearch, true, "hybrid search is on");
+    assert.equal(sample.neighbourPassages, true, "neighbouring passages are on");
+    assert.equal(sample.ocr, true, "OCR is on");
+    assert.deepEqual(sample.ocrLanguages, [...SAMPLE_OCR_LANGUAGES], "the sample documents are read in their own language");
+    assert.equal(sample.rerankModel, DEFAULT_BUILTIN_RERANK_MODEL, "the reranker is on");
+    assert.equal(sample.rerankCandidates, DEFAULT_RERANK_CANDIDATES);
+    // What is left to the defaults: the weight of the keyword ranking and the neighbour window (null = default).
+    assert.equal(sample.keywordWeight, null);
+    assert.equal(sample.neighbourWindow, null);
+    assert.equal(sample.rerankMinScore, undefined, "no relevance filter, so nothing is dropped");
   });
 
   it("never runs again once any collection exists, even if the sample was deleted", async () => {
