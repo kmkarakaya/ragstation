@@ -9,6 +9,8 @@ import type { CollectionRegistry, RagCollection } from "../src/collections/types
 import { config, type ResolvedConfig } from "../src/config.js";
 import { collectionFolder } from "../src/documents/collectionFiles.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
+import { SUPPORTED_EXTENSIONS } from "../src/ingestion/pipeline.js";
+import { recommendedActionFor } from "../src/readiness.js";
 import {
   buildCreateCollectionInput,
   buildCreateValidationDraft,
@@ -253,5 +255,14 @@ describe("document management model", () => {
     assert.deepEqual(result.blockers, []);
     assert.deepEqual(result.warnings.map((issue) => issue.code), ["NO_INDEXABLE_DOCUMENTS"]);
     assert.equal(result.impact.reindexRequired, true);
+  });
+
+  it("names every format the server reads in the advice to upload documents", () => {
+    const action = recommendedActionFor("NO_INDEXABLE_DOCUMENTS", runtimeConfig) ?? "";
+    assert.match(action, /Upload documents/);
+    // One list, one home: the advice is built from FILE_FORMATS, so a new format is named without editing this.
+    for (const extension of SUPPORTED_EXTENSIONS) {
+      assert.ok(action.includes(extension), `the advice names ${extension}`);
+    }
   });
 });

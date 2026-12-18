@@ -76,9 +76,11 @@ describe("admin panel static contract", () => {
   });
 
   it("manages documents through the files API in a Documents tab", async () => {
-    const [html, js] = await Promise.all([
+    const [html, js, documents, dashboard] = await Promise.all([
       readAdminFile("index.html"),
       readAdminScripts(),
+      readAdminFile("js/views/documents.js"),
+      readAdminFile("js/dashboard.js"),
     ]);
 
     // The panel is a client of the files API, like any other API client.
@@ -86,7 +88,43 @@ describe("admin panel static contract", () => {
     assert.ok(html.includes('id="tab-files"'));
     assert.ok(html.includes('id="filesInput" type="file" multiple'));
     assert.ok(js.includes("`${API.admin}/collections/${id}/files`"));
-    assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id), { method: "POST", body: form })'));
+    // Uploads go in batches of up to the server's per-request limit through XMLHttpRequest, so one request carries
+    // several files and each file's progress is derived from the request's byte offsets. The bookkeeping itself
+    // lives in admin/js/uploads.js and has its own tests (test/admin.uploads.test.ts); here only the wiring.
+    // The batch size is the server's, not a number the panel keeps: no fallback of its own, and no limit
+    // printed in the panel's own words either (the size comes from the API, formatted with formatBytes).
+    assert.ok(js.includes("const maxPerRequest = Number(state.serverInfo?.uploads?.maxFilesPerRequest);"));
+    assert.ok(!js.includes("Math.round(maxBytes / (1024 * 1024))"));
+    assert.ok(js.includes("const batches = planUploadBatches(pending, maxPerRequest);"));
+    assert.ok(js.includes("form.append(\"files\", entry.file, entry.file.name);"));
+    // The requests go to the collection the upload was started in, not to whatever is selected when the next
+    // batch is due: the loop runs in admin/js/uploads.js and is given the collection's URL by the tab.
+    assert.ok(js.includes("return adminUploadRequest(adminCollectionFilesUrl(upload.collectionId), form, {"));
+    assert.ok(js.includes("onProgress: (loaded, total) => {"));
+    assert.ok(js.includes("applyRequestProgress(batch, loaded, total);"));
+    assert.ok(js.includes("applyUploadAnswer(batch,"), "the server's answer is applied to the batch's entries");
+    assert.ok(html.includes('id="filesUploadProgress"'), "the upload progress panel exists");
+    assert.ok(js.includes("export function renderUploadProgress()"));
+    // The uploads in flight are tracked outside state.files, which a collection switch replaces, so an upload
+    // keeps sending to the collection it was started in and only the tab that still shows it draws or reports.
+    // A sign-out is what stops one, and it reaches all of them.
+    assert.ok(js.includes("const uploads = new Set();"));
+    assert.ok(js.includes("return state.files.upload?.entries === upload.entries;"));
+    // The sign-out empties the list of the session's uploads as well as stopping them: nothing can show a
+    // stopped upload again, and keeping it would hold its files and its report for the next session.
+    const stopUploads = documents.slice(documents.indexOf("export function stopUploadsInFlight()"), documents.indexOf("export function resetFilesTab()"));
+    assert.ok(stopUploads.includes("upload.stopped = true;"), "every upload of the session is stopped");
+    assert.ok(stopUploads.includes("uploads.clear();"), "and none of them is kept for the session that follows");
+    // The set is emptied over a copy, so what dropping an entry does to a loop over the set cannot matter.
+    assert.ok(stopUploads.includes("const session = [...uploads];"), "every upload is marked, not only the ones still in the set");
+    assert.ok(!js.includes("abandonActiveUpload"));
+    // Opening another collection is not the end of an upload: its remaining batches still go to the collection
+    // the files were picked for, and opening that collection again puts the upload back on screen. Only the
+    // sign-out stops them, and the dashboard is where that happens.
+    const resetFilesTab = documents.slice(documents.indexOf("export function resetFilesTab()"), documents.indexOf("export function setFilesUploadStatus"));
+    assert.ok(resetFilesTab.includes("stopUploadsInFlight") === false, "a collection switch must not stop the upload in flight");
+    assert.ok(resetFilesTab.includes("showUploadOf(state.selectedCollection?.id);"), "the collection opened again shows its upload again");
+    assert.ok(dashboard.includes("stopUploadsInFlight();"), "signing out stops every upload in flight");
     assert.ok(js.includes('adminMutationRequest(adminCollectionFilesUrl(collection.id, fileName), { method: "DELETE" })'));
     // The removed free-form server path (sourcePath/sourceKind) never comes back; server folders are chosen with the
     // admin-only picker under RAG_SOURCE_FOLDERS_DIR instead.
@@ -100,8 +138,8 @@ describe("admin panel static contract", () => {
     // What the session may do comes from the server; the panel keeps no role table.
     assert.ok(js.includes("return state.auth.capabilities.includes(capability);"));
     assert.ok(!js.includes('"cancelJob", "manageDocuments"'));
-    // Upload limits and file types come from GET /v1/admin/server-info.
-    assert.ok(js.includes("const batchSize = state.serverInfo?.uploads?.maxFilesPerRequest || files.length;"));
+    // Upload limits and file types come from GET /v1/admin/server-info (the drop zone's hint).
+    assert.ok(js.includes("elements.filesDropHint.textContent = describeUploadLimits();"));
     assert.ok(!js.includes("MAX_FILES_PER_UPLOAD"));
     assert.ok(!html.includes('accept=".txt'));
     // The external embedding provider is only selectable once the server has a service configured.

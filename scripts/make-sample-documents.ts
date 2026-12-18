@@ -3,23 +3,32 @@
  *
  * The "Sample documents" collection a new server creates on its first start copies the files of `data/sample`
  * (the Docker image: `/app/samples`) and indexes them, so a new user can search right away. This script writes
- * every sample except the Markdown ones: the three `data/sample/*.md` files are hand-written and committed, and
- * are left untouched here.
+ * every sample except the Markdown ones: the `data/sample/*.md` files are hand-written and committed, and are left
+ * untouched here.
  *
- * The generated files are committed; running this script again reproduces them byte for byte (no clocks, no
- * randomness; zip entries carry a fixed date). The PDF is written by hand (PDF 1.4, Helvetica) and the Office
- * files are minimal OOXML packages built with jszip, as in `scripts/make-eval-fixtures.ts`. The `.doc` is the
- * old binary Word 97-2003 format, an OLE2 compound file written byte by byte (there is no `.doc` writer among
- * the dependencies); `word-extractor`, the reader this repo uses, reads it back.
+ * The generated files are committed. The script uses no clocks and no randomness and zip entries carry a fixed date,
+ * but not every file comes out byte for byte the same on every machine: the two OCR samples are drawn with the
+ * platform's default font, and the EPUB is not identical from run to run.
+ * The PDF is written by hand (PDF 1.4, Helvetica) and the Office files are minimal OOXML packages built with
+ * jszip, as in `scripts/make-eval-fixtures.ts`. The `.doc` is the old binary Word 97-2003 format, an OLE2
+ * compound file written byte by byte (there is no `.doc` writer among the dependencies); `word-extractor`, the
+ * reader this repo uses, reads it back.
  *
- * One sample per format the sample collection reads with the default settings (`FILE_FORMATS` in
- * src/ingestion/formats.ts), each with content worth searching; the image formats have none, because an image is
- * read only with OCR on and the sample collection is created with OCR off. `.htm` and `.html` are the same
- * format, so the single `.html` sample represents both.
+ * One sample per format the sample collection reads (`FILE_FORMATS` in src/ingestion/formats.ts), each with
+ * content worth searching, so the collection can be indexed with every optional feature on (which is how the
+ * first-run collection is created). The two formats only OCR reads are covered by the two files whose names say
+ * so: `scanned-field-note-ocr.pdf`, a PDF whose pages are images with no text layer, and `photo-whiteboard-ocr.png`,
+ * an image of text. Their text is drawn with `@napi-rs/canvas` (the same renderer pdf-parse uses to render a
+ * scanned page for OCR) into a pixel buffer, which becomes the PNG and, zlib-compressed, the images of the PDF;
+ * the PNG and the PDF are written from those bytes, so the only part that can differ between machines is the
+ * raster itself, which follows the platform's default sans-serif font. Regenerate on the platform you ship from
+ * and commit the result. `.htm` and `.html` are the same format, so the single `.html` sample represents both.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+import { createCanvas } from "@napi-rs/canvas";
 import JSZip from "jszip";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -443,6 +452,84 @@ const FEATURES_HTML = `<!DOCTYPE html>
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
+// handbook.epub (a minimal EPUB 3 package: META-INF/container.xml, the package file, three chapters)
+// ---------------------------------------------------------------------------------------------------------------
+const EPUB_CHAPTERS: Array<{ id: string; file: string; title: string; paragraphs: string[] }> = [
+  {
+    id: "ch1",
+    file: "chapter1.xhtml",
+    title: "What an e-book file is",
+    paragraphs: [
+      "An EPUB e-book is a zip archive: the text of each chapter is an XHTML file inside it, and a package file lists those chapters in the order the book reads them.",
+      "RAGStation opens the archive, walks that list and indexes every chapter that has text. Covers, stylesheets and images are left out, as they carry no sentences to search.",
+      "A DRM-protected e-book cannot be opened: its chapters are encrypted, and the file is reported as not indexed instead of failing the whole job.",
+    ],
+  },
+  {
+    id: "ch2",
+    file: "chapter2.xhtml",
+    title: "How a chapter becomes a passage",
+    paragraphs: [
+      "Each chapter is read as one Markdown text, so the headings of the book stay visible: a chapter titled " +
+        "\"Search\" gives a passage whose location says Search.",
+      "That location is the section of the passage. A search result therefore tells you not only which file matched, but which chapter and which heading inside it.",
+      "A chapter without any text is skipped, and a book whose chapters have no text at all is reported with a FILE_HAS_NO_TEXT warning in the index job.",
+    ],
+  },
+  {
+    id: "ch3",
+    file: "chapter3.xhtml",
+    title: "Searching the book",
+    paragraphs: [
+      "Upload the e-book to a collection like any other file, or put it in a folder the collection reads. The collection indexes it and the chapters become searchable passages.",
+      "A question is answered with the passages whose meaning is closest to it, whichever file they came from: an e-book sits beside the PDFs, the spreadsheets and the web pages of the same collection.",
+    ],
+  },
+];
+
+function epubChapter(chapter: (typeof EPUB_CHAPTERS)[number]): string {
+  const body = chapter.paragraphs.map((paragraph) => `    <p>${xml(paragraph)}</p>`).join("\n");
+  return `${XML_HEAD}<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+  <head><title>${xml(chapter.title)}</title></head>
+  <body>
+    <h1>${xml(chapter.title)}</h1>
+${body}
+  </body>
+</html>
+`;
+}
+
+async function buildEpub(): Promise<Buffer> {
+  const zip = new JSZip();
+  // The mimetype is the first entry and is not compressed, as the EPUB spec asks; everything else is deflated.
+  zip.file("mimetype", "application/epub+zip", { date: ZIP_DATE, compression: "STORE" });
+  zip.file("META-INF/container.xml", `${XML_HEAD}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+`, { date: ZIP_DATE });
+  const items = EPUB_CHAPTERS.map((chapter) => `<item id="${chapter.id}" href="${chapter.file}" media-type="application/xhtml+xml"/>`).join("\n    ");
+  const itemrefs = EPUB_CHAPTERS.map((chapter) => `<itemref idref="${chapter.id}"/>`).join("");
+  zip.file("OEBPS/content.opf", `${XML_HEAD}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="en">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>RAGStation: a short handbook</dc:title>
+    <dc:language>en</dc:language>
+    <dc:identifier id="bookid">urn:ragstation:sample-handbook</dc:identifier>
+  </metadata>
+  <manifest>
+    ${items}
+  </manifest>
+  <spine>${itemrefs}</spine>
+</package>
+`, { date: ZIP_DATE });
+  for (const chapter of EPUB_CHAPTERS) {
+    zip.file(`OEBPS/${chapter.file}`, epubChapter(chapter), { date: ZIP_DATE });
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // release-history.csv
 // ---------------------------------------------------------------------------------------------------------------
 const RELEASE_ROWS: Array<[string, string, string]> = [
@@ -523,6 +610,135 @@ async function buildXlsx(): Promise<Buffer> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// scanned-field-note-ocr.pdf and photo-whiteboard-ocr.png (two samples only OCR reads)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** One drawn page: RGB, three bytes per pixel, rows top to bottom. */
+type Raster = { width: number; height: number; rgb: Buffer };
+
+/**
+ * Draws lines of text as dark text on a light background, the way a scan or a photo of a page looks. Both OCR
+ * samples come from this one raster: the PNG file is it encoded, and the scanned PDF holds it as a page image.
+ * The width comes from the measured lines, so a line can never be cut off; the font is the platform's default
+ * sans-serif, which is the one part of these two files that is not the same on every machine.
+ */
+function drawText(lines: string[], options: { fontSize: number; lineStep: number; margin: number; minWidth?: number }): Raster {
+  const canvas = createCanvas(1, 1);
+  const measuring = canvas.getContext("2d");
+  measuring.font = `${options.fontSize}px sans-serif`;
+  const widest = Math.max(...lines.map((line) => measuring.measureText(line).width));
+  const width = Math.ceil(Math.max(options.minWidth ?? 0, widest + options.margin * 2));
+  const height = options.margin * 2 + (lines.length - 1) * options.lineStep + options.fontSize;
+
+  const context = createCanvas(width, height).getContext("2d");
+  context.fillStyle = "#f7f6f2";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#1b1b1b";
+  context.font = `${options.fontSize}px sans-serif`;
+  context.textBaseline = "top";
+  lines.forEach((line, index) => context.fillText(line, options.margin, options.margin + index * options.lineStep));
+
+  const rgba = context.getImageData(0, 0, width, height).data;
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let source = 0, target = 0; source < rgba.length; source += 4, target += 3) {
+    rgb[target] = rgba[source]!;
+    rgb[target + 1] = rgba[source + 1]!;
+    rgb[target + 2] = rgba[source + 2]!;
+  }
+  return { width, height, rgb };
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(body), 0);
+  return Buffer.concat([length, body, checksum]);
+}
+
+/** A PNG of a raster: 8-bit true colour, every scanline with the "none" filter, one fixed zlib setting. */
+function encodePng(raster: Raster): Buffer {
+  const stride = raster.width * 3;
+  const raw = Buffer.alloc((stride + 1) * raster.height);
+  for (let y = 0; y < raster.height; y += 1) {
+    raster.rgb.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(raster.width, 0);
+  header.writeUInt32BE(raster.height, 4);
+  header[8] = 8; // bits per component
+  header[9] = 2; // colour type: true colour
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * A PDF whose every page is one image and nothing else: no font and no text operators, so a reader finds a page
+ * with no text layer and OCR is the only way to read it. One page pixel is half a point, so a page rendered at
+ * OCR's width (1600 pixels) shows the image at the size it was drawn.
+ */
+function buildScannedPdf(pages: Raster[]): Buffer {
+  const objects: string[] = [];
+  const pageNumbers = pages.map((_, index) => 3 + index * 3);
+  objects[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
+  objects[2] = `<< /Type /Pages /Kids [${pageNumbers.map((number) => `${number} 0 R`).join(" ")}] /Count ${pages.length} >>`;
+  pages.forEach((page, index) => {
+    const pageNumber = 3 + index * 3;
+    const widthPt = page.width / 2;
+    const heightPt = page.height / 2;
+    const content = `q\n${widthPt} 0 0 ${heightPt} 0 0 cm\n/Im0 Do\nQ\n`;
+    const image = deflateSync(page.rgb, { level: 9 });
+    objects[pageNumber] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${widthPt} ${heightPt}] /Resources << /XObject << /Im0 ${pageNumber + 2} 0 R >> >> /Contents ${pageNumber + 1} 0 R >>`;
+    objects[pageNumber + 1] = `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}endstream`;
+    objects[pageNumber + 2] = `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.length} >>\nstream\n${image.toString("latin1")}\nendstream`;
+  });
+
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (let number = 1; number < objects.length; number += 1) {
+    offsets[number] = Buffer.byteLength(out, "latin1");
+    out += `${number} 0 obj\n${objects[number]}\nendobj\n`;
+  }
+  const xrefOffset = Buffer.byteLength(out, "latin1");
+  out += `xref\n0 ${objects.length}\n0000000000 65535 f \n`;
+  for (let number = 1; number < objects.length; number += 1) {
+    out += `${String(offsets[number]).padStart(10, "0")} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+const SCANNED_FIELD_NOTE = drawText([
+  "RAGStation - scanned field note",
+  "",
+  "This page is a scan. Everything on it is one picture,",
+  "so it has no text layer to read.",
+  "",
+  "RAGStation reads such a page with OCR while it indexes",
+  "the collection. Turn OCR on in the collection settings,",
+  "choose the languages of your scans, then re-index it.",
+  "",
+  "A passage that was read by OCR says so, together with",
+  "how sure the engine was.",
+  "",
+  "The archive code of this scan is ZEPHYR-8841.",
+], { fontSize: 34, lineStep: 58, margin: 120, minWidth: 1400 });
+
+const PHOTO_WHITEBOARD = drawText([
+  "RAGStation - whiteboard",
+  "",
+  "Search = meaning + keywords",
+  "Scans and photos need OCR on",
+  "",
+  "Whiteboard code: OTTERLIGHT-27",
+], { fontSize: 40, lineStep: 68, margin: 90 });
+
+// ---------------------------------------------------------------------------------------------------------------
 async function main(): Promise<void> {
   fs.mkdirSync(outDir, { recursive: true });
   write("welcome.txt", WELCOME_TXT);
@@ -531,8 +747,11 @@ async function main(): Promise<void> {
   write("product-brief.docx", await buildDocx());
   write("product-tour.pptx", await buildPptx());
   write("features.html", FEATURES_HTML);
+  write("handbook.epub", await buildEpub());
   write("release-history.csv", RELEASE_CSV);
   write("reference-tables.xlsx", await buildXlsx());
+  write("scanned-field-note-ocr.pdf", buildScannedPdf([SCANNED_FIELD_NOTE]));
+  write("photo-whiteboard-ocr.png", encodePng(PHOTO_WHITEBOARD));
 }
 
 await main();

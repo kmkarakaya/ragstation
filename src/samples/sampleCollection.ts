@@ -8,6 +8,7 @@ import { buildCreateCollectionInput } from "../http/collectionValidation.js";
 import { assertEmbeddingAvailable } from "../http/modelAvailability.js";
 import type { IndexJobRunner } from "../indexing/jobRunner.js";
 import { startReindexJob } from "../indexing/jobs.js";
+import { DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CANDIDATES } from "../reranking/models.js";
 import { emitOperationalLog, type OperationalLogSink } from "../observability/logger.js";
 
 /**
@@ -19,6 +20,12 @@ import { emitOperationalLog, type OperationalLogSink } from "../observability/lo
  */
 
 export const SAMPLE_COLLECTION_NAME = "Sample documents";
+
+/**
+ * The languages the sample collection reads scans in: every bundled sample is written in English, so one language
+ * data file (~5 MB, downloaded once into the OCR cache) is enough.
+ */
+export const SAMPLE_OCR_LANGUAGES: readonly string[] = ["eng"];
 
 /** Where the sample documents live: data/sample in a clone, samples/ in the Docker image (data/ is a mount). */
 export const SAMPLE_SOURCE_CANDIDATES = ["data/sample", "samples"] as const;
@@ -68,6 +75,16 @@ export async function ensureSampleCollection(input: {
     description: "English documents about this backend and how RAG works. Created on the first start; delete it any time.",
     // The built-in model: it needs no setup, so the sample works on the very first start.
     embeddingProvider: "builtin",
+    // Every optional feature on, named here and not left to the server's defaults, so that a new user can try each
+    // one on the sample collection however the server's settings for new collections are set. None of them needs a
+    // manual step: the embedding model and the OCR language data are downloaded during the index job, and a search
+    // that comes before the rerank model is downloaded keeps the vector order until it is ready.
+    hybridSearch: true,
+    neighbourPassages: true,
+    ocr: true,
+    ocrLanguages: [...SAMPLE_OCR_LANGUAGES],
+    rerankModel: DEFAULT_BUILTIN_RERANK_MODEL,
+    rerankCandidates: DEFAULT_RERANK_CANDIDATES,
   }, runtimeConfig));
 
   // The collection exists now, and an existing collection stops every later start from trying again. So a failed
@@ -112,7 +129,7 @@ export async function ensureSampleCollection(input: {
 
   const job = await startReindexJob({ registry, collectionId: collection.id, context: SAMPLE_CONTEXT, runtimeConfig });
   jobRunner.start(job.id);
-  log.log(`Sample collection "${SAMPLE_COLLECTION_NAME}" created; indexing started (job ${job.id}). The first indexing with the built-in model downloads it once (~350 MB).`);
+  log.log(`Sample collection "${SAMPLE_COLLECTION_NAME}" created; indexing started (job ${job.id}). The first indexing with the built-in model downloads it once (~350 MB), and OCR of the scanned samples downloads its language data once (${SAMPLE_OCR_LANGUAGES.join(", ")}).`);
   emitOperationalLog(input.logEvent, {
     ...SAMPLE_CONTEXT,
     collectionId: collection.id,

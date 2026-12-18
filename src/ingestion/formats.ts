@@ -5,6 +5,7 @@ import { readDoc } from "./readers/doc.js";
 import { readHtml } from "./readers/html.js";
 import { readDocx } from "./readers/docx.js";
 import { readPptx } from "./readers/pptx.js";
+import { readEpub } from "./readers/epub.js";
 import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
 import { readImage } from "./readers/image.js";
@@ -30,7 +31,7 @@ import type { OcrReadOptions } from "../ocr/tesseract.js";
 export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd";
 
 /** Something about a file that is indexed but may need attention (a FILE_WARNING job event). */
-export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
+export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_ENCRYPTED_PARTS" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
 export type FileWarning = { code: FileWarningCode; message: string };
 
 /**
@@ -163,6 +164,14 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     locations: ["section"],
     chunking: "markdown",
     read: readHtml,
+  },
+  {
+    extension: ".epub",
+    sourceType: "epub",
+    label: "EPUB e-book",
+    locations: ["section"],
+    chunking: "markdown",
+    read: readEpub,
   },
   {
     extension: ".csv",
