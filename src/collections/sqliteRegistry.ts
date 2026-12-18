@@ -891,6 +891,15 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       .run(changes ? JSON.stringify(changes) : null, jobId);
   }
 
+  /**
+   * What was learned about each document's OCR (table collection_documents): written by the job that read the file,
+   * by an image upload, and removed when the API deletes or replaces the file, or the collection goes. A file taken
+   * out of the folder without the API (a folder collection, or a hand deletion) keeps its row until that name goes
+   * through the API again. It is stale and harmless: the documents listing comes from the folder, so there is no
+   * file for the row to answer for (withOcrNeeds answers a listed file only while its size and modification time
+   * still match), and a re-index copies a file only when its current SHA-256 is the one the stored chunks were
+   * built from.
+   */
   async listDocumentOcrNeeds(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<DocumentOcrNeed[]> {
     const rows = this.db
       .prepare(

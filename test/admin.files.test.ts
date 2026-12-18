@@ -196,6 +196,16 @@ describe("collection files API", () => {
     assert.equal(ocrNeedOf(await listFiles(id), "notes.txt"), null);
     assert.equal((await fetch(`${baseUrl}/v1/admin/collections/${id}/files/photo.png`, { method: "DELETE" })).status, 204);
     assert.deepEqual(await registry.listDocumentOcrNeeds(context, id), [], "the deleted document's knowledge went with it");
+
+    // Taken out of the folder without the API (a server folder does this, or a hand deletion): the file leaves the
+    // listing, its row stays until that name goes through the API, and while it stays it answers nothing.
+    await upload(id, [{ name: "photo.png", content: "pixels" }]);
+    const photoStamp = await stampOf("photo.png");
+    await rm(path.join(folder, "photo.png"));
+    assert.equal((await listFiles(id)).files.some((file: any) => file.name === "photo.png"), false);
+    assert.deepEqual(await registry.listDocumentOcrNeeds(context, id), [
+      { fileName: "photo.png", needed: true, reason: "image_file", ...photoStamp },
+    ], "the row of the file that is gone stays; the listing has no file for it to answer");
   });
 
   it("removes a deleted document from the active index right away and keeps the index in sync", async () => {
