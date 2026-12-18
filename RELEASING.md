@@ -25,7 +25,7 @@ A change to how files are read or chunked also raises `INDEX_FORMAT_VERSION` (sr
 ## Steps
 
 1. Bump `"version"` in `package.json` (and `npm install` to update `package-lock.json`). The panel shows this number and compares it with the newest release; a release that keeps the old number looks like the old version.
-2. Add the version's section at the top of `CHANGELOG.md`, with the heading exactly `## X.Y.Z (YYYY-MM-DD)`. Without it the Release is not created (the image is still published).
+2. Add the version's section at the top of `CHANGELOG.md`, with the heading exactly `## X.Y.Z (YYYY-MM-DD)`: the `## Unreleased` entries become it, and you write its summary paragraph (pull requests leave that paragraph alone, [CONTRIBUTING.md](CONTRIBUTING.md#the-changelog-entry)). Without it the Release is not created (the image is still published).
 3. Open a pull request with these changes and squash-merge it once `ci-ok` is green. Wait until the CI run on `main` is green.
 4. Tag that commit and push the tag:
 

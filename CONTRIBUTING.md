@@ -27,7 +27,7 @@ For these changes, open an issue first and wait for a yes from the maintainer:
 
 This saves you from building something that cannot be merged.
 
-What happens after you open that issue: the maintainer answers it. When you offered a pull request in the issue, the answer is a yes or a no, with the guidance that goes with it — the design question to settle, the smaller change that would fit, or the reason it is not planned ([roadmap, Not planned](docs/roadmap.md#not-planned)). Then open the pull request. An issue without a yes stays open, and the work started on it may not be merged.
+What happens after you open that issue: the maintainer answers it. When you offered a pull request in the issue, the answer is a yes or a no, with the guidance that goes with it — the design question to settle, the smaller change that would fit, or the reason it is not planned ([roadmap, Not planned](docs/roadmap.md#not-planned)). Then open the pull request.
 
 Read these before larger work:
 
