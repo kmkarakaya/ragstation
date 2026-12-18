@@ -25,10 +25,17 @@ const uploads = new Set();
  * ended leave the screen with it. What already went up stays in the collection it went to; the files still to
  * come are only marked as not sent in the upload's own report, which is not shown anywhere: a stopped upload
  * draws nothing and toasts nothing (uploadCollectionDocuments), so the next sign-in sees neither that upload
- * nor its report.
+ * nor its report. They leave the set here as well: nothing can show one again (showUploadOf() skips a stopped
+ * upload, and the ones that ended have already been through endUpload()), so staying would hold the picked
+ * files and their report for the session that follows for nothing.
  */
 export function stopUploadsInFlight() {
-    for (const upload of uploads) upload.stopped = true;
+    // The set is emptied and every upload marked, over a copy: the flag is what keeps a stopped upload from
+    // sending its next batch (the loop asks the upload itself), while the set is only what a collection's tab
+    // can show again.
+    const session = [...uploads];
+    uploads.clear();
+    for (const upload of session) upload.stopped = true;
 }
 
 export function resetFilesTab() {

@@ -110,7 +110,13 @@ describe("admin panel static contract", () => {
     // A sign-out is what stops one, and it reaches all of them.
     assert.ok(js.includes("const uploads = new Set();"));
     assert.ok(js.includes("return state.files.upload?.entries === upload.entries;"));
-    assert.ok(js.includes("for (const upload of uploads) upload.stopped = true;"));
+    // The sign-out empties the list of the session's uploads as well as stopping them: nothing can show a
+    // stopped upload again, and keeping it would hold its files and its report for the next session.
+    const stopUploads = documents.slice(documents.indexOf("export function stopUploadsInFlight()"), documents.indexOf("export function resetFilesTab()"));
+    assert.ok(stopUploads.includes("upload.stopped = true;"), "every upload of the session is stopped");
+    assert.ok(stopUploads.includes("uploads.clear();"), "and none of them is kept for the session that follows");
+    // The set is emptied over a copy, so what dropping an entry does to a loop over the set cannot matter.
+    assert.ok(stopUploads.includes("const session = [...uploads];"), "every upload is marked, not only the ones still in the set");
     assert.ok(!js.includes("abandonActiveUpload"));
     // Opening another collection is not the end of an upload: its remaining batches still go to the collection
     // the files were picked for, and opening that collection again puts the upload back on screen. Only the

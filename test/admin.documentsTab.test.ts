@@ -416,6 +416,35 @@ describe("the Documents tab", () => {
     assert.equal(panel.state.files.uploading, false);
   });
 
+  it("stops every upload of the session, not only the first the sign-out reaches", async () => {
+    // Two collections, one upload each, both still sending when the session ends: the sign-out takes the
+    // session's uploads off the panel's list as well as stopping them, and a loop that drops what it is
+    // visiting would step over the second one and let it keep sending under the login screen.
+    panel.state.serverInfo = { uploads: { maxFilesPerRequest: 1, maxFileSizeBytes: 50 * 1024 * 1024 } };
+    await openFiles("alpha");
+    const first = upload(["a.txt", "b.txt"]);
+    await settle();
+    await openFiles("beta");
+    const second = upload(["c.txt", "d.txt"]);
+    await settle();
+    assert.deepEqual(requests.map((request) => request.names), [["a.txt"], ["c.txt"]], "one batch each, to the collection each was picked for");
+
+    tab.stopUploadsInFlight();
+    // Whatever the loop decides to do next is answered, so both uploads end however it goes on.
+    for (let round = 0; round < 10; round += 1) {
+      const pending = requests.filter((request) => !request.answered);
+      if (pending.length === 0) break;
+      for (const request of pending) request.settle({ uploaded: [{ name: request.names[0] }] });
+      await settle();
+    }
+    await Promise.allSettled([first, second]);
+    assert.equal(requests.length, 2, "neither upload sent the batch that came after the stop");
+
+    await openFiles("alpha");
+    await openFiles("beta");
+    assert.equal(shownUpload(), null, "and neither is shown to whoever signs in next");
+  });
+
   it("keeps no report of the session that ended for whoever signs in next", async () => {
     await openFiles("alpha");
     const running = upload(["bad.txt"]);
