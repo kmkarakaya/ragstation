@@ -16,6 +16,14 @@ async function sampleFiles(): Promise<string[]> {
   return entries.filter((name) => !name.startsWith(".")).sort();
 }
 
+/**
+ * The samples that can only be read with OCR switched on: a scanned page and an image. Their names say so, which
+ * is how this file tells them from the rest: this suite reads every sample the way a collection with OCR off
+ * would, and only OCR reads the two below. What they say when OCR is on is checked with the real engine in
+ * test/integration/ocr.real.test.ts, which needs the language data and so is not part of `npm test`.
+ */
+const NEEDS_OCR = /-ocr\.(pdf|png|jpe?g)$/;
+
 describe("the bundled sample documents", () => {
   it("are all indexable: a supported extension and a name an upload would accept", async () => {
     const names = await sampleFiles();
@@ -28,20 +36,16 @@ describe("the bundled sample documents", () => {
     }
   });
 
-  it("cover every format the sample collection reads (.htm and .html are one format, so one covers both)", async () => {
+  it("cover every format the sample collection reads, the image formats included (.htm and .html are one format)", async () => {
     const names = await sampleFiles();
     const covered = new Set(names.map((name) => fileFormatFor(path.extname(name).toLowerCase())!.sourceType));
     for (const format of FILE_FORMATS) {
-      // An `ocrOnly` format (an image) has no sample on purpose: the sample collection is created with the
-      // defaults, OCR off, and without OCR an image is not read at all — a sample of one would be a file the
-      // new user cannot search, only a FILE_HAS_NO_TEXT warning in the first index job.
-      if (format.ocrOnly) continue;
       assert.ok(covered.has(format.sourceType), `there is a sample for the ${format.extension} (${format.sourceType}) format`);
     }
   });
 
-  it("every file loads with text and no warnings", async () => {
-    for (const name of await sampleFiles()) {
+  it("every file that OCR is not needed for loads with text and no warnings", async () => {
+    for (const name of (await sampleFiles()).filter((name) => !NEEDS_OCR.test(name))) {
       const extension = path.extname(name).toLowerCase();
       const format = fileFormatFor(extension)!;
       const { documents, warnings } = await loadFileDocuments({
@@ -54,6 +58,23 @@ describe("the bundled sample documents", () => {
       for (const document of documents) {
         assert.ok(document.pageContent.trim().length > 0, `${name} has text`);
       }
+    }
+  });
+
+  it("the samples that need OCR really do need it: nothing of them is searchable while OCR is off", async () => {
+    const names = (await sampleFiles()).filter((name) => NEEDS_OCR.test(name));
+    assert.ok(names.length > 0, "there is a sample whose name says it needs OCR");
+    for (const name of names) {
+      const extension = path.extname(name).toLowerCase();
+      const format = fileFormatFor(extension)!;
+      const { documents, warnings } = await loadFileDocuments({
+        filePath: path.join(SAMPLE_DIR, name),
+        extension,
+        sourceType: format.sourceType,
+      });
+      assert.equal(documents.length, 0, `${name} gives nothing without OCR`);
+      assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_HAS_NO_TEXT"], `${name} says so`);
+      assert.match(warnings[0]?.message ?? "", /Turn on OCR/);
     }
   });
 });
