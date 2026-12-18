@@ -6,6 +6,7 @@ import {
   getEmbeddings,
   QueryEmbeddingCache,
 } from "../src/embeddings/index.js";
+import { EmbeddingScheduler } from "../src/embeddings/scheduler.js";
 
 describe("QueryEmbeddingCache", () => {
   it("evicts the least-recently-used entry and refreshes recency on get", () => {
@@ -135,3 +136,35 @@ describe("QueryEmbeddingCache", () => {
     assert.equal(calls, 1);
   });
 });
+
+describe("EmbeddingScheduler query cache callbacks", () => {
+  it("sends two identical searches that wait together as one text and stores it once", async () => {
+    const sent: string[][] = [];
+    let releaseDocument!: () => void;
+    const heldDocument = new Promise<void>((resolve) => { releaseDocument = resolve; });
+    // Exclusive, like the built-in model: the search waits for the index batch that is running.
+    const scheduler = new EmbeddingScheduler(async (texts, kind) => {
+      sent.push([...texts]);
+      if (kind === "document") await heldDocument;
+      return texts.map(() => [0.5, 0.5]);
+    }, { exclusive: true });
+
+    const document = scheduler.embedDocuments(["a chunk being indexed"]);
+    await Promise.resolve();
+    let stored = 0;
+    const onResolved = () => { stored += 1; };
+    const first = scheduler.embedQuery("what is a chunk?", { onResolved });
+    const second = scheduler.embedQuery("what is a chunk?", { onResolved });
+    assert.deepEqual(sent, [["a chunk being indexed"]], "both searches wait for the index batch");
+
+    releaseDocument();
+    const vectors = await Promise.all([first, second, document]);
+
+    assert.deepEqual(sent, [["a chunk being indexed"], ["what is a chunk?"]], "one text went for the two searches");
+    assert.deepEqual(vectors[0], [0.5, 0.5]);
+    assert.deepEqual(vectors[1], [0.5, 0.5], "the second caller gets its own vector");
+    assert.notEqual(vectors[0], vectors[1]);
+    assert.equal(stored, 1, "the shared row reaches the cache once, not once per caller");
+  });
+});
+

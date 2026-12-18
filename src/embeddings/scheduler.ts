@@ -372,16 +372,21 @@ export class EmbeddingScheduler {
     this.queryCallsInFlight += 1;
     this.call(texts, "query", controller.signal)
       .then((vectors) => {
+        // One `onResolved` per distinct text: identical searches in one call share the row the model computed.
+        const reported = new Set<string>();
         batch.forEach((item) => this.settle(item, () => {
           const vector = vectors[indexes.get(item.text)!];
           if (!vector) {
             item.reject(new Error("The embedding call returned fewer vectors than texts."));
             return;
           }
-          try {
-            item.onResolved?.(vector);
-          } catch {
-            // A cache callback must never break the queue.
+          if (!reported.has(item.text)) {
+            reported.add(item.text);
+            try {
+              item.onResolved?.(vector);
+            } catch {
+              // A cache callback must never break the queue.
+            }
           }
           item.resolve(vector.slice());
         }));
