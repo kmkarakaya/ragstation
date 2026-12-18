@@ -70,6 +70,7 @@ Before a server is reachable from the internet:
 
 
 - The first job with the `builtin` provider downloads the model once into the `RAG_EMBEDDING_CACHE_DIR` folder (default `models/`; with Docker `./models`): about 346 MB. Before the download starts, the server checks the free disk space there and needs about 600 MB. With less, the job fails with "Not enough free disk space to download it: about … MB is needed in …, … MB is free" and nothing is downloaded; free up space, then re-index.
+- OCR language data is downloaded the same way, per language: the first index of a collection with OCR on fetches each missing `.traineddata` pack into the `ocr` subfolder of the same cache (the packs are a few MB each; the server reserves 20 MB per missing language plus 256 MB of room). With less free space nothing is downloaded and the files that needed it are not read: their `FILE_SKIPPED` reason is "Not enough free disk space to download OCR language data: about … MB is needed in …, … MB is free". A disk the server cannot measure (a failing `statfs`) skips the check, as for the built-in model, so the check never blocks a setup.
 
 ### Retrieval models
 
