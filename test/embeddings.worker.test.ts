@@ -15,6 +15,7 @@ import {
   type BuiltinModelLoader,
 } from "../src/embeddings/builtin.js";
 import { createWorkerModelLoader } from "../src/embeddings/builtinWorkerHost.js";
+import { waitFor } from "./helpers/waitFor.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL, getBuiltinEmbeddingModelSpec } from "../src/embeddings/models.js";
 
 const MODEL = DEFAULT_BUILTIN_EMBEDDING_MODEL;
@@ -121,13 +122,16 @@ describe("built-in embeddings in a worker thread", () => {
     await embeddings.embedQuery("loads the model", { onWaiting: (reason) => { waits.push(reason); } });
     assert.deepEqual(waits, ["model_loading"]);
     const indexing = embeddings.embedDocuments(["a", "b"]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The worker is a thread and the batch takes its own time to start: wait for the runtime state to report
+    // it, instead of sleeping and hoping the machine got that far.
+    await waitFor(() => builtinModelRuntimeStates()[0]?.busyWith === "document", "the runtime state to report the indexing batch");
     const [state] = builtinModelRuntimeStates();
     assert.equal(state.model, MODEL);
     assert.equal(state.state, "ready");
     assert.equal(state.busyWith, "document");
     const query = embeddings.embedQuery("search while indexing", { onWaiting: (reason) => { waits.push(reason); } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The query's own hook says when it found the model busy: that is the event to wait for.
+    await waitFor(() => waits.includes("indexing"), "the query to report that it waits for the indexing batch");
     assert.deepEqual(waits, ["model_loading", "indexing"]);
     await Promise.all([indexing, query]);
   });
