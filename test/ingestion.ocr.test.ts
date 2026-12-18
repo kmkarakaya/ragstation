@@ -399,6 +399,20 @@ describe("OCR ingestion", () => {
     await assert.rejects(loading, /Build aborted/);
   });
 
+  it("propagates cancellation from an active image OCR pass instead of reporting an OCR warning", async () => {
+    const fake = path.join(dir, "cancelled.png");
+    await fs.writeFile(fake, pngHeader(64, 64));
+    const controller = new AbortController();
+    const loading = readImage(fake, {
+      ocr: ocr(),
+      recognizeImage: async (_image, signal) => new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("Build aborted")), { once: true });
+        setTimeout(() => controller.abort(), 0);
+      }),
+    }, controller.signal);
+    await assert.rejects(loading, /Build aborted/);
+  });
+
   it("does not read or hash an image while OCR is off", async () => {
     // A path that does not exist: reading or hashing it would throw.
     const missing = path.join(dir, "not-there.jpg");
