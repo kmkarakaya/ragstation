@@ -69,6 +69,7 @@
   "overrides": {
     "openai": {
       "zod": "$zod"
-    }
+    },
+    "undici": "^7.30.1"
   }
 }
