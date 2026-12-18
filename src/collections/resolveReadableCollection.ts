@@ -29,19 +29,37 @@ export async function requireVisibleRagCollection(
   throw new HttpError(404, "COLLECTION_NOT_FOUND", `Collection not found: ${collectionId}`, { collectionId });
 }
 
+/**
+ * The collections a /v1/rag request may list: the tenant's, and with an access key only the key's own
+ * (the same rule `requireVisibleRagCollection` applies to one id).
+ */
+export async function listVisibleRagCollections(
+  registry: CollectionRegistry,
+  context: RequestContext,
+): Promise<RagCollection[]> {
+  const visible = await registry.listVisibleCollections(context);
+  return context.accessKey
+    ? visible.filter((collection) => collection.id === context.accessKey!.collectionId)
+    : visible;
+}
+
+/** What the readability check of a collection may use. */
+export type ReadableCollectionOptions = {
+  timeoutMs?: number;
+  abortSignal?: AbortSignal;
+  /** The vector store the readability check runs on (tests inject a fake); defaults to the one RAG_VECTOR_STORE names. */
+  vectorStoreAdapter?: VectorStoreAdapter;
+  logEvent?: OperationalLogSink;
+  /** The job runner's queue position of a job (1 = next), for the COLLECTION_INDEXING details. */
+  jobQueuePosition?: (jobId: string) => number | null;
+};
+
+/** The readable collection of a route with `:collectionId`: the id and the caller come from the Express request. */
 export async function resolveReadableCollection(
   req: Request,
   deps: { registry: CollectionRegistry },
   runtimeConfig: ResolvedConfig = config,
-  options?: {
-    timeoutMs?: number;
-    abortSignal?: AbortSignal;
-    /** The vector store the readability check runs on (tests inject a fake); defaults to the Chroma adapter. */
-    vectorStoreAdapter?: VectorStoreAdapter;
-    logEvent?: OperationalLogSink;
-    /** The job runner's queue position of a job (1 = next), for the COLLECTION_INDEXING details. */
-    jobQueuePosition?: (jobId: string) => number | null;
-  }
+  options?: ReadableCollectionOptions,
 ): Promise<RagCollection> {
   const collectionId = Array.isArray(req.params.collectionId) ? req.params.collectionId[0] : req.params.collectionId;
   if (!collectionId || typeof collectionId !== "string") {
@@ -53,6 +71,23 @@ export async function resolveReadableCollection(
     throw new HttpError(500, "INTERNAL_ERROR", "Request context is missing.");
   }
 
+  return resolveReadableCollectionById(collectionId, context, deps, runtimeConfig, options);
+}
+
+/**
+ * A collection the caller may see, with an active index the vector store can read, or the error a search answers
+ * with: an HttpError (COLLECTION_NOT_FOUND, COLLECTION_FORBIDDEN, COLLECTION_INDEXING, COLLECTION_NOT_READY,
+ * COLLECTION_STORAGE_INCONSISTENT when the store lost the index) or a RagQueryError from the readability check
+ * (MODEL_BACKPRESSURE when the store cannot be reached, COLLECTION_STORAGE_INCONSISTENT when the check timed out).
+ * Takes the id and the caller as values, so it needs no Express request.
+ */
+export async function resolveReadableCollectionById(
+  collectionId: string,
+  context: RequestContext,
+  deps: { registry: CollectionRegistry },
+  runtimeConfig: ResolvedConfig = config,
+  options?: ReadableCollectionOptions,
+): Promise<RagCollection> {
   let collection = await requireVisibleRagCollection(deps.registry, context, collectionId);
 
   if (!collection.activePhysicalCollection) {

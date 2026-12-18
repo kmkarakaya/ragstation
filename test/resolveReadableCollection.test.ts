@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import type { Request } from "express";
 import { describe, it } from "node:test";
-import { resolveReadableCollection } from "../src/collections/resolveReadableCollection.js";
+import {
+  listVisibleRagCollections,
+  resolveReadableCollection,
+  resolveReadableCollectionById,
+} from "../src/collections/resolveReadableCollection.js";
 import type { CollectionRegistry, IndexJob, RagCollection } from "../src/collections/types.js";
 import { buildErrorReply, HttpError } from "../src/http/errors.js";
 import { config } from "../src/config.js";
@@ -131,5 +135,100 @@ describe("resolveReadableCollection and the readability check's own failures", (
     assert.equal(reply.statusCode, 503);
     assert.equal(reply.body.code, "MODEL_BACKPRESSURE");
     assert.equal(reply.body.message, "The vector store cannot be reached: its database is not running, refused the connection, or its address does not resolve. Try again in a moment.");
+  });
+});
+
+describe("resolveReadableCollectionById", () => {
+  const readable = () => registry([{ status: "ready", activePhysicalCollection: "phys_1" }], null);
+  const options = () => ({ vectorStoreAdapter: fakeVectorStoreAdapter({ count: 1 }) });
+  const withKey = (collectionId: string) => ({
+    ...context,
+    userId: "access-key",
+    accessKey: { id: "ak_1", name: "App", collectionId, maxRequestsPerMinute: 60 },
+  });
+
+  it("finds the readable collection from an id and a caller, without an Express request", async () => {
+    const collection = await resolveReadableCollectionById("c1", context, { registry: readable() }, config, options());
+    assert.equal(collection.id, "c1");
+    assert.equal(collection.activePhysicalCollection, "phys_1");
+  });
+
+  it("gives the same answers as the request form (which only reads the id and the caller)", async () => {
+    const byId = async (reg: CollectionRegistry) => {
+      try {
+        await resolveReadableCollectionById("c1", context, { registry: reg }, config, { ...options(), jobQueuePosition: () => 3 });
+        return "readable";
+      } catch (error) {
+        if (error instanceof HttpError) return { status: error.statusCode, code: error.code, details: error.details };
+        throw error;
+      }
+    };
+    const cases: Array<() => CollectionRegistry> = [
+      readable,
+      () => registry([{ status: "creating" }], null),
+      () => registry([{ status: "indexing" }], { id: "j1", status: "queued" }),
+      () => registry([{ status: "indexing" }, { status: "ready", activePhysicalCollection: "phys_1" }], null),
+    ];
+    for (const make of cases) {
+      assert.deepEqual(await byId(make()), await outcome(make()));
+    }
+  });
+
+  it("keeps an access key inside its own collection, before the registry is read", async () => {
+    let reads = 0;
+    const reg = {
+      async getVisibleCollection() {
+        reads += 1;
+        return { id: "c2", tenantId: "default", displayName: "Other", status: "ready", activePhysicalCollection: "phys_2" } as RagCollection;
+      },
+      async collectionExists() { return true; },
+    } as unknown as CollectionRegistry;
+
+    await assert.rejects(
+      resolveReadableCollectionById("c2", withKey("c1"), { registry: reg }, config, options()),
+      (error: unknown) => error instanceof HttpError && error.statusCode === 404 && error.code === "COLLECTION_NOT_FOUND",
+    );
+    assert.equal(reads, 0);
+
+    const own = await resolveReadableCollectionById("c2", withKey("c2"), { registry: reg }, config, options());
+    assert.equal(own.id, "c2");
+  });
+});
+
+describe("resolveReadableCollection, the request form", () => {
+  const reg = () => registry([{ status: "ready", activePhysicalCollection: "phys_1" }], null);
+  const options = () => ({ vectorStoreAdapter: fakeVectorStoreAdapter({ count: 1 }) });
+
+  it("answers 400 without a collection id and 500 without a request context", async () => {
+    await assert.rejects(
+      resolveReadableCollection({ params: {}, res: { locals: { requestContext: context } } } as unknown as Request, { registry: reg() }, config, options()),
+      (error: unknown) => error instanceof HttpError && error.statusCode === 400 && error.code === "INVALID_REQUEST_BODY",
+    );
+    await assert.rejects(
+      resolveReadableCollection({ params: { collectionId: "c1" }, res: { locals: {} } } as unknown as Request, { registry: reg() }, config, options()),
+      (error: unknown) => error instanceof HttpError && error.statusCode === 500 && error.code === "INTERNAL_ERROR",
+    );
+  });
+});
+
+describe("listVisibleRagCollections", () => {
+  const visible = [
+    { id: "c1", tenantId: "default", displayName: "One" },
+    { id: "c2", tenantId: "default", displayName: "Two" },
+  ] as RagCollection[];
+  const reg = { async listVisibleCollections() { return visible; } } as unknown as CollectionRegistry;
+  const withKey = (collectionId: string) => ({
+    ...context,
+    accessKey: { id: "ak_1", name: "App", collectionId, maxRequestsPerMinute: 60 },
+  });
+
+  it("lists the tenant's collections", async () => {
+    assert.deepEqual((await listVisibleRagCollections(reg, context)).map((collection) => collection.id), ["c1", "c2"]);
+  });
+
+  it("lists only the key's own collection for a request with an access key", async () => {
+    assert.deepEqual((await listVisibleRagCollections(reg, withKey("c2"))).map((collection) => collection.id), ["c2"]);
+    // A key whose collection the tenant no longer has lists nothing (never another collection).
+    assert.deepEqual(await listVisibleRagCollections(reg, withKey("gone")), []);
   });
 });

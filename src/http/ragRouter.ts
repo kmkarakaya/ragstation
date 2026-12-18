@@ -5,9 +5,9 @@ import type { AppDependencies } from "../app.js";
 import { HttpError } from "./errors.js";
 import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
-import { requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
-import { retrieveSources, answerQuestion, type RagAuditDetails, type HybridSettings, type NeighbourSettings, type RerankSettings } from "../rag.js";
-import { auditSafeText } from "../observability/auditThrottle.js";
+import { listVisibleRagCollections, requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
+import { collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
+import { answerQuestion } from "../rag.js";
 import { activeEmbeddingTarget } from "../embeddings/index.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { chatNotConfiguredMessage, isChatTargetReady } from "../chat.js";
@@ -69,12 +69,8 @@ function sendResult(res: Response, stream: StageStream | null, body: unknown): v
 
 export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedConfig = deps.runtimeConfig ?? config) {
   const router = express.Router({ caseSensitive: true });
-  const retrieve = deps.ragHandlers?.retrieveSources ?? retrieveSources;
   const answer = deps.ragHandlers?.answerQuestion ?? answerQuestion;
   const resolveCollection = deps.ragHandlers?.resolveReadableCollection ?? resolveReadableCollection;
-  /** A request's audit details; the question only with the setting auditQuestionText (personal data). */
-  const auditBag = (question: string): RagAuditDetails =>
-    runtimeConfig.auditQuestionText === true ? { question: auditSafeText(question, 500) } : {};
 
   const requireRegistry = (req: Request, _res: Response, next: NextFunction) => {
     if (!deps.registry) {
@@ -87,11 +83,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   router.get("/collections", requireRegistry, async (req, res, next) => {
     try {
       const context = res.locals.requestContext as RequestContext;
-      const visible = await deps.registry!.listVisibleCollections(context);
-      // An access key sees only its own collection.
-      const collections = context.accessKey
-        ? visible.filter((collection) => collection.id === context.accessKey!.collectionId)
-        : visible;
+      const collections = await listVisibleRagCollections(deps.registry!, context);
 
       const mapped = collections.map(mapToPublicCollectionDTO);
 
@@ -182,37 +174,29 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       // What the search learns goes into this request's one audit row (written by the request log, also on failure).
-      const audit = auditBag(parsed.data.question);
+      const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       res.locals.auditDetails = audit;
-      const result = await retrieve(parsed.data.question, {
-        collectionId: collection.id,
-        collectionName: collection.activePhysicalCollection!,
-        k: parsed.data.k ?? collection.retrievalK,
+      // resolveCollection already checked that the active physical collection is readable in the vector store.
+      const { k, result } = await searchCollection(parsed.data.question, {
+        collection,
+        embedding,
+        k: parsed.data.k,
         runtimeConfig,
-        embeddingProvider: embedding.provider,
-        embeddingModel: embedding.model,
-        embeddingTarget: embedding,
-        retrievalDistanceThreshold: collection.retrievalDistanceThreshold,
-        ...collectionRerank(collection),
-        ...collectionHybrid(collection),
-        ...collectionNeighbours(collection),
-        keywordIndex: deps.keywordIndex,
-        vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,
         onStage: stream?.stage,
-        // resolveCollection already checked that the active physical collection is readable in Chroma.
-        collectionVerified: true,
         requestStartedAt,
+        keywordIndex: deps.keywordIndex,
+        vectorStoreAdapter: deps.vectorStoreAdapter,
+        retrieve: deps.ragHandlers?.retrieveSources,
       });
-      const publicResult = result;
 
       sendResult(res, stream, forCaller(context, {
         question: parsed.data.question,
-        k: parsed.data.k ?? collection.retrievalK,
-        sourceCount: publicResult.sources.length,
-        ...publicResult,
+        k,
+        sourceCount: result.sources.length,
+        ...result,
         collectionId: collection.id,
         collectionDisplayName: collection.displayName,
         activeVersion: collection.activeVersion,
@@ -268,7 +252,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       const systemPrompt = await loadCollectionSystemPrompt(deps.registry, context, collection);
       if (wantsStageStream(req)) stream = openStageStream(res);
 
-      const audit = auditBag(parsed.data.question);
+      const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       res.locals.auditDetails = audit;
       const result = await answer(parsed.data.question, {
         collectionId: collection.id,
@@ -281,16 +265,14 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         chatTarget,
         systemPrompt: systemPrompt.text,
         retrievalDistanceThreshold: collection.retrievalDistanceThreshold,
-        ...collectionRerank(collection),
-        ...collectionHybrid(collection),
-        ...collectionNeighbours(collection),
+        ...collectionSearchSettings(collection),
         keywordIndex: deps.keywordIndex,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         context,
         abortSignal,
         audit,
         onStage: stream?.stage,
-        // resolveCollection already checked that the active physical collection is readable in Chroma.
+        // resolveCollection already checked that the active physical collection is readable in the vector store.
         collectionVerified: true,
         requestStartedAt,
       });
@@ -314,21 +296,4 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   });
 
   return router;
-}
-
-/** The collection's reranker settings for retrieveSources / answerQuestion; none when it has no reranker. */
-function collectionRerank(collection: RagCollection): { rerank?: RerankSettings } {
-  return collection.rerankModel
-    ? { rerank: { model: collection.rerankModel, candidates: collection.rerankCandidates, minScore: collection.rerankMinScore } }
-    : {};
-}
-
-/** The collection's hybrid search settings for retrieveSources / answerQuestion; none when it has it off. */
-function collectionHybrid(collection: RagCollection): { hybrid?: HybridSettings } {
-  return collection.hybridSearch ? { hybrid: { weight: collection.keywordWeight } } : {};
-}
-
-/** The collection's neighbouring passages for retrieveSources / answerQuestion; none when it has them off. */
-function collectionNeighbours(collection: RagCollection): { neighbours?: NeighbourSettings } {
-  return collection.neighbourPassages ? { neighbours: { window: collection.neighbourWindow } } : {};
 }
