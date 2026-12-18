@@ -318,7 +318,9 @@ export function renderCollectionFiles() {
         appendText(nameCell, file.name);
         if (!file.supported) nameCell.appendChild(createEl("span", "ml-2 text-xs text-amber-600", "(not indexed)"));
         if (unreadable.includes(file)) {
-            const badge = createBadge("Needs OCR", "ml-2 bg-rose-100 text-rose-700");
+            // Amber like the other "not searchable yet" marks (the summary line above, "(not indexed)",
+            // "Not indexed yet"): a setting to turn on, not a failure, which is what rose is for here.
+            const badge = createBadge("Needs OCR", "ml-2 bg-amber-100 text-amber-700");
             badge.title = "No text of its own: turn OCR on in this collection's Settings to read it.";
             nameCell.appendChild(badge);
         }
