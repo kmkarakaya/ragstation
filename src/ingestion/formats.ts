@@ -60,7 +60,7 @@ export type FileFormat = {
   joinPages?: boolean;
   /** Hyphenated line breaks ("infor-\nmation") are joined: right for PDF text, wrong for typed text ("e-\nmail"). */
   joinHyphenatedLineBreaks?: boolean;
-  read(filePath: string, options?: FileReadOptions): Promise<FileReadResult>;
+  read(filePath: string, options?: FileReadOptions, signal?: AbortSignal): Promise<FileReadResult>;
   /** OCR can turn this format's pixels into text (scanned PDF pages or an image file). */
   ocrCapable?: boolean;
   /** Only OCR gives this format text (an image): with OCR off the file is not even read. */

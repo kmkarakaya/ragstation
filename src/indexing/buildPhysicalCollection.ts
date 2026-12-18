@@ -321,7 +321,7 @@ export async function buildPhysicalCollection(input: {
     const reusedFiles = new Map<string, { file: Parameters<typeof parser.loadFile>[0]; sourceHash: string }>();
     let reusedFileCount = 0;
     let reusedChunkCount = 0;
-    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0]): Promise<LoadedFile> => {
+    const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0], options?: { signal?: AbortSignal }): Promise<LoadedFile> => {
       const file = fileOcrOptions ? { ...requestedFile, ocr: fileOcrOptions } : requestedFile;
       const reusable = reusableFiles.get(file.filePath);
       if (reusable && await hashFile(file.filePath) === reusable.sourceHash) {
@@ -338,7 +338,7 @@ export async function buildPhysicalCollection(input: {
         // A copied file was read before; its warnings were reported by the job that read it.
         return { documents, warnings: [] };
       }
-      return parser.loadFile(file);
+      return parser.loadFile(file, options);
     };
 
     // The collection's own folder of uploaded documents (it does not exist until the first upload), or the
@@ -576,7 +576,7 @@ export async function buildPhysicalCollection(input: {
         texts = (async () => {
           const byDocument = new Map<string, string[]>();
           if (!reused) return byDocument;
-          const { documents: loaded } = await parser.loadFile(reused.file);
+          const { documents: loaded } = await parser.loadFile(reused.file, { signal });
           // The file must still be the one whose vectors are copied; edited since it was hashed, its text would be
           // paired with vectors of the old content.
           if (loaded.some((document) => document.metadata.sourceHash !== reused.sourceHash)) {

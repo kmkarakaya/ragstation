@@ -13,7 +13,7 @@ import {
 
 export type ReadImageOptions = FileReadOptions & {
   /** Test hook: replaces the OCR engine; rendering is not needed because the image file itself is the input. */
-  recognizeImage?: (image: Buffer) => Promise<OcrRecognition>;
+  recognizeImage?: (image: Buffer, signal?: AbortSignal) => Promise<OcrRecognition>;
 };
 
 /**
@@ -24,11 +24,16 @@ export type ReadImageOptions = FileReadOptions & {
 export class ImageDocumentLoader extends BaseDocumentLoader {
   warnings: FileWarning[] = [];
 
-  constructor(private readonly filePath: string, private readonly options: ReadImageOptions = {}) {
+  constructor(
+    private readonly filePath: string,
+    private readonly options: ReadImageOptions = {},
+    private readonly signal?: AbortSignal,
+  ) {
     super();
   }
 
   async load(): Promise<Document[]> {
+    if (this.signal?.aborted) throw new Error("Build aborted");
     if (!this.options.ocr) return [];
     const bytes = await fs.readFile(this.filePath);
     // Checked before the engine decodes the pixels, also with the test hook: this is the guard, not the engine's.
@@ -54,14 +59,15 @@ export class ImageDocumentLoader extends BaseDocumentLoader {
       if (!recognize) {
         session = createTesseractOcrSession(this.options.ocr);
         // Language-data download or engine startup errors throw here and are shown as the file's clear load error.
-        await session.start();
-        recognize = (image) => session!.recognize(image, OCR_PAGE_TIMEOUT_MS);
+        await session.start(this.signal);
+        recognize = (image) => session!.recognize(image, OCR_PAGE_TIMEOUT_MS, this.signal);
       }
 
       let recognition: OcrRecognition;
       try {
-        recognition = await recognize(bytes);
+        recognition = await recognize(bytes, this.signal);
       } catch (error) {
+        if (this.signal?.aborted) throw error;
         this.warnings.push({
           code: "FILE_OCR_INCOMPLETE",
           message: `OCR could not read this image (${error instanceof Error ? error.message : String(error)}); nothing of it is searchable.`,
@@ -90,8 +96,8 @@ export class ImageDocumentLoader extends BaseDocumentLoader {
   }
 }
 
-export async function readImage(filePath: string, options: ReadImageOptions = {}): Promise<FileReadResult> {
-  const loader = new ImageDocumentLoader(filePath, options);
+export async function readImage(filePath: string, options: ReadImageOptions = {}, signal?: AbortSignal): Promise<FileReadResult> {
+  const loader = new ImageDocumentLoader(filePath, options, signal);
   const documents = await loader.load();
   return { documents, warnings: loader.warnings };
 }

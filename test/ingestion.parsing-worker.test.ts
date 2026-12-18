@@ -255,6 +255,40 @@ describe("document parsing worker", () => {
     }
   });
 
+  it("cancels an active file load and leaves the worker usable", async () => {
+    const script = path.join(dir, "fake-parsing-worker-cancel.mjs");
+    await fs.writeFile(script, `
+      import { parentPort } from "node:worker_threads";
+      const active = new Map();
+      parentPort.on("message", (message) => {
+        if (message.type === "cancel-load-file") {
+          clearTimeout(active.get(message.id));
+          active.delete(message.id);
+          parentPort.postMessage({ type: "error", id: message.id, message: "Build aborted" });
+          return;
+        }
+        const timer = setTimeout(() => {
+          active.delete(message.id);
+          parentPort.postMessage({ type: "documents", id: message.id, documents: [{ pageContent: "ok", metadata: {} }] });
+        }, 1000);
+        active.set(message.id, timer);
+      });
+    `);
+    const fake = createParsingWorkerClient({ workerUrl: pathToFileURL(script) });
+    const file = { filePath: path.join(dir, "a.txt"), extension: ".txt", sourceType: "text" };
+    const controller = new AbortController();
+    try {
+      const loading = fake.loadFile(file, { signal: controller.signal });
+      setTimeout(() => controller.abort(), 20);
+      await assert.rejects(loading, /Build aborted/);
+      assert.equal(fake.pending(), 0);
+      const next = await fake.loadFile(file);
+      assert.equal(next.documents[0]?.pageContent, "ok");
+    } finally {
+      await fake.close();
+    }
+  });
+
   it("closeParsingWorker is safe when no shared worker was started", async () => {
     await closeParsingWorker();
   });

@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { config } from "../../src/config.js";
+import { fileFormatFor } from "../../src/ingestion/formats.js";
+import { loadFileDocuments } from "../../src/ingestion/pipeline.js";
 import { readImage } from "../../src/ingestion/readers/image.js";
 import { readPdf } from "../../src/ingestion/readers/pdf.js";
-import { OCR_LOW_CONFIDENCE } from "../../src/ocr/tesseract.js";
+import { closeOcrWorkers, OCR_LOW_CONFIDENCE } from "../../src/ocr/tesseract.js";
 
 const ocr = () => ({ languages: ["eng", "tur"], cacheDir: path.join(config.embedding.cacheDir, "ocr") });
 const corpus = (file: string) => path.resolve("test/eval/corpus", file);
@@ -26,6 +28,10 @@ function truncatedPng(width: number, height: number): Buffer {
 // The real Tesseract.js engine, real page rendering and real language data. The data is small (about 10 MB for two
 // languages) and is cached under the embedding model cache, exactly as in production; the first run downloads it once.
 describe("real OCR", () => {
+  after(async () => {
+    await closeOcrWorkers();
+  });
+
   it("reads the image-only pages of the scanned eval PDF, with their page numbers", async () => {
     const result = await readPdf(corpus("scanned-travel-guide.pdf"), { ocr: ocr() });
 
@@ -89,5 +95,21 @@ describe("real OCR", () => {
     assert.match(result.documents[0].pageContent, /Arıza bildirimleri vardiya defterine yazılır/);
     assert.equal(result.documents[0].metadata.ocr, true);
     assert.ok(result.documents[0].metadata.ocrConfidence >= OCR_LOW_CONFIDENCE);
+  });
+
+  it("reports a truncated copy of the eval PNG with only FILE_OCR_INCOMPLETE through loadFileDocuments", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rag-ocr-trunc-"));
+    try {
+      const full = await fs.readFile(corpus("saha-notu.png"));
+      const file = path.join(dir, "truncated-eval.png");
+      await fs.writeFile(file, full.subarray(0, Math.floor(full.length / 2)));
+      const format = fileFormatFor(".png")!;
+      const loaded = await loadFileDocuments({ filePath: file, extension: ".png", sourceType: format.sourceType, ocr: ocr() });
+
+      assert.equal(loaded.documents.length, 0);
+      assert.deepEqual(loaded.warnings.map((warning) => warning.code), ["FILE_OCR_INCOMPLETE"]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

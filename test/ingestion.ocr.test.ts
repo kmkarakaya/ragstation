@@ -10,7 +10,7 @@ import { fileFormatFor } from "../src/ingestion/formats.js";
 import { analyzeIndexingSource, loadFileDocuments, type SourceFileToLoad } from "../src/ingestion/pipeline.js";
 import { readImage } from "../src/ingestion/readers/image.js";
 import { ocrRenderWidth, readPdf } from "../src/ingestion/readers/pdf.js";
-import { imageDimensions } from "../src/ocr/imageSize.js";
+import { imageDimensions, validatePngStructure } from "../src/ocr/imageSize.js";
 import { OCR_DESIRED_WIDTH, OCR_MAX_FILE_MS, OCR_MAX_RENDER_PIXELS } from "../src/ocr/tesseract.js";
 
 /** The first bytes of a PNG: signature and an IHDR chunk declaring `width` x `height` (enough for the size check). */
@@ -358,6 +358,59 @@ describe("OCR ingestion", () => {
     });
     assert.equal(recognized, 0);
     assert.deepEqual((result.warnings ?? []).map((warning) => warning.code), ["FILE_OCR_INCOMPLETE"]);
+  });
+
+  it("emits only FILE_OCR_INCOMPLETE (not also FILE_HAS_NO_TEXT) when image OCR fails through loadFileDocuments", async () => {
+    const fake = path.join(dir, "broken.png");
+    await fs.writeFile(fake, Buffer.from("not a png"));
+    const format = fileFormatFor(".png")!;
+    const loaded = await loadFileDocuments({
+      filePath: fake,
+      extension: ".png",
+      sourceType: format.sourceType,
+      ocr: ocr(),
+    });
+    assert.equal(loaded.documents.length, 0);
+    assert.deepEqual(loaded.warnings.map((warning) => warning.code), ["FILE_OCR_INCOMPLETE"]);
+  });
+
+  it("validates PNG framing and checksums to catch corrupt PNGs before libpng", () => {
+    assert.equal(validatePngStructure(jpegHeader(640, 480)), null, "non-PNG bytes are ignored");
+    const valid = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAAALSURBVAiZY2AAAgAABQABYlUyiAAAAABJRU5ErkJggg==", "base64");
+    assert.equal(validatePngStructure(valid), null);
+    assert.match(validatePngStructure(valid.subarray(0, 20)) ?? "", /truncated PNG/);
+    assert.match(validatePngStructure(valid.subarray(0, valid.length - 4)) ?? "", /truncated PNG/);
+    const corrupt = Buffer.from(valid);
+    const idat = corrupt.indexOf("IDAT");
+    corrupt[idat + 4]! ^= 1;
+    assert.match(validatePngStructure(corrupt) ?? "", /CRC mismatch/);
+  });
+
+  it("propagates cancellation from an active OCR page instead of reporting an OCR warning", async () => {
+    const controller = new AbortController();
+    const loading = readPdf(mixedPdf, {
+      ocr: ocr(),
+      renderPage: async () => new Uint8Array([1]),
+      recognizePage: async (_image, _pageNumber, signal) => new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("Build aborted")), { once: true });
+        setTimeout(() => controller.abort(), 0);
+      }),
+    }, controller.signal);
+    await assert.rejects(loading, /Build aborted/);
+  });
+
+  it("propagates cancellation from an active image OCR pass instead of reporting an OCR warning", async () => {
+    const fake = path.join(dir, "cancelled.png");
+    await fs.writeFile(fake, pngHeader(64, 64));
+    const controller = new AbortController();
+    const loading = readImage(fake, {
+      ocr: ocr(),
+      recognizeImage: async (_image, signal) => new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("Build aborted")), { once: true });
+        setTimeout(() => controller.abort(), 0);
+      }),
+    }, controller.signal);
+    await assert.rejects(loading, /Build aborted/);
   });
 
   it("does not read or hash an image while OCR is off", async () => {

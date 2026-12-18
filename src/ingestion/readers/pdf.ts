@@ -24,7 +24,7 @@ export const PDF_OCR_TEXT_THRESHOLD_CHARS = 20;
 export type ReadPdfOptions = FileReadOptions & {
   /** Test hooks: replace rendering and the OCR engine without the language-data download or a canvas screenshot. */
   renderPage?: (pageNumber: number) => Promise<Uint8Array>;
-  recognizePage?: (image: Uint8Array, pageNumber: number) => Promise<OcrRecognition>;
+  recognizePage?: (image: Uint8Array, pageNumber: number, signal?: AbortSignal) => Promise<OcrRecognition>;
   /** Test hook: the clock of the per-file OCR time limit. */
   now?: () => number;
   /** Test hook: the render timeout of one page (default OCR_PAGE_RENDER_TIMEOUT_MS). */
@@ -65,7 +65,11 @@ type RecognizedPage = OcrRecognition & { failed?: false };
 export class PdfPageLoader extends BaseDocumentLoader {
   warnings: FileWarning[] = [];
 
-  constructor(private readonly filePath: string, private readonly options: ReadPdfOptions = {}) {
+  constructor(
+    private readonly filePath: string,
+    private readonly options: ReadPdfOptions = {},
+    private readonly signal?: AbortSignal,
+  ) {
     super();
   }
 
@@ -94,19 +98,26 @@ export class PdfPageLoader extends BaseDocumentLoader {
     // The losing render may still reject after the timeout; that is expected and must not become unhandled.
     render.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
     try {
       return await Promise.race([
         render,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => reject(new PageRenderTimeoutError(pageNumber, timeoutMs)), timeoutMs);
+          if (this.signal) {
+            onAbort = () => reject(new Error("Build aborted"));
+            this.signal.addEventListener("abort", onAbort, { once: true });
+          }
         }),
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (this.signal && onAbort) this.signal.removeEventListener("abort", onAbort);
     }
   }
 
   async load(): Promise<Document[]> {
+    if (this.signal?.aborted) throw new Error("Build aborted");
     const bytes = await fs.readFile(this.filePath);
     // The view, not `bytes.buffer`: a Buffer read from a file may be a slice of a larger ArrayBuffer.
     const parser = new PDFParse({ data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
@@ -129,21 +140,23 @@ export class PdfPageLoader extends BaseDocumentLoader {
         if (!recognize) {
           session = createTesseractOcrSession(this.options.ocr!);
           // Language-data download or engine startup errors throw here and are shown as the file's clear load error.
-          await session.start();
-          recognize = (image) => session!.recognize(image, OCR_PAGE_TIMEOUT_MS);
+          await session.start(this.signal);
+          recognize = (image) => session!.recognize(image, OCR_PAGE_TIMEOUT_MS, this.signal);
         }
 
         const now = this.options.now ?? Date.now;
         const startedAt = now();
         for (const [index, page] of pagesToRead.entries()) {
+          if (this.signal?.aborted) throw new Error("Build aborted");
           if (now() - startedAt >= OCR_MAX_FILE_MS) {
             timeLimitedPages = pagesToRead.length - index;
             break;
           }
           try {
             const image = await this.renderWithinTimeout(parser, page.num);
-            recognized.set(page.num, await recognize(image, page.num));
+            recognized.set(page.num, await recognize(image, page.num, this.signal));
           } catch (error) {
+            if (this.signal?.aborted) throw error;
             failedPages.push(page.num);
             firstFailure ??= error instanceof Error ? error.message : String(error);
             if (error instanceof PageRenderTimeoutError) {
@@ -211,7 +224,7 @@ export class PdfPageLoader extends BaseDocumentLoader {
   }
 }
 
-export async function readPdf(filePath: string, options: ReadPdfOptions = {}): Promise<FileReadResult> {
-  const loader = new PdfPageLoader(filePath, options);
+export async function readPdf(filePath: string, options: ReadPdfOptions = {}, signal?: AbortSignal): Promise<FileReadResult> {
+  const loader = new PdfPageLoader(filePath, options, signal);
   return { documents: await loader.load(), warnings: loader.warnings };
 }

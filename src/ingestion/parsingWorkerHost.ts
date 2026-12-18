@@ -15,6 +15,7 @@ import type { FileWarning } from "./formats.js";
  *
  * Protocol (see parsingWorker.ts):
  *   main -> worker  { type: "load-file", id, file } | { type: "split", id, documents, options } | { type: "hash-file", id, filePath }
+ *   main -> worker  { type: "cancel-load-file", id }
  *   worker -> main  { type: "documents", id, documents, warnings? } | { type: "hash", id, hash } | { type: "error", id, message }
  *
  * A file that cannot be read rejects with the loader's own message, exactly as in-process, so per-file fault
@@ -42,7 +43,8 @@ export type PlainDocument = { pageContent: string; metadata: Record<string, any>
 export type ParsingRequest =
   | { type: "load-file"; id: number; file: SourceFileToLoad }
   | { type: "split"; id: number; documents: PlainDocument[]; options: ChunkingOptions }
-  | { type: "hash-file"; id: number; filePath: string };
+  | { type: "hash-file"; id: number; filePath: string }
+  | { type: "cancel-load-file"; id: number };
 
 export type ParsingResponse =
   | { type: "documents"; id: number; documents: PlainDocument[]; warnings?: FileWarning[] }
@@ -51,7 +53,7 @@ export type ParsingResponse =
 
 /** What the index build needs to read and chunk documents; in-process (tests, CLI) or in the worker. */
 export type SourceParser = {
-  loadFile(file: SourceFileToLoad): Promise<LoadedFile>;
+  loadFile(file: SourceFileToLoad, options?: { signal?: AbortSignal }): Promise<LoadedFile>;
   splitDocuments(documents: Document[], options: ChunkingOptions): Promise<Document[]>;
   /**
    * SHA-256 of a file without parsing it (incremental re-index: unchanged files are not loaded). Optional for
@@ -61,7 +63,7 @@ export type SourceParser = {
 };
 
 export const inProcessParser: SourceParser = {
-  loadFile: loadFileDocuments,
+  loadFile: (file, options) => loadFileDocuments(file, options?.signal),
   splitDocuments: splitDocumentsInProcess,
   hashFile: hashSourceFile,
 };
@@ -79,7 +81,13 @@ export type ParsingWorkerClient = SourceParser & {
 };
 
 /** A request waiting for its answer, and the worker it was sent to (only that worker's end can fail it). */
-type Pending = { worker: Worker; resolve: (message: ParsingResponse) => void; reject: (error: Error) => void };
+type Pending = {
+  worker: Worker;
+  resolve: (message: ParsingResponse) => void;
+  reject: (error: Error) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+};
 
 const toDocument = (plain: PlainDocument) => new Document(plain);
 const toPlain = (document: Document): PlainDocument => ({ pageContent: document.pageContent, metadata: document.metadata, id: document.id });
@@ -103,19 +111,30 @@ export function createParsingWorkerClient(options: ParsingWorkerClientOptions = 
     for (const [id, item] of pending) {
       if (item.worker !== ended) continue;
       pending.delete(id);
+      cleanup(item);
       item.reject(error);
     }
+  };
+
+  const cleanup = (item: Pending) => {
+    if (item.signal && item.onAbort) item.signal.removeEventListener("abort", item.onAbort);
+  };
+  const settle = (id: number, finish: (item: Pending) => void) => {
+    const item = pending.get(id);
+    if (!item) return;
+    pending.delete(id);
+    cleanup(item);
+    finish(item);
+    syncRef();
   };
 
   const start = (): Worker => {
     const created = spawnWorker(options.workerUrl ?? workerScriptUrl(import.meta.url, "parsingWorker"), {});
     created.on("message", (message: ParsingResponse) => {
-      const item = pending.get(message.id);
-      if (!item) return;
-      pending.delete(message.id);
-      if (message.type === "error") item.reject(new Error(message.message));
-      else item.resolve(message);
-      syncRef();
+      settle(message.id, (item) => {
+        if (message.type === "error") item.reject(new Error(message.message));
+        else item.resolve(message);
+      });
     });
     const stopped = (error: Error) => {
       if (worker === created) worker = null;
@@ -131,15 +150,39 @@ export function createParsingWorkerClient(options: ParsingWorkerClientOptions = 
     return created;
   };
 
-  const requestOnce = (build: (id: number) => ParsingRequest): Promise<ParsingResponse> => new Promise((resolve, reject) => {
+  const requestOnce = (
+    build: (id: number) => ParsingRequest,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ParsingResponse> => new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      const error = new Error("Build aborted");
+      error.name = "AbortError";
+      reject(error);
+      return;
+    }
     const target = (worker ??= start());
     const id = nextId++;
-    pending.set(id, { worker: target, resolve, reject });
+    const item: Pending = { worker: target, resolve, reject, signal: options.signal };
+    if (options.signal) {
+      item.onAbort = () => settle(id, (current) => {
+        try {
+          target.postMessage({ type: "cancel-load-file", id } satisfies ParsingRequest);
+        } catch {
+          // The request is already aborted locally; a dead worker is cleaned up by its exit handler.
+        }
+        const error = new Error("Build aborted");
+        error.name = "AbortError";
+        current.reject(error);
+      });
+      options.signal.addEventListener("abort", item.onAbort, { once: true });
+    }
+    pending.set(id, item);
     try {
       target.postMessage(build(id));
     } catch (error) {
       // e.g. a DataCloneError: the request never reached the worker, so it must not stay pending (and keep it ref'd).
       pending.delete(id);
+      cleanup(item);
       syncRef();
       reject(error instanceof Error ? error : new Error(String(error)));
       return;
@@ -150,20 +193,20 @@ export function createParsingWorkerClient(options: ParsingWorkerClientOptions = 
   // Retries run one at a time: when a crash hit several requests, the one that caused it crashes its retry alone,
   // and the innocent ones (other jobs' files that were merely in flight) are not hit a second time.
   let retryChain: Promise<unknown> = Promise.resolve();
-  const retryAlone = (build: (id: number) => ParsingRequest): Promise<ParsingResponse> => {
-    const run = retryChain.then(() => requestOnce(build));
+  const retryAlone = (build: (id: number) => ParsingRequest, options: { signal?: AbortSignal }): Promise<ParsingResponse> => {
+    const run = retryChain.then(() => requestOnce(build, options));
     retryChain = run.catch(() => undefined);
     return run;
   };
 
   // A request whose worker crashed goes once more to a new worker; a second crash is that request's own failure.
-  const request = async (build: (id: number) => ParsingRequest): Promise<ParsingResponse> => {
+  const request = async (build: (id: number) => ParsingRequest, options: { signal?: AbortSignal } = {}): Promise<ParsingResponse> => {
     try {
-      return await requestOnce(build);
+      return await requestOnce(build, options);
     } catch (error) {
       if (!(error instanceof ParsingWorkerCrashedError)) throw error;
       try {
-        return await retryAlone(build);
+        return await retryAlone(build, options);
       } catch (retryError) {
         if (retryError instanceof ParsingWorkerCrashedError) throw new Error(WORKER_CRASHED_TWICE_MESSAGE);
         throw retryError;
@@ -174,8 +217,8 @@ export function createParsingWorkerClient(options: ParsingWorkerClientOptions = 
   const documentsOf = (message: ParsingResponse): Document[] => (message.type === "documents" ? message.documents.map(toDocument) : []);
 
   return {
-    async loadFile(file) {
-      const message = await request((id) => ({ type: "load-file", id, file }));
+    async loadFile(file, options) {
+      const message = await request((id) => ({ type: "load-file", id, file }), options);
       return { documents: documentsOf(message), warnings: message.type === "documents" ? message.warnings ?? [] : [] };
     },
     async splitDocuments(documents, chunking) {
