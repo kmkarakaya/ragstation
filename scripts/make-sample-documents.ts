@@ -6,11 +6,13 @@
  * every sample except the Markdown ones: the `data/sample/*.md` files are hand-written and committed, and are left
  * untouched here.
  *
- * The generated files are committed; running this script again reproduces them byte for byte (no clocks, no
- * randomness; zip entries carry a fixed date). The PDF is written by hand (PDF 1.4, Helvetica) and the Office
- * files are minimal OOXML packages built with jszip, as in `scripts/make-eval-fixtures.ts`. The `.doc` is the
- * old binary Word 97-2003 format, an OLE2 compound file written byte by byte (there is no `.doc` writer among
- * the dependencies); `word-extractor`, the reader this repo uses, reads it back.
+ * The generated files are committed. The script uses no clocks and no randomness and zip entries carry a fixed date,
+ * but not every file comes out byte for byte the same on every machine: the two OCR samples are drawn with the
+ * platform's default font, and the EPUB is not identical from run to run.
+ * The PDF is written by hand (PDF 1.4, Helvetica) and the Office files are minimal OOXML packages built with
+ * jszip, as in `scripts/make-eval-fixtures.ts`. The `.doc` is the old binary Word 97-2003 format, an OLE2
+ * compound file written byte by byte (there is no `.doc` writer among the dependencies); `word-extractor`, the
+ * reader this repo uses, reads it back.
  *
  * One sample per format the sample collection reads (`FILE_FORMATS` in src/ingestion/formats.ts), each with
  * content worth searching, so the collection can be indexed with every optional feature on (which is how the
