@@ -22,7 +22,7 @@ import type { RetrievalResult, retrieveSources } from "../src/rag.js";
 import { RagQueryError } from "../src/rag.js";
 import { appVersion } from "../src/version.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
-import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { CollectionNotFoundError, VectorStoreUnreachableError, type VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import { fakeVectorStoreAdapter, type FakeChunk } from "./helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
@@ -841,6 +841,75 @@ describe("the MCP endpoint", () => {
     assert.match(called.message.result.content[0].text, /^COLLECTION_NOT_READY: The collection has no index yet, so there are no passages to read around\. Its owner must add documents and index it\. \(request id [^)]+\)$/);
     const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
     assert.deepEqual([row!.status, row!.errorCode], ["failed", "COLLECTION_NOT_READY"], "the refusal is the read's audit row");
+  });
+
+  // The read-around tool's other refusals, through the endpoint as well: each one below was covered only by the
+  // unit test of the sentence (test/mcp.toolResults.test.ts, "words the codes a non-search tool shares ..."), so a
+  // tool that stopped refusing, or refused with another tool's words, would not have failed anything.
+  it("answers a read around a collection whose first index is running, in the read's own words", async () => {
+    const { registry: reg } = await start();
+    const { own, bearer } = await seed(reg);
+    await reg.updateCollection(tenantA, own.id, { status: "indexing", activePhysicalCollection: null });
+    reg.getActiveJobForCollection = async () => ({ id: "job-1", status: "running" }) as never;
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "Employees get 30 days of leave.") } }, bearer);
+    assert.equal(called.message.result.isError, true);
+    const text = called.message.result.content[0].text;
+    assert.match(text, /^COLLECTION_INDEXING: The collection is being indexed for the first time and has no passages to read around yet\. Try again later\. \(request id [^)]+\)$/);
+    assert.ok(!text.includes("job-1"), "the job's id is not the model's business");
+    const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
+    assert.deepEqual([row!.status, row!.errorCode, row!.details?.statusCode], ["failed", "COLLECTION_INDEXING", 503]);
+  });
+
+  it("refuses a read around when the vector store no longer holds the index, without reading it", async () => {
+    const store = fakeVectorStoreAdapter({ missing: true });
+    const { registry: reg } = await start({}, store);
+    const { bearer } = await seed(reg);
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "Employees get 30 days of leave.") } }, bearer);
+    assert.equal(called.message.result.isError, true);
+    const text = called.message.result.content[0].text;
+    // The shared sentence (already neutral for every tool): the read does not word this code for itself.
+    assert.match(text, /^COLLECTION_STORAGE_INCONSISTENT: The collection's index cannot be read right now\. Try again later\./);
+    assert.ok(!text.includes("phys_own"), "the physical collection stays out of the model's text");
+    assert.equal(store.chunksByIndexesCalls.length, 0, "the index was not read for a collection that cannot be read");
+    const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
+    assert.deepEqual([row!.status, row!.errorCode, row!.details?.statusCode], ["failed", "COLLECTION_STORAGE_INCONSISTENT", 503]);
+  });
+
+  it("answers a read around when the vector store cannot be reached, and keeps the database's own words out", async () => {
+    const store = fakeVectorStoreAdapter({ count: 3 });
+    store.assertReadable = async () => {
+      throw new VectorStoreUnreachableError("Failed to connect to chromadb.", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8000") });
+    };
+    const { registry: reg } = await start({}, store);
+    const { bearer } = await seed(reg);
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "Employees get 30 days of leave.") } }, bearer);
+    assert.equal(called.message.result.isError, true);
+    const text = called.message.result.content[0].text;
+    assert.match(text, /^MODEL_BACKPRESSURE: The server is busy\. Try again later\. \(request id [^)]+\)$/);
+    for (const hidden of ["chromadb", "ECONNREFUSED", "127.0.0.1", "phys_own"]) assert.ok(!text.includes(hidden), hidden);
+    const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
+    assert.deepEqual([row!.status, row!.errorCode], ["failed", "MODEL_BACKPRESSURE"]);
+  });
+
+  it("answers a read whose index goes away while it reads, as COLLECTION_STORAGE_INCONSISTENT and not as a failure", async () => {
+    const store = fakeVectorStoreAdapter({ count: 3 });
+    const { registry: reg } = await start({}, store);
+    const { bearer } = await seed(reg);
+    // The readability check passes and the index is dropped before the chunks are read (a re-index retiring it).
+    store.chunksByIndexes = async () => {
+      throw new CollectionNotFoundError("phys_own");
+    };
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "Employees get 30 days of leave.") } }, bearer);
+    assert.equal(called.message.result.isError, true);
+    const text = called.message.result.content[0].text;
+    assert.match(text, /^COLLECTION_STORAGE_INCONSISTENT: The collection's index cannot be read right now\. Try again later\./);
+    assert.ok(!text.includes("phys_own"), "the missing collection's name stays out of the model's text");
+    const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
+    assert.deepEqual([row!.status, row!.errorCode, row!.details?.statusCode], ["failed", "COLLECTION_STORAGE_INCONSISTENT", 503]);
   });
 
   it("checks the collection is readable before every search: a lost index is never searched", async () => {
