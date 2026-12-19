@@ -167,6 +167,17 @@ describe("generated code samples", () => {
     }
   });
 
+  it("adds the server next to the ones already configured and leaves them as they are", () => {
+    // Several collections of one RAGStation server are several servers in the assistant's settings: a second
+    // setup must not replace the first, even when the names or urls are similar. A taken name is reported, not
+    // overwritten and not silently renamed.
+    const prompt = snippet(buildCollectionSnippets({ ...input, accessKey: "rsk_real_key_1", mode: "retrieve" }), "mcp-setup-prompt");
+    const flat = prompt.replace(/\s+/g, " ");
+    assert.ok(flat.includes("next to the MCP servers you already have configured"));
+    assert.ok(flat.includes("Leave those exactly as they are, even one with a similar name or the same url: it may be another collection of this same RAGStation server."));
+    assert.ok(flat.includes("If a server with the name above already exists, stop and tell me instead of adding or changing it."));
+  });
+
   it("names no one assistant in any sample", () => {
     // The maintainer's decision: the panel and the docs favour no assistant. A sample is for any MCP client, and
     // the setup prompt asks the assistant for its own format instead of naming one.
@@ -202,6 +213,18 @@ describe("generated code samples", () => {
     assert.equal(mcpServerName("文档"), "ragstation");
     const long = mcpServerName("a".repeat(39) + " b c");
     assert.equal(long, "a".repeat(39), "at most 40 characters, no hyphen at the end");
+  });
+
+  it("lets two collections with the same or similar names share a server name", () => {
+    // The answer to "can two collections produce the same server name?" is yes: mcpServerName keeps lower-case
+    // ASCII letters, digits and single hyphens and cuts at 40 characters, so names that differ only in case,
+    // punctuation, accents or length past 40 give the same name. The user then gives the collections names that
+    // differ in their first words (docs/building_with_ai.md, "Several collections").
+    assert.equal(mcpServerName("Docs"), mcpServerName("docs!"), "case and punctuation do not tell them apart");
+    assert.equal(mcpServerName("Handbook 2025"), mcpServerName("handbook-2025"), "a space and a hyphen are the same");
+    assert.equal(mcpServerName("İzmir Notes"), mcpServerName("izmir-notes"), "accents and the dotted I do not tell them apart");
+    assert.equal(mcpServerName("a".repeat(45) + " one"), mcpServerName("a".repeat(45) + " two"), "past 40 characters the cut hides the difference");
+    assert.equal(mcpServerName("文档"), mcpServerName("手册"), "a name with no ASCII letters left falls back to the same default");
   });
 
   it("quotes PowerShell strings, typographic single quotes too", () => {

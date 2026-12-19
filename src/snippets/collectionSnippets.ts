@@ -613,7 +613,9 @@ reaches; localhost works only on the server's own computer.
  * The first step and the refusal rule of step 5 are a field-test result: an assistant given the placeholder key
  * searched the user's disk for a key and found a deleted one. Unlike the code samples, whose placeholder is inert
  * until the user replaces it, a placeholder in a prompt is an invitation to "fix" it, so the prompt says what to
- * do instead: stop, ask, and never look for a credential anywhere else.
+ * do instead: stop, ask, and never look for a credential anywhere else. Step 2 leaves the servers already in the
+ * settings as they are: several collections of one RAGStation server are several servers in the assistant's
+ * settings, and setting one up must not replace another.
  */
 function mcpSetupPrompt(input: CollectionSnippetInput, key: string): string {
   return `Add an MCP server to your own settings, then check that it works. Use the format and the settings your
@@ -637,7 +639,10 @@ Do this, in this order:
    key: stop here, ask me for a real one and wait for my answer; use the key I give you in the header from then
    on. Never look for a key or any other credential anywhere else (files, databases, environment variables, other
    settings), and never use one you find there.
-2. Add the server under the name above, with that url, that transport and that header, in your own MCP settings.
+2. Add the server under the name above, with that url, that transport and that header, in your own MCP settings,
+   next to the MCP servers you already have configured. Leave those exactly as they are, even one with a similar
+   name or the same url: it may be another collection of this same RAGStation server. If a server with the name
+   above already exists, stop and tell me instead of adding or changing it.
 3. Do not write the key into a file that is committed or shared (a project's settings file in a repository, for
    example). Keep it where your assistant keeps its own secrets. If it has no such place, say so and ask me before
    you write the key anywhere.
