@@ -104,7 +104,8 @@ describe("admin panel MCP test", () => {
     assert.ok(view.includes("${usage.calls} MCP call${usage.calls === 1 ? \"\" : \"s\"}"));
     assert.ok(view.includes('createBadge(`${usage.succeeded} worked`, getStatusColor("succeeded"))'));
     assert.ok(view.includes('createBadge(`${usage.failed} failed`, getStatusColor("failed"))'));
-    assert.ok(view.includes('createBadge(`${usage.refused} refused`, getStatusColor("fail"))'));
+    // A refusal is not the colour of a failure: amber, the panel's "not an error, but look" tone.
+    assert.ok(view.includes('createBadge(`${usage.refused} refused`, getStatusColor("warn"))'));
     assert.ok(view.includes("last ${formatDateTime(usage.lastUsedAt)}"));
     // A key the answer does not list has no MCP use, and the note says what the counts cover (the setting's window).
     assert.ok(view.includes('createEl("span", "italic", "No MCP call yet")'));

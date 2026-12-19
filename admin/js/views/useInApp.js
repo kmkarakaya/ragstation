@@ -129,7 +129,9 @@ function renderMcpUsage(key) {
     line.appendChild(createEl("span", "", `${usage.calls} MCP call${usage.calls === 1 ? "" : "s"}`));
     if (usage.succeeded > 0) line.appendChild(createBadge(`${usage.succeeded} worked`, getStatusColor("succeeded")));
     if (usage.failed > 0) line.appendChild(createBadge(`${usage.failed} failed`, getStatusColor("failed")));
-    if (usage.refused > 0) line.appendChild(createBadge(`${usage.refused} refused`, getStatusColor("fail")));
+    // Amber, not the rose of a failure: a refusal is the key's limit, not a broken call, and the two badges sit on
+    // one line and have to be told apart (the panel's amber is its "not an error, but look" tone).
+    if (usage.refused > 0) line.appendChild(createBadge(`${usage.refused} refused`, getStatusColor("warn")));
     line.appendChild(createEl("span", "", `last ${formatDateTime(usage.lastUsedAt)}`));
     return line;
 }

@@ -747,7 +747,8 @@ describe("the public RAG API with access keys", () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(response.body.logRetentionDays, config.logRetentionDays ?? null);
-    // Newest last used first; a key with no MCP call ("ak_other" of the plain row above, which had none) is absent.
+    // Newest last used first. A key whose only rows are not MCP calls is absent; the plain row above is the
+    // listed key's own, so it adds nothing here (and no second entry).
     assert.deepEqual(response.body.mcpUsage.map((entry: any) => [entry.accessKeyId, entry.calls, entry.succeeded, entry.failed, entry.refused]), [
       [key.id, 5, 3, 1, 1],
       ["ak_gone", 1, 1, 0, 0],
