@@ -24,7 +24,6 @@ Use a coding agent when you need more than that: your own UI, your own LLM on to
 
 If you want an AI assistant to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). No assistant is named or favoured here, because they do not keep their MCP settings alike: the tab gives you the server's **connection details** (name, address, transport, header, tools) and a **setup prompt**, and you paste the prompt into the assistant you use. It writes its own settings in its own format, is told not to put the key into a file that gets committed, connects, calls `ragstation_list_collections` to show the connection works, and tells you if it must be reloaded or restarted first.
 
-- A key reads one collection, so give each collection its own entry with its own name.
 - The prompt carries the key to the assistant's model, and so does every passage it reads later.
 - Use an address the assistant's computer reaches: `localhost` works only on the server's own computer.
 - An assistant that runs only local (stdio) servers, or that signs in only with OAuth, cannot use it directly.
@@ -32,6 +31,14 @@ If you want an AI assistant to answer from the documents, you need no app: the a
 - The key in an assistant's settings file reads the collection like any other copy of it: do not commit that file to a shared repository with the key in it. Deleting the key stops it at once.
 
 **Stored text reaches the assistant.** A passage is document text, and the collection's name and description are text an admin typed. Anyone who can upload a document to the collection can therefore put text in front of the assistant's model (a *prompt injection*). The server's instructions frame that text, but cannot stop a model from following it: give an assistant that runs tools without asking a key only for collections whose documents you trust.
+
+### Several collections
+
+One key opens one collection, and that is on purpose: the key's scope is what protects the collection, and the MCP server takes nothing but a key, so one server entry can only reach one collection. To search several collections, connect each one as its own MCP server: every collection gets its own access key and its own server entry, all at the same address (`/v1/rag/mcp`). The setup prompt adds the new server next to the ones already configured and leaves those as they are.
+
+The assistant tells the tools apart by the server name and picks a server largely by the collection's name and description. Many collections leave the description empty, so a name that says what the collection holds, and a description to go with it, help the assistant choose the right one. Two collections get the same server name when their names reduce to the same lower-case ASCII words (a different case or punctuation, no ASCII letters at all, or two long names sharing their first 40 characters); a setup prompt whose name is already taken stops and tells you instead of overwriting, so give the collections names that differ in their first words.
+
+Start the assistant in the folder of the project you are working in, not in your home folder: when it keeps one set of MCP settings for "this project only" and another for "every project", it reads them from the folder you started it in, so starting one in your home folder puts a project-only server where every project reads it.
 
 ## What to give the coding agent
 
