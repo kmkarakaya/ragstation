@@ -8,11 +8,12 @@ export function parseMcpResponse(text) {
     return data ? JSON.parse(data) : null;
 }
 
-/** The arguments for a tool, taken from the form: only the fields the tool's input schema has, k only when set. */
-export function mcpToolArguments(tool, { question = "", k = "" } = {}) {
+/** The arguments for a tool, taken from the form: only the fields the tool's input schema has, k and passageId only when set. */
+export function mcpToolArguments(tool, { question = "", k = "", passageId = "" } = {}) {
     const properties = tool?.inputSchema?.properties || {};
     const args = {};
     if ("question" in properties) args.question = question.trim();
     if ("k" in properties && k !== "") args.k = Number(k);
+    if ("passageId" in properties && passageId !== "") args.passageId = passageId.trim();
     return args;
 }

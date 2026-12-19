@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Document } from "@langchain/core/documents";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,11 +15,12 @@ import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { serverInstructions } from "../src/mcp/server.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
-import { passageIdFor } from "../src/mcp/toolResults.js";
+import { MAX_READ_AROUND_CHUNKS, passageIdFor } from "../src/mcp/toolResults.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
 import type { RetrievalResult, retrieveSources } from "../src/rag.js";
 import { RagQueryError } from "../src/rag.js";
 import { appVersion } from "../src/version.js";
+import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
 import { fakeVectorStoreAdapter, type FakeChunk } from "./helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import { waitFor } from "./helpers/waitFor.js";
@@ -285,6 +287,140 @@ describe("the MCP endpoint", () => {
       method: "POST", path: "/v1/rag/mcp", statusCode: 200, transport: "mcp", tool: READ_AROUND, accessKeyName: "Assistant",
     });
     assert.equal(read!.details?.question, undefined);
+  });
+
+  it("reads around a passage through a real vector store adapter, the in-memory one", async () => {
+    // The tool must work for every database the adapter supports: this runs it on the in-memory adapter itself,
+    // not the fake — the chunks are real stored chunks, read by the adapter's own chunksByIndexes.
+    const store = createMemoryVectorStoreAdapter();
+    await store.createCollection({ name: "phys_own", distanceMetric: "l2" });
+    const { registry: reg } = await start({}, store);
+    const { own, bearer } = await seed(reg);
+    const sourcePath = `data/collections/${own.id}/handbook.pdf`;
+    const embeddings = { embedQuery: async () => [0], embedDocuments: async (docs: unknown[]) => docs.map(() => [0]) };
+    await store.vectorStore("phys_own", embeddings as never).addVectors(
+      [[1, 0], [0, 1], [1, 1]],
+      [
+        new Document({ id: "d:3", pageContent: "The year before.", metadata: { sourcePath, chunkIndex: 3, pageNumber: 2 } }),
+        new Document({ id: "d:4", pageContent: "Employees get 30 days of leave.", metadata: { sourcePath, chunkIndex: 4, pageNumber: 3 } }),
+        new Document({ id: "d:5", pageContent: "The year after.", metadata: { sourcePath, chunkIndex: 5 } }),
+      ],
+      { ids: ["d:3", "d:4", "d:5"] },
+    );
+
+    const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 2);
+    const passageId = search.message.result.structuredContent.passages[0].passageId;
+    // The default counts: one passage on each side.
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId } }, bearer, 3);
+    assert.equal(called.message.result.isError, undefined);
+    assert.deepEqual(called.message.result.structuredContent, {
+      collectionId: own.id,
+      file: "handbook.pdf",
+      before: [{ location: "page 2", content: "The year before." }],
+      after: [{ content: "The year after." }],
+    });
+  });
+
+  it("validates the read-around arguments: an id, bounded counts, at least one side", async () => {
+    const { registry: reg } = await start();
+    const { bearer } = await seed(reg);
+    for (const args of [
+      {},
+      { passageId: "x", before: MAX_READ_AROUND_CHUNKS + 1 },
+      { passageId: "x", after: -1 },
+      { passageId: "x", before: 0, after: 0 },
+      { passageId: "x", collectionId: "no-collection-to-choose" },
+      { passageId: 42 },
+    ]) {
+      const called = await legacy("tools/call", { name: READ_AROUND, arguments: args }, bearer);
+      assert.equal(called.message.result.isError, true, JSON.stringify(args));
+      assert.match(called.message.result.content[0].text, /Input validation error/, JSON.stringify(args));
+    }
+    assert.equal(searchRows().length, 0, "a refused call reads nothing and writes no row");
+  });
+
+  it("answers PASSAGE_NOT_FOUND for an id that names nothing: unissued, another collection's, or stale after a re-index", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg } = await start({}, store);
+    const { own, bearer } = await seed(reg);
+    chunks.push({ chunkIndex: 4, sourcePath: `data/collections/${own.id}/handbook.pdf`, content: "Employees get 30 days of leave." });
+
+    // An id no search issued: the call fails before any read of the index.
+    const unissued = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: "not an issued id" } }, bearer);
+    assert.equal(unissued.message.result.isError, true);
+    assert.match(unissued.message.result.content[0].text, /^PASSAGE_NOT_FOUND: /);
+    assert.deepEqual(store.chunksByIndexesCalls, [], "the index was not read for an id that cannot parse");
+
+    // An id from another collection: the same index here holds another text, so the fingerprint does not match.
+    const foreign = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "the other collection's secret passage") } }, bearer);
+    assert.equal(foreign.message.result.isError, true);
+    assert.match(foreign.message.result.content[0].text, /^PASSAGE_NOT_FOUND: /);
+
+    // A real search's id reads fine — until a re-index changes the chunks under it: then the id no longer verifies.
+    const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "q" } }, bearer, 2);
+    const passageId = search.message.result.structuredContent.passages[0].passageId;
+    const fresh = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId } }, bearer, 3);
+    assert.equal(fresh.message.result.isError, undefined);
+    chunks[0] = { ...chunks[0]!, content: "Employees get 25 days of leave, by law." };
+    const stale = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId } }, bearer, 4);
+    assert.equal(stale.message.result.isError, true);
+    assert.match(stale.message.result.content[0].text, /^PASSAGE_NOT_FOUND: /);
+
+    // Every call is an audit row like a search's: the code and the status, none of the error's own text.
+    const rows = searchRows().filter((row) => row.details?.tool === READ_AROUND);
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map((row) => [row!.status, row!.errorCode]), [
+      ["failed", "PASSAGE_NOT_FOUND"],
+      ["failed", "PASSAGE_NOT_FOUND"],
+      ["succeeded", undefined],
+      ["failed", "PASSAGE_NOT_FOUND"],
+    ]);
+    for (const row of rows) {
+      assert.deepEqual({ ...row!.details }, {
+        method: "POST", path: "/v1/rag/mcp", statusCode: row!.details?.statusCode, transport: "mcp", tool: READ_AROUND, accessKeyName: "Assistant",
+      });
+    }
+  });
+
+  it("reads around a passage at the file's start and says so when the file holds nothing around it", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg } = await start({}, store);
+    const { own, bearer } = await seed(reg);
+    retrieveOverride = (options) => Promise.resolve({
+      distanceScoreThreshold: 1,
+      thresholdLeftOut: 0,
+      sources: [
+        { content: "First chunk.", sourcePath: `data/collections/${options.collectionId}/start.md`, chunkIndex: 7, distanceScore: 0.1 },
+        { content: "Alone.", sourcePath: `data/collections/${options.collectionId}/alone.md`, chunkIndex: 9, distanceScore: 0.2 },
+      ],
+    });
+    chunks.push(
+      { chunkIndex: 7, sourcePath: `data/collections/${own.id}/start.md`, content: "First chunk." },
+      { chunkIndex: 8, sourcePath: `data/collections/${own.id}/start.md`, content: "Second chunk." },
+      { chunkIndex: 9, sourcePath: `data/collections/${own.id}/alone.md`, content: "Alone." },
+    );
+
+    const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "q" } }, bearer, 2);
+    const passages = search.message.result.structuredContent.passages;
+    // start.md's first chunk: the file's start — nothing before it however many are asked, the second chunk after.
+    const atStart = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passages[0].passageId, before: 2, after: 2 } }, bearer, 3);
+    assert.deepEqual(atStart.message.result.structuredContent, {
+      collectionId: own.id,
+      file: "start.md",
+      before: [],
+      after: [{ content: "Second chunk." }],
+    });
+    // alone.md's only chunk: nothing on either side, and the result says so.
+    const alone = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passages[1].passageId, before: 1, after: 1 } }, bearer, 4);
+    assert.deepEqual(alone.message.result.structuredContent, {
+      collectionId: own.id,
+      file: "alone.md",
+      before: [],
+      after: [],
+      note: "No passage was found before or after it in the file; the passage may sit at the file's start or end.",
+    });
   });
 
   it("lists only the key's own collection, with what it holds", async () => {

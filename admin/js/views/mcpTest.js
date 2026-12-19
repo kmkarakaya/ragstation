@@ -133,7 +133,7 @@ async function callTool() {
     if (!tool) return;
     try {
         setButtonLoading(elements.btnUseMcpCall, true, "Calling...");
-        const result = await rpc("tools/call", { name: tool.name, arguments: mcpToolArguments(tool, { question: elements.useMcpQuestion.value, k: elements.useMcpK.value }) });
+        const result = await rpc("tools/call", { name: tool.name, arguments: mcpToolArguments(tool, { question: elements.useMcpQuestion.value, k: elements.useMcpK.value, passageId: elements.useMcpPassageId.value }) });
         const passages = result?.structuredContent?.passages;
         setStatus(result?.isError
             ? "The tool returned an error (see below)."

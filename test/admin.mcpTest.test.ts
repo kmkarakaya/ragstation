@@ -12,7 +12,7 @@ type McpTool = { name: string; inputSchema?: { properties?: Record<string, unkno
 
 type McpProtocol = {
   parseMcpResponse(text: string): unknown;
-  mcpToolArguments(tool: McpTool | undefined, form?: { question?: string; k?: string }): Record<string, unknown>;
+  mcpToolArguments(tool: McpTool | undefined, form?: { question?: string; k?: string; passageId?: string }): Record<string, unknown>;
 };
 
 let protocol: McpProtocol;
@@ -20,6 +20,7 @@ let protocol: McpProtocol;
 const searchTool: McpTool = { name: "ragstation_search", inputSchema: { properties: { question: {}, k: {} } } };
 const listTool: McpTool = { name: "ragstation_list_collections", inputSchema: { properties: {} } };
 const documentsTool: McpTool = { name: "ragstation_list_documents", inputSchema: { properties: {} } };
+const readAroundTool: McpTool = { name: "ragstation_read_around", inputSchema: { properties: { passageId: {}, before: {}, after: {} } } };
 
 function readAdminFile(file: string): Promise<string> {
   return readFile(path.resolve(process.cwd(), "admin", file), "utf8");
@@ -47,13 +48,18 @@ describe("admin panel MCP test", () => {
     assert.throws(() => protocol.parseMcpResponse("data: {broken"));
   });
 
-  it("sends only the arguments the tool's schema has, k as a number and only when set", () => {
+  it("sends only the arguments the tool's schema has, k as a number and k and passageId only when set", () => {
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "  What is hybrid search? ", k: "3" }), {
       question: "What is hybrid search?", k: 3,
     });
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "" }), { question: "q" });
     assert.deepEqual(protocol.mcpToolArguments(listTool, { question: "q", k: "3" }), {});
     assert.deepEqual(protocol.mcpToolArguments(documentsTool, { question: "q", k: "3" }), {}, "the documents tool takes no arguments");
+    assert.deepEqual(protocol.mcpToolArguments(readAroundTool, { question: "q", k: "3", passageId: "  eyJzIjo0LCJlIjo0LCJoIjoiZjM5NjFkMjk3M2RkYmQxNiJ9 " }), {
+      passageId: "eyJzIjo0LCJlIjo0LCJoIjoiZjM5NjFkMjk3M2RkYmQxNiJ9",
+    }, "the read-around tool takes the passage id, trimmed, and nothing else the form holds");
+    assert.deepEqual(protocol.mcpToolArguments(readAroundTool, { question: "q", k: "3" }), {}, "with no id the call carries none, and the server says the id is required");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "3", passageId: "x" }), { question: "q", k: 3 }, "the search tool takes no passage id");
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
@@ -90,9 +96,10 @@ describe("admin panel MCP test", () => {
       readAdminFile("js/views/useInApp.js"),
     ]);
     const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
-    for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpQuestion", "useMcpK", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
+    for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpQuestion", "useMcpK", "useMcpPassageId", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
       assert.ok(tab.includes(`id="${id}"`), `${id} is in the Use in your app tab`);
     }
+    assert.ok(view.includes("elements.useMcpPassageId.value"), "the form's passage id reaches the call, so the read-around tool can be tested");
     assert.ok(tab.includes('id="useMcpSection" class="hidden'), "hidden until the keys are known to be manageable");
     assert.ok(useInApp.includes("renderMcpTest(manage)"), "shown only to those who manage access keys");
     assert.ok(view.includes("const mcpUrl = () => `${API.rag}/mcp`;"), "the address comes from the panel's API base, not a copy of the path");

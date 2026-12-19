@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { Document } from "@langchain/core/documents";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { RagCollection } from "../src/collections/types.js";
 import type { CollectionFile } from "../src/documents/collectionFiles.js";
 import { HttpError } from "../src/http/errors.js";
-import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, passageIdFor, quotedAdminText, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
+import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, MAX_READ_AROUND_CHUNKS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, parsePassageId, passageIdFor, quotedAdminText, readAroundForModel, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
 import { RagQueryError, type RetrievalResult } from "../src/rag.js";
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
@@ -165,6 +166,131 @@ describe("searchResultForModel", () => {
 
     const fits = searchResultForModel({ collection, k: 4, result: { distanceScoreThreshold: 1, sources }, runtimeConfig });
     assert.deepEqual([fits.passages.length, fits.omittedPassages, fits.note], [4, undefined, undefined]);
+  });
+});
+
+describe("passageId and readAroundForModel", () => {
+  const chunk = (chunkIndex: number, sourcePath: string, content: string, metadata: Record<string, unknown> = {}) =>
+    new Document({ pageContent: content, metadata: { sourcePath, chunkIndex, ...metadata } });
+  /** The id's parts for a passage of `content` over chunks `start`..`end`: what a search issues and a read verifies. */
+  const anchor = (start: number, end: number, content: string) => parsePassageId(passageIdFor(start, end, content))!;
+  const fileA = file("a.md");
+  // One file, chunks 0-4 ("c0".."c4"): the index a read-around runs against.
+  const aChunks = [0, 1, 2, 3, 4].map((index) => chunk(index, fileA, `c${index}`));
+
+  it("issues a deterministic id per passage and takes it back in parts", () => {
+    const id = passageIdFor(2, 4, "some text");
+    assert.equal(id, passageIdFor(2, 4, "some text"), "the same passage: the same id");
+    assert.notEqual(id, passageIdFor(2, 4, "other text"), "another text: another id (the fingerprint binds it)");
+    const parts = parsePassageId(id);
+    assert.ok(parts);
+    assert.equal(parts.start, 2);
+    assert.equal(parts.end, 4);
+    assert.match(parts.hash, /^[0-9a-f]{16}$/);
+  });
+
+  it("rejects an id a search did not issue", () => {
+    assert.equal(parsePassageId("not an issued id"), null);
+    const forged = (payload: unknown) => Buffer.from(JSON.stringify(payload)).toString("base64url");
+    assert.equal(parsePassageId(forged({ s: -1, e: 0, h: "0123456789abcdef" })), null, "a negative chunk index");
+    assert.equal(parsePassageId(forged({ s: 3, e: 1, h: "0123456789abcdef" })), null, "an end before the start");
+    assert.equal(parsePassageId(forged({ s: 1, e: 1, h: "abc" })), null, "a fingerprint of the wrong shape");
+    assert.equal(parsePassageId(forged([1, 2])), null, "not an object");
+  });
+
+  it("reads before only, after only, and both, each in file order", () => {
+    const base = { collection, runtimeConfig, chunks: aChunks };
+    const both = readAroundForModel({ ...base, passage: anchor(2, 2, "c2"), before: 2, after: 1 });
+    assert.ok(both.ok);
+    assert.deepEqual(both.result, {
+      collectionId: "handbook",
+      file: "a.md",
+      before: [{ content: "c0" }, { content: "c1" }],
+      after: [{ content: "c3" }],
+    });
+    const beforeOnly = readAroundForModel({ ...base, passage: anchor(2, 2, "c2"), before: 1, after: 0 });
+    assert.deepEqual([beforeOnly.ok && beforeOnly.result.before, beforeOnly.ok && beforeOnly.result.after], [[{ content: "c1" }], []]);
+    const afterOnly = readAroundForModel({ ...base, passage: anchor(2, 2, "c2"), before: 0, after: 2 });
+    assert.deepEqual([afterOnly.ok && afterOnly.result.before, afterOnly.ok && afterOnly.result.after], [[], [{ content: "c3" }, { content: "c4" }]]);
+  });
+
+  it("reads around a merged context passage: its whole chunk range, not one chunk of it", () => {
+    // A context passage of chunks 1 and 2: the search merges them (the overlap written once), the read goes
+    // beyond the run, so the join the search made is what the fingerprint binds.
+    const shown = readAroundForModel({ collection, runtimeConfig, passage: anchor(1, 2, "c1\nc2"), chunks: aChunks, before: 1, after: 1 });
+    assert.ok(shown.ok);
+    assert.deepEqual(shown.result.before, [{ content: "c0" }]);
+    assert.deepEqual(shown.result.after, [{ content: "c3" }]);
+  });
+
+  it("reads less at the file's start and end, and says so when there is nothing to read", () => {
+    const base = { collection, runtimeConfig, chunks: aChunks };
+    const start = readAroundForModel({ ...base, passage: anchor(0, 0, "c0"), before: 2, after: 1 });
+    assert.ok(start.ok);
+    assert.deepEqual([start.result.before, start.result.after, start.result.note], [[], [{ content: "c1" }], undefined]);
+    const end = readAroundForModel({ ...base, passage: anchor(4, 4, "c4"), before: 1, after: 3 });
+    assert.ok(end.ok);
+    assert.deepEqual([end.result.before, end.result.after, end.result.note], [[{ content: "c3" }], [], undefined]);
+    const alone = readAroundForModel({ collection, runtimeConfig, passage: anchor(0, 0, "c0"), chunks: [aChunks[0]!], before: 1, after: 1 });
+    assert.ok(alone.ok);
+    assert.deepEqual([alone.result.before, alone.result.after], [[], []]);
+    assert.match(alone.result.note!, /No passage was found before or after it in the file; the passage may sit at the file's start or end\./);
+  });
+
+  it("reads the passage's file only: a neighbouring index of another file is never returned", () => {
+    // a.md holds chunks 2 and 3, b.md chunks 0 and 1: around a.md's chunk 2 there is nothing before it in its
+    // file (the indexes before it belong to b.md), and b.md's texts never appear.
+    const mixed = [chunk(0, file("b.md"), "b0"), chunk(1, file("b.md"), "b1"), chunk(2, fileA, "c2"), chunk(3, fileA, "c3")];
+    const shown = readAroundForModel({ collection, runtimeConfig, passage: anchor(2, 2, "c2"), chunks: mixed, before: 2, after: 1 });
+    assert.ok(shown.ok);
+    assert.deepEqual(shown.result.before, []);
+    assert.deepEqual(shown.result.after, [{ content: "c3" }]);
+    assert.ok(!JSON.stringify(shown.result).includes("b0"), "the other file's chunks are not in the result");
+  });
+
+  it("answers not-found when the anchor does not verify: missing, stale, another collection's, or split", () => {
+    const base = { collection, runtimeConfig, chunks: aChunks, before: 1, after: 1 };
+    // The index holds no such chunk (the file changed, the index moved): not found, never a guess.
+    assert.equal(readAroundForModel({ ...base, passage: anchor(9, 9, "c9") }).ok, false);
+    // The text changed under the id (a re-index re-cut the file): not found.
+    assert.equal(readAroundForModel({ ...base, passage: anchor(2, 2, "the old text of chunk 2") }).ok, false);
+    // An id from another collection: its fingerprint does not match this collection's chunk at that index.
+    const foreign = parsePassageId(passageIdFor(0, 0, "the other collection's secret passage"))!;
+    assert.equal(readAroundForModel({ ...base, passage: foreign }).ok, false);
+    // The anchor's range spans two files: not one passage of one file, not found.
+    const split = [chunk(1, fileA, "c1"), chunk(2, file("b.md"), "b2")];
+    assert.equal(readAroundForModel({ ...base, passage: anchor(1, 2, "c1\nb2"), chunks: split }).ok, false);
+    // A damaged id: not found.
+    assert.equal(readAroundForModel({ ...base, passage: { start: -1, end: 0, hash: "x" } }).ok, false);
+  });
+
+  it("spends the text budget nearest first, leaves the rest out whole, and counts them", () => {
+    assert.equal(MAX_READ_AROUND_CHUNKS, 10, "the bound the tool's schema enforces");
+    const chunks = [
+      chunk(1, fileA, "before1"), chunk(2, fileA, "before2"), chunk(3, fileA, "before3"),
+      chunk(4, fileA, "anchor"),
+      chunk(5, fileA, "after1"), chunk(6, fileA, "after2"),
+    ];
+    // A budget of 14 characters: the two nearest before it fit (7 + 7), the third and both after it do not.
+    const shown = readAroundForModel({ collection, runtimeConfig, passage: anchor(4, 4, "anchor"), chunks, before: 3, after: 2, maxTextChars: 14 });
+    assert.ok(shown.ok);
+    assert.deepEqual(shown.result.before, [{ content: "before2" }, { content: "before3" }], "in file order, whole texts");
+    assert.deepEqual(shown.result.after, []);
+    assert.equal(shown.result.omittedBefore, 1);
+    assert.equal(shown.result.omittedAfter, 2);
+    assert.equal(shown.result.note, "1 more passage was left out before it to keep the result small. 2 more passages were left out after it to keep the result small.");
+  });
+
+  it("carries the location and the OCR mark of a neighbour, as the search's passages do", () => {
+    const chunks = [
+      chunk(1, fileA, "c1", { pageNumber: 2 }),
+      chunk(2, fileA, "c2"),
+      chunk(3, fileA, "c3", { ocr: true, ocrConfidence: 61.4 }),
+    ];
+    const shown = readAroundForModel({ collection, runtimeConfig, passage: anchor(2, 2, "c2"), chunks, before: 1, after: 1 });
+    assert.ok(shown.ok);
+    assert.deepEqual(shown.result.before, [{ location: "page 2", content: "c1" }]);
+    assert.deepEqual(shown.result.after, [{ content: "c3", ocr: true, ocrConfidence: 61 }]);
   });
 });
 

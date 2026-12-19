@@ -411,6 +411,7 @@ export const elements = {
     useMcpTool: document.getElementById("useMcpTool"),
     useMcpK: document.getElementById("useMcpK"),
     useMcpQuestion: document.getElementById("useMcpQuestion"),
+    useMcpPassageId: document.getElementById("useMcpPassageId"),
     btnUseMcpConnect: document.getElementById("btnUseMcpConnect"),
     btnUseMcpCall: document.getElementById("btnUseMcpCall"),
     useMcpStatus: document.getElementById("useMcpStatus"),

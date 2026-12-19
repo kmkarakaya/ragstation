@@ -600,6 +600,7 @@ Header:        ${promptValue(`Authorization: Bearer ${key}`)}
 Tools:         ${promptValue(MCP_TOOL_NAMES.list)} (no arguments: the key's collection and whether it can be searched)
                ${promptValue(MCP_TOOL_NAMES.documents)} (no arguments: the collection's documents — file names, sizes, last-modified dates)
                ${promptValue(MCP_TOOL_NAMES.search)} (a question and an optional number of passages: the matching ones)
+               ${promptValue(MCP_TOOL_NAMES.readAround)} (a passage's passageId from a search result and optional before/after counts: the passages around it)
 
 The tools only read: they search this one collection and list its documents, and write nothing. Use an address the
 client's computer reaches; localhost works only on the server's own computer.
@@ -631,7 +632,7 @@ server name: ${promptValue(mcpServerName(input.displayName))}
 url: ${promptValue(mcpUrl(input))}
 transport: Streamable HTTP
 header: ${promptValue(`Authorization: Bearer ${key}`)}
-tools: ${promptValue(MCP_TOOL_NAMES.list)}, ${promptValue(MCP_TOOL_NAMES.documents)}, ${promptValue(MCP_TOOL_NAMES.search)}
+tools: ${promptValue(MCP_TOOL_NAMES.list)}, ${promptValue(MCP_TOOL_NAMES.documents)}, ${promptValue(MCP_TOOL_NAMES.search)}, ${promptValue(MCP_TOOL_NAMES.readAround)}
 ${MCP_PROMPT_BLOCK_END}
 
 Do this, in this order:

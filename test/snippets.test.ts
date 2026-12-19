@@ -107,8 +107,8 @@ describe("generated code samples", () => {
       assert.ok(connection.includes(`Header:        ${JSON.stringify(`Authorization: Bearer ${input.accessKey}`)}`));
       assert.ok(connection.includes("Streamable HTTP"), "the transport is named");
       assert.ok(
-        connection.includes(MCP_TOOL_NAMES.list) && connection.includes(MCP_TOOL_NAMES.documents) && connection.includes(MCP_TOOL_NAMES.search),
-        "all three tools are named",
+        connection.includes(MCP_TOOL_NAMES.list) && connection.includes(MCP_TOOL_NAMES.documents) && connection.includes(MCP_TOOL_NAMES.search) && connection.includes(MCP_TOOL_NAMES.readAround),
+        "all four tools are named",
       );
       // The hostile name is one quoted line, so it adds no line of its own: its line break is escaped, not real.
       const nameLine = connection.split("\n").find((line) => line.startsWith("MCP server of the "))!;
@@ -123,7 +123,7 @@ describe("generated code samples", () => {
         `url: ${JSON.stringify("https://rag.example.com/v1/rag/mcp")}`,
         "transport: Streamable HTTP",
         `header: ${JSON.stringify(`Authorization: Bearer ${input.accessKey}`)}`,
-        `tools: ${JSON.stringify(MCP_TOOL_NAMES.list)}, ${JSON.stringify(MCP_TOOL_NAMES.documents)}, ${JSON.stringify(MCP_TOOL_NAMES.search)}`,
+        `tools: ${JSON.stringify(MCP_TOOL_NAMES.list)}, ${JSON.stringify(MCP_TOOL_NAMES.documents)}, ${JSON.stringify(MCP_TOOL_NAMES.search)}, ${JSON.stringify(MCP_TOOL_NAMES.readAround)}`,
       ], "one value per line, each of them a quoted value or a fixed word");
       assert.equal(prompt.split(MCP_TOOL_NAMES.list).length, 3, "the list tool is named in the values and in the step that calls it");
       assert.ok(prompt.includes(`call the tool ${JSON.stringify(MCP_TOOL_NAMES.list)}`), "and asks for the call");
