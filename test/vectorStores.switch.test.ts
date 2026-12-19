@@ -247,6 +247,8 @@ describe("a server switching vector databases", () => {
       const after = await getJson(app, "/ready?details=true");
       assert.equal(after.body.dependencies.previousVectorStore.collectionsRemaining, 0);
       assert.ok(after.body.warningCodes.includes("PREVIOUS_VECTOR_STORE_UNUSED"));
+      const unused = after.body.warnings.find((warning: { code: string }) => warning.code === "PREVIOUS_VECTOR_STORE_UNUSED");
+      assert.match(unused?.recommendedAction ?? "", /remove RAG_VECTOR_STORE_PREVIOUS/);
 
       // Past its retention the old index is dropped in the previous database, not in the current one.
       await cleanupRetiredPhysicalCollections({
@@ -276,6 +278,8 @@ describe("a server switching vector databases", () => {
       assert.equal(response.body.dependencies.previousVectorStore.ok, false);
       assert.ok(response.body.warningCodes.includes("PREVIOUS_VECTOR_STORE_UNREACHABLE"));
       assert.equal(response.body.blockerCodes.includes("PREVIOUS_VECTOR_STORE_UNREACHABLE"), false);
+      const unreachable = response.body.warnings.find((warning: { code: string }) => warning.code === "PREVIOUS_VECTOR_STORE_UNREACHABLE");
+      assert.match(unreachable?.recommendedAction ?? "", /RAG_CHROMA_URL/);
       assert.equal(response.body.retrieveReady, true);
     } finally {
       registry.close?.();
