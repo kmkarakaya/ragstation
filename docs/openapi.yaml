@@ -442,14 +442,18 @@ paths:
         Cursor and VS Code. It serves the 2026-07-28 revision (requests carry the MCP-Protocol-Version, Mcp-Method
         and Mcp-Name headers and an envelope in `_meta`) and the earlier revisions that open with `initialize`.
         Every answer is a Server-Sent Events stream of one JSON-RPC message, sent with keep-alive comments while
-        a search runs; a notification gets 202. Three read-only tools: `ragstation_search` (the passages that match
+        a search runs; a notification gets 202. Four read-only tools: `ragstation_search` (the passages that match
         a question, the same search as /retrieve with the collection's own settings, at most 20,000 characters
-        of passage text), `ragstation_list_collections` (the key's collection: what it holds and whether it
+        of passage text; each passage the index can locate carries a `passageId`),
+        `ragstation_read_around` (the passages before and after one of those, in the same file, by its
+        `passageId`, at most 10 per side within the same 20,000-character budget),
+        `ragstation_list_collections` (the key's collection: what it holds and whether it
         can be searched) and `ragstation_list_documents` (the collection's documents before searching: file
         names, sizes, last-modified dates and OCR need, sorted, at most 200 with the total counted). A
         collection access key is required: no admin session, no header-only request. One message per request: a
         JSON-RPC batch is refused (400, -32600). Every request counts against the key's
-        rate limit; each search writes one audit row (operation `retrieve`, details.transport `mcp`). Errors
+        rate limit; each search and each read-around writes one audit row (operation `retrieve`,
+        details.transport `mcp`, details.tool naming the tool). Errors
         before the protocol (key, origin, rate limit, body) are ApiErrorResponse bodies; protocol errors are
         JSON-RPC errors, and a failed search is a tool result with `isError` true whose text starts with the
         error code and says whether to try again, never the error's own message. GET and DELETE are answered
@@ -3042,6 +3046,7 @@ components:
             - TOO_MANY_FILES
             - UNSUPPORTED_FILE
             - DOCUMENT_NOT_FOUND
+            - PASSAGE_NOT_FOUND
             - EMBEDDING_SERVICE_NOT_FOUND
             - EMBEDDING_SERVICE_IN_USE
             - EMBEDDING_SERVICE_READ_ONLY
