@@ -769,7 +769,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
       description: sentence(
         "For any AI assistant: copy the whole text into your assistant (a coding agent, an editor's chat, a command-line one) and it adds the collection to its own MCP settings in its own format, then calls the list tool to show the connection works.",
         "It searches the passages whatever the choice above, and it is not bound by the key's websites.",
-        "Pasting the prompt carries the key to the assistant's model, and so does every passage it reads later: give a key only for a collection whose documents you trust an assistant to read.",
+        "Pasting the prompt carries the key to the assistant's model, and every passage the assistant reads later reaches that model too: give a key only for a collection whose documents you trust an assistant to read.",
       ),
       warnings: [],
       code: mcpSetupPrompt(input, key),

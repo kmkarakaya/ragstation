@@ -22,9 +22,9 @@ Use a coding agent when you need more than that: your own UI, your own LLM on to
 
 ## An AI assistant instead of an app (MCP)
 
-If you want an AI assistant to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). No assistant is named or favoured here, because they do not keep their MCP settings alike: the tab gives you the server's **connection details** (name, address, transport, header, tools) and a **setup prompt**, and you paste the prompt into the assistant you use. It writes its own settings in its own format, is told not to put the key into a file that gets committed, connects, calls `ragstation_list_collections` to show the connection works, and tells you if it must be reloaded or restarted first.
+If you want an AI assistant to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). No assistant is named or favoured here: the tab gives you the server's **connection details** (name, address, transport, header, tools) and a **setup prompt**, and you paste the prompt into the assistant you use. It writes its own settings in its own format, is told not to put the key into a file that gets committed, connects, calls `ragstation_list_collections` to show the connection works, and tells you if it must be reloaded or restarted first.
 
-- The prompt carries the key to the assistant's model, and so does every passage it reads later.
+- The prompt carries the key to the assistant's model, and every passage the assistant reads later reaches that model too.
 - Use an address the assistant's computer reaches: `localhost` works only on the server's own computer.
 - An assistant that runs only local (stdio) servers, or that signs in only with OAuth, cannot use it directly.
 - The coding agent of the next sections can use it too: with the server in its settings it looks things up in the collection while it writes the app.
