@@ -14,7 +14,7 @@ The API itself is described elsewhere. This guide links to it instead of repeati
 If you only want to put one collection into a web page or an app, skip the coding agent. Open the collection in the admin panel and choose **Use in your app**. The tab does two things:
 
 1. It creates an **access key** (`rsk_...`) for the collection. You name it, list the websites whose pages may use it, and set its requests per minute.
-2. It gives you ready-made code with the server address, the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python. The same tab has the [MCP](./user_api_endpoints.md#mcp-server-post-v1ragmcp) setup for an AI assistant: the server's connection details, and a setup prompt to paste into any assistant.
+2. It gives you ready-made code with the server address ([which address the code names](#the-address-the-code-names)), the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python. The same tab has the [MCP](./user_api_endpoints.md#mcp-server-post-v1ragmcp) setup for an AI assistant: the server's connection details, and a setup prompt to paste into any assistant.
 
 You choose what the app shows: written answers (needs a chat LLM) or only the matching passages. The same code comes from `GET /v1/admin/collections/:collectionId/snippets`. Details: [project README](../README.md#put-a-collection-into-an-app-or-a-website) and [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
@@ -25,7 +25,7 @@ Use a coding agent when you need more than that: your own UI, your own LLM on to
 If you want an AI assistant to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). No assistant is named or favoured here: the tab gives you the server's **connection details** (name, address, transport, header, tools) and a **setup prompt**, and you paste the prompt into the assistant you use. It writes its own settings in its own format, is told not to put the key into a file that gets committed, connects, calls `ragstation_list_collections` to show the connection works, and tells you if it must be reloaded or restarted first.
 
 - The prompt carries the key to the assistant's model, and every passage the assistant reads later reaches that model too.
-- Use an address the assistant's computer reaches: `localhost` works only on the server's own computer.
+- The setup works only at an address the assistant's computer can open; the connection details and the prompt name one, and which it is depends on where the assistant runs: [The address the code names](#the-address-the-code-names).
 - An assistant that runs only local (stdio) servers, or that signs in only with OAuth, cannot use it directly.
 - The coding agent of the next sections can use it too: with the server in its settings it looks things up in the collection while it writes the app.
 - The key in an assistant's settings file reads the collection like any other copy of it: do not commit that file to a shared repository with the key in it. Deleting the key stops it at once.
@@ -39,6 +39,20 @@ One key opens one collection, and that is on purpose: the key's scope is what pr
 The assistant tells the tools apart by the server name and picks a server largely by the collection's name and description. Many collections leave the description empty, so a name that says what the collection holds, and a description to go with it, help the assistant choose the right one. Two collections get the same server name when their names reduce to the same lower-case ASCII words (a different case, punctuation or accent, no ASCII letters or digits — both then fall back to the default name `ragstation` — or two long names sharing their first 40 characters); a setup prompt whose name is already taken stops and tells you instead of overwriting, so give the collections names that differ in their first words.
 
 Start the assistant in the folder of the project you are working in, not in your home folder. Whether an assistant's MCP settings are per project or global, and where each one lives, is up to the assistant — its own docs say where it looks; the setup prompt does not decide that for it.
+
+## The address the code names
+
+Every code sample in **Use in your app** — the chat widget, JavaScript, curl, PowerShell, Python — and both MCP samples (the connection details and the setup prompt) call one address, and the server picks it for you: `GET /v1/admin/collections/:id/snippets` answers `baseUrl` — the *Public address* setting (Settings > Apps & websites, `publicBaseUrl`) when you set one, else the address the request itself was sent to ([admin_api_endpoints.md](./admin_api_endpoints.md#get-v1admincollectionscollectionidsnippets); the setting and its rules: [configuration.md](./configuration.md#everything-else-the-admin-panel)).
+
+The default — the request's own address — is the address you opened the panel at, usually `http://localhost:3010`. `localhost` names the computer that opens it, so the code works only on the server's own computer: on any other computer that address is the visitor's own machine. The tab says so while you copy: a local address comes with the `BASE_URL_LOCALHOST` warning, an address taken from the request with `BASE_URL_FROM_REQUEST`, both naming the setting to change.
+
+An assistant or an app reaches the server only at an address its computer can open, so give the code the address by where the client runs:
+
+- **The server's own computer** (you run the assistant, or the app runs beside the server): `localhost` is fine.
+- **Other computers you control** (your team, your office): an address those computers reach on your network — the server's address on it, and with Docker the published port (`BACKEND_HOST_PORT`, default 3010). Set *Public address* to it, so the code names it rather than the address of whoever opened the panel.
+- **The internet** (a website's visitors, an assistant far away): put the server behind HTTPS (a reverse proxy) and set *Public address* to its public address; the checklist with the rest of the hardening: [operations.md](./operations.md#publishing-a-collection-to-apps-and-websites).
+
+The MCP server needs nothing more than the rest of the API: it is the same address with the path `/v1/rag/mcp`, no other port and no other service ([MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp)). The setting applies at once, but code you copied before the change keeps the old address: copy it again.
 
 ## What to give the coding agent
 
