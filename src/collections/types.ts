@@ -113,6 +113,11 @@ export type CollectionIndexState = {
   /** Why a re-index is required, in machine-readable form (empty when the index is in sync). */
   reasons: CollectionIndexReason[];
   note: string;
+  /**
+   * Only while the server switches vector databases (RAG_VECTOR_STORE_PREVIOUS is set): true when the active index
+   * is still in the previous database, which searches then read until the collection is re-indexed.
+   */
+  readsPreviousVectorStore?: boolean;
 };
 
 export type CollectionIndexReason = "no_active_index" | "settings_changed" | "documents_changed" | "reading_improved";
@@ -501,6 +506,8 @@ export type PhysicalCollectionRecord = {
   deleteAfter?: string;
   deletedAt?: string;
   cleanupError?: string;
+  /** The vector database this index version lives in (`VectorStoreAdapter.type`); absent in records of fakes. */
+  vectorStore?: string;
 };
 
 export type AuditLogRecord = {
@@ -732,7 +739,16 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
     collectionId: string;
     version: string;
     storeConfiguration: Record<string, unknown>;
+    /** The database it is built in; default: the server's (RAG_VECTOR_STORE), where every build goes. */
+    vectorStore?: string;
   }): Promise<PhysicalCollectionRecord>;
+  /**
+   * The index versions recorded in this vector database that may still exist there (every status but `deleted`):
+   * what a server switching away from it routes there (RAG_VECTOR_STORE_PREVIOUS).
+   */
+  listPhysicalCollectionNamesInStore?(vectorStore: string): Promise<string[]>;
+  /** Server-wide: how many collections (not archived) have their active index in this vector database. */
+  countCollectionsInStore?(vectorStore: string): Promise<number>;
   /**
    * Records a finished cleanup: a `delete_pending` or `cleanup_failed` record becomes `deleted`. A due `failed_build`
    * record keeps its status and the job's error (`cleanupError`); only its `deleteAfter` is cleared, so it is never

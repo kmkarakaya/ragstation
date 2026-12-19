@@ -13,6 +13,14 @@ export type ReadinessIssue = {
   recommendedAction?: string;
 };
 
+/** The .env variables that hold a vector store's address. */
+function vectorStoreAddressVariables(store: ResolvedConfig["vectorStore"] | null): string {
+  if (store === "pgvector") return "RAG_PGVECTOR_URL";
+  if (store === "qdrant") return "RAG_QDRANT_URL";
+  if (store === "weaviate") return "RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL";
+  return "RAG_CHROMA_URL";
+}
+
 export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig): string | undefined {
   switch (code) {
     case "VECTOR_STORE_UNREACHABLE":
@@ -20,6 +28,12 @@ export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig
       if (runtimeConfig.vectorStore === "qdrant") return "Start Qdrant and check its address (RAG_QDRANT_URL in .env; with the Docker profile it is http://qdrant:6333).";
       if (runtimeConfig.vectorStore === "weaviate") return "Start Weaviate and check its addresses (RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL in .env; with the Docker profile it is http://weaviate:8080).";
       return "Start the vector store and check its address (RAG_CHROMA_URL in .env; with Docker it is http://chroma:8000).";
+    case "PREVIOUS_VECTOR_STORE_REACHABLE":
+      return "Re-index the collections still in the previous vector store (dependencies.previousVectorStore.collectionsRemaining); each re-index moves one to RAG_VECTOR_STORE. When none remain, remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server.";
+    case "PREVIOUS_VECTOR_STORE_UNREACHABLE":
+      return `Start the previous vector store and check its address (${vectorStoreAddressVariables(runtimeConfig.previousVectorStore)} in .env), or re-index the collections still in it to move them to RAG_VECTOR_STORE.`;
+    case "PREVIOUS_VECTOR_STORE_UNUSED":
+      return "Every collection has moved: remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server. Drop the old indexes in that database when you no longer need them.";
     case "COLLECTION_MISSING":
     case "COLLECTION_EMPTY":
       return "Run npm run index to create or populate the collection in the vector store before sending RAG queries.";

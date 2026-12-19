@@ -45,6 +45,26 @@ describe("docs/openapi.yaml", () => {
     assert.deepEqual(missing, []);
   });
 
+  it("types every latency as a whole number of milliseconds", async () => {
+    const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
+    const spec = parseDocument(text).toJS() as any;
+    const wrong: string[] = [];
+    const walk = (node: unknown, at: string) => {
+      if (Array.isArray(node)) node.forEach((item, index) => walk(item, `${at}/${index}`));
+      else if (node && typeof node === "object") {
+        for (const [key, value] of Object.entries(node)) {
+          if (key === "latencyMs" && value && typeof value === "object") {
+            const type = String((value as { type?: unknown }).type);
+            if (!type.startsWith("integer")) wrong.push(`${at}/latencyMs: ${type}`);
+          }
+          walk(value, `${at}/${key}`);
+        }
+      }
+    };
+    walk(spec, "");
+    assert.deepEqual(wrong, []);
+  });
+
   it("documents the OCR collection settings, index snapshot, server facts and re-index reason", async () => {
     const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
     const spec = parseDocument(text).toJS() as any;

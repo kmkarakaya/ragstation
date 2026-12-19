@@ -14,11 +14,12 @@ There is no config file. Every setting has a default, so a fresh server runs wit
 | `RAG_PORT` | `3010` | HTTP port of the backend |
 | `RAG_REGISTRY_PATH` | `data/registry.sqlite` | SQLite registry: collections, jobs, users, settings, logs |
 | `RAG_VECTOR_STORE` | `chroma` | The vector database of this server: `chroma`, `pgvector`, `qdrant` or `weaviate`. One per server; see [The vector database](#the-vector-database) |
+| `RAG_VECTOR_STORE_PREVIOUS` | empty | Only while switching databases: the one switched from (`chroma`, `pgvector`, `qdrant` or `weaviate`, not the same as `RAG_VECTOR_STORE`; its address stays set). Collections not yet re-indexed are searched there; see [Switching a server to another database](#switching-a-server-to-another-database) |
 | `RAG_CHROMA_URL` | `http://localhost:8000` | Chroma address (`http://chroma:8000` in Docker, set by `docker-compose.yml`) |
-| `RAG_PGVECTOR_URL` | empty | With `RAG_VECTOR_STORE=pgvector` (and required then): the PostgreSQL connection string, such as `postgres://user:password@localhost:5432/ragstation`. Ignored otherwise |
-| `RAG_QDRANT_URL` | empty | With `RAG_VECTOR_STORE=qdrant` (and required then): the address of Qdrant's REST API, such as `http://localhost:6333`. Ignored otherwise |
-| `RAG_WEAVIATE_URL` | empty | With `RAG_VECTOR_STORE=weaviate` (and required then): the address of Weaviate's REST API, such as `http://localhost:8080`. Ignored otherwise |
-| `RAG_WEAVIATE_GRPC_URL` | the host of `RAG_WEAVIATE_URL`, port `50051` | With `RAG_VECTOR_STORE=weaviate`: the address of Weaviate's gRPC API, such as `http://localhost:50051` (`https://` for TLS). Ignored otherwise |
+| `RAG_PGVECTOR_URL` | empty | With `RAG_VECTOR_STORE=pgvector` or `RAG_VECTOR_STORE_PREVIOUS=pgvector` (and required then): the PostgreSQL connection string, such as `postgres://user:password@localhost:5432/ragstation`. Ignored otherwise |
+| `RAG_QDRANT_URL` | empty | With `RAG_VECTOR_STORE=qdrant` or `RAG_VECTOR_STORE_PREVIOUS=qdrant` (and required then): the address of Qdrant's REST API, such as `http://localhost:6333`. Ignored otherwise |
+| `RAG_WEAVIATE_URL` | empty | With `RAG_VECTOR_STORE=weaviate` or `RAG_VECTOR_STORE_PREVIOUS=weaviate` (and required then): the address of Weaviate's REST API, such as `http://localhost:8080`. Ignored otherwise |
+| `RAG_WEAVIATE_GRPC_URL` | the host of `RAG_WEAVIATE_URL`, port `50051` | With `RAG_VECTOR_STORE=weaviate` or `RAG_VECTOR_STORE_PREVIOUS=weaviate`: the address of Weaviate's gRPC API, such as `http://localhost:50051` (`https://` for TLS). Ignored otherwise |
 | `RAG_EMBEDDING_CACHE_DIR` | `models` | Where the built-in embedding model is downloaded; the reranker model, the [retrieval models](./admin_api_endpoints.md#retrieval-models) added in the panel and OCR language data (`models/ocr`) are stored here too |
 | `RAG_EMBEDDING_BUILTIN_THREADS` | `0` | CPU threads of the built-in model; `0` = automatic |
 | `RAG_SAMPLE_COLLECTION` | `true` | `false` skips the "Sample documents" collection on the very first start |
@@ -47,7 +48,18 @@ A server keeps its vectors in one database, chosen in `.env` with `RAG_VECTOR_ST
 
 The search, its scores, the distance threshold, hybrid search, neighbouring passages and re-indexing behave the same on all of them: every database's distances are converted to one scale ([architecture.md](./architecture.md#vector-store-adapter)).
 
-**Switching a server to another database.** Nothing is moved or copied between databases. After a change of `RAG_VECTOR_STORE` and a restart, every collection shows `indexState.status: reindex_required` with `changedFields: ["vectorStore"]` (its index records the database it was built in), and searches answer 503 until it is re-indexed; the documents stay in the collection's folder, so a re-index rebuilds it in the new database (a full one: `fullReason: vector_store_changed`). The indexes left in the old database are not deleted; drop them there when you no longer need them.
+#### Switching a server to another database
+
+A server writes to one database. To move it to another one (from a trial on Chroma to the company's PostgreSQL, say) without taking the collections offline, keep the old database running and readable for the time of the switch:
+
+1. Set `RAG_VECTOR_STORE` to the new database with its address, and `RAG_VECTOR_STORE_PREVIOUS` to the old one, whose address stays as it was (for example `RAG_VECTOR_STORE=pgvector`, `RAG_PGVECTOR_URL=...`, `RAG_VECTOR_STORE_PREVIOUS=chroma`, `RAG_CHROMA_URL` unchanged). Restart.
+2. Every collection shows `indexState.status: reindex_required` with `changedFields: ["vectorStore"]` and `readsPreviousVectorStore: true`, and **keeps answering searches from its index in the old database**. The switch itself writes nothing there.
+3. Re-index the collections, one by one or all at once (they wait in the usual queue, `maxConcurrentIndexJobs`). Each re-index builds in the new database as an ordinary blue/green build and is **incremental**: the unchanged files' texts and vectors are copied from the old database instead of being embedded again, so a switch costs about a copy, not a full embedding run; a changed setting that shapes chunks or vectors (embedding, chunking, metric) still rebuilds everything. When the build succeeds the collection is swapped to it at once; if it fails, the collection keeps answering from the old database. The old index is dropped from the old database after the retention of retired indexes (`retiredIndexRetentionMinutes`).
+4. `GET /ready` checks the old database too (`dependencies.previousVectorStore`, its address without a password) and counts the collections still in it (`collectionsRemaining`; the Health view shows both). An old database that does not answer is a warning (`PREVIOUS_VECTOR_STORE_UNREACHABLE`), not a blocker: only the collections not yet moved cannot be searched. At 0 the check says so (`PREVIOUS_VECTOR_STORE_UNUSED`): remove `RAG_VECTOR_STORE_PREVIOUS` and restart.
+
+Two writes still reach the old database during a switch: deleting a document from a collection not yet moved removes its chunks there (as it would in its own database, so the deleted file stops being found), and a retired old index is dropped there. A new collection is always built in the new database.
+
+**Without `RAG_VECTOR_STORE_PREVIOUS`**, changing `RAG_VECTOR_STORE` alone works as before: every collection shows `reindex_required`, searches answer 503 until it is re-indexed (the old database is not read), and the re-index is a full rebuild in the new database (`fullReason: vector_store_changed`); the documents stay in the collection's folder. The indexes left in the old database are not deleted; drop them there when you no longer need them.
 
 ### Behind a reverse proxy
 

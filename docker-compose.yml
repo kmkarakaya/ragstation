@@ -104,6 +104,8 @@ services:
       # The vector database: empty = chroma; pgvector needs RAG_PGVECTOR_URL, qdrant RAG_QDRANT_URL, weaviate
       # RAG_WEAVIATE_URL (and RAG_WEAVIATE_GRPC_URL when gRPC is not on port 50051 of that host; see the top).
       RAG_VECTOR_STORE: ${RAG_VECTOR_STORE:-}
+      # Only while switching databases: the one switched from, searched until each collection is re-indexed.
+      RAG_VECTOR_STORE_PREVIOUS: ${RAG_VECTOR_STORE_PREVIOUS:-}
       RAG_PGVECTOR_URL: ${RAG_PGVECTOR_URL:-}
       RAG_QDRANT_URL: ${RAG_QDRANT_URL:-}
       RAG_WEAVIATE_URL: ${RAG_WEAVIATE_URL:-}
