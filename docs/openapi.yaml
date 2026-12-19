@@ -3622,7 +3622,7 @@ components:
                     ok:
                       type: boolean
                     latencyMs:
-                      type: number
+                      type: integer
                     error:
                       type: string
                     collectionsRemaining:
