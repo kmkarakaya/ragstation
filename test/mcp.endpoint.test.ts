@@ -14,6 +14,7 @@ import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { serverInstructions } from "../src/mcp/server.js";
+import { pruneOperationalLogs } from "../src/server.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
 import { MAX_READ_AROUND_CHUNKS, passageIdFor } from "../src/mcp/toolResults.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
@@ -86,6 +87,11 @@ describe("the MCP endpoint", () => {
     retrieveOverride = undefined;
   });
 
+  /**
+   * The app under test. Every audit row it writes is stored in the registry through its own persistent log sink, in
+   * a promise it does not hand back; `settle()` waits for that, so a test can read the numbers back through an
+   * admin route once the rows are there.
+   */
   async function start(overrides: Partial<ResolvedConfig> = {}, store: VectorStoreAdapter = fakeVectorStoreAdapter({ count: 3 })) {
     registry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
     const runtimeConfig: ResolvedConfig = { ...config, chat: { ...config.chat }, ...overrides };
@@ -106,7 +112,24 @@ describe("the MCP endpoint", () => {
     });
     await new Promise<void>((resolve) => { server = app.listen(0, () => resolve()); });
     baseUrl = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
-    return { registry, runtimeConfig };
+    return { registry, runtimeConfig, settle };
+  }
+
+  /** Waits until every audit row this tenant's app wrote is in the registry (see `start`). */
+  async function settle(): Promise<void> {
+    await waitFor(async () => {
+      const stored = await registry!.listAuditLog!({ tenantId: "tenant-a", userId: "u", requestId: "r" }, { limit: 100 });
+      return stored.auditLog.length >= logs.filter((event) => event.tenantId === "tenant-a").length;
+    }, "the audit rows are stored");
+  }
+
+  /** What `GET /v1/admin/audit-log/mcp-usage` answers for this tenant: the numbers the panel shows. */
+  async function mcpUsage(collectionId?: string): Promise<any[]> {
+    const answer = await fetch(`${baseUrl}/v1/admin/audit-log/mcp-usage${collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : ""}`, {
+      headers: { "x-tenant-id": "tenant-a" },
+    });
+    assert.equal(answer.status, 200);
+    return ((await answer.json()) as { mcpUsage: any[] }).mcpUsage;
   }
 
   async function seed(reg: SqliteRegistry, options: { maxRequestsPerMinute?: number; allowedOrigins?: string[] } = {}) {
@@ -791,6 +814,74 @@ describe("the MCP endpoint", () => {
     assert.equal(limited.status, 429);
     assert.equal(limited.message.code, "RATE_LIMIT_EXCEEDED");
     assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  });
+
+  /**
+   * The numbers the panel shows, over rows the real endpoint and the real rate limiter wrote: a key whose
+   * assistant searched, whose call failed, and whose requests its own limit turned away.
+   */
+  it("counts a key's MCP use over the rows the endpoint and the rate limiter really wrote", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg, settle } = await start({}, store);
+    const { own, key, bearer } = await seed(reg, { maxRequestsPerMinute: 4 });
+    chunks.push({ chunkIndex: 4, sourcePath: `data/collections/${own.id}/handbook.pdf`, content: "Employees get 30 days of leave." });
+
+    // The same key's ordinary retrieve: an audit row like a tool call's (operation retrieve, the key in its column)
+    // but without details.transport, so it is not an MCP call and is not one of these numbers.
+    const plain = await fetch(`${baseUrl}/v1/rag/collections/${own.id}/retrieve`, {
+      method: "POST", headers: { "content-type": "application/json", ...bearer }, body: JSON.stringify({ question: "leave" }),
+    });
+    assert.equal(plain.status, 200);
+
+    // One call that works, one that fails, one the server answers without a row, then the request the limit turns away.
+    const searched = await legacy("tools/call", { name: SEARCH, arguments: { question: "leave" } }, bearer);
+    assert.equal(searched.message.result.isError, undefined);
+    const failed = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: "not an issued id" } }, bearer);
+    assert.match(failed.message.result.content[0].text, /^PASSAGE_NOT_FOUND: /);
+    assert.equal((await legacy("tools/list", {}, bearer)).status, 200);
+    const limited = await legacy("tools/list", {}, bearer);
+    assert.equal(limited.status, 429);
+    await settle();
+
+    // The refusal of an MCP request is the rate limiter's own row: no details.transport, its path instead.
+    const refusal = logs.find((event) => event.errorCode === "RATE_LIMIT_EXCEEDED");
+    assert.ok(refusal, "the rate limiter wrote its row");
+    assert.deepEqual([refusal.status, refusal.details?.path, refusal.details?.transport, refusal.accessKeyId],
+      ["rejected", "/v1/rag/mcp", undefined, key.id]);
+
+    const usage = await mcpUsage(own.id);
+    const searched_ = logs.find((event) => event.details?.tool === SEARCH)!;
+    assert.deepEqual(usage, [{
+      accessKeyId: key.id, name: "Assistant", deleted: false,
+      // The refusal counts as a call of this key, so the three outcomes add up to it.
+      calls: 3, succeeded: 1, failed: 1, refused: 1,
+      firstKeptAt: searched_.timestamp, lastUsedAt: refusal.timestamp,
+    }], "the key's plain retrieve is out, the rate limit's refusal of an MCP request is in");
+  });
+
+  it("counts only the rows the log retention keeps: an older row is deleted before the numbers are read", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg, settle } = await start({ logRetentionDays: 30 }, store);
+    const { own, key, bearer } = await seed(reg);
+    chunks.push({ chunkIndex: 4, sourcePath: `data/collections/${own.id}/handbook.pdf`, content: "Employees get 30 days of leave." });
+
+    await legacy("tools/call", { name: SEARCH, arguments: { question: "leave" } }, bearer);
+    await settle();
+    // The endpoint stamps every row with now, so the old one is that same real row from forty days ago.
+    const row = logs.find((event) => event.details?.tool === SEARCH)!;
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000).toISOString();
+    await reg.appendOperationalLog!({ ...row, timestamp: old });
+    assert.deepEqual((await mcpUsage(own.id)).map((entry: any) => [entry.accessKeyId, entry.calls, entry.firstKeptAt]),
+      [[key.id, 2, old]], "the old row is counted until the maintenance cycle deletes it");
+
+    const deleted = await pruneOperationalLogs({ registry: reg, runtimeConfig: { logRetentionDays: 30 }, log: { log: () => {}, error: () => {} } });
+    assert.equal(deleted, 1, "the maintenance cycle deletes it once a day");
+    assert.deepEqual(await mcpUsage(own.id), [{
+      accessKeyId: key.id, name: "Assistant", deleted: false, calls: 1, succeeded: 1, failed: 0, refused: 0,
+      firstKeptAt: row.timestamp, lastUsedAt: row.timestamp,
+    }], "a row older than the window is in no number");
   });
 
   it("keeps service and model details out of the results", async () => {
