@@ -2606,12 +2606,15 @@ paths:
       operationId: listAuditLogMcpUsage
       summary: Count each access key's use of the MCP server over the audit rows still kept
       description: >-
-        One entry per access key with at least one `POST /v1/rag/mcp` tool call (`details.transport: "mcp"`) in the
-        tenant's audit log. The counts cover the rows the server still keeps: with the `logRetentionDays` setting on
-        they are not all-time (`logRetentionDays` says how long a row is kept, `null` that they are kept for ever),
-        and `firstKeptAt` is the oldest row of that key still there. Only the two MCP tools that search write a row
-        (`ragstation_search`, `ragstation_read_around`), so a key whose assistant only listed collections or
-        documents does not appear.
+        One entry per access key with at least one audit row of `POST /v1/rag/mcp` in the tenant's log: the tool
+        calls the server ran (`details.transport: "mcp"`) and the requests its rate limit turned away
+        (`RATE_LIMIT_EXCEEDED` on that path, the row the rate limiter writes for itself). The counts cover the rows
+        the server still keeps: with the `logRetentionDays` setting on they are not all-time (`logRetentionDays` says
+        how long a row is kept, `null` that they are kept for ever), and `firstKeptAt` is the oldest row of that key
+        still there. Only the two MCP tools that search write a row (`ragstation_search`, `ragstation_read_around`),
+        so a key whose assistant only listed collections or documents does not appear; nor does a key whose only rows
+        are its ordinary `retrieve` and `query` calls, nor the requests the access layer refused before the tools
+        (a wrong key, a website the key does not allow) — those are rows of `GET /v1/admin/audit-log` alone.
       security:
         - AdminSessionCookie: []
       parameters:
@@ -2654,7 +2657,7 @@ paths:
                           description: True when the key no longer exists (its rows are still counted).
                         calls:
                           type: integer
-                          description: MCP tool calls of this key over the rows still kept.
+                          description: Every kept row of this key at `POST /v1/rag/mcp` — the tool calls the server ran and the requests its rate limit turned away — so `succeeded + failed + refused` is it.
                         succeeded:
                           type: integer
                         failed:
@@ -2662,7 +2665,7 @@ paths:
                           description: Calls that ended in an error, including one the client cancelled.
                         refused:
                           type: integer
-                          description: Calls the rate limit turned away (status `rejected`).
+                          description: Requests turned away before a tool ran, that is the key's rate limit. At most one row a minute per key (the log's flood guard), so it is the least of what was turned away.
                         firstKeptAt:
                           type: string
                           description: The oldest row of this key still kept; not the day it was first used.
