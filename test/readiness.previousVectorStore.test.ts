@@ -35,6 +35,14 @@ describe("recommendedActionFor: the previous vector store", () => {
     assert.match(recommendedActionFor("PREVIOUS_VECTOR_STORE_UNUSED", configFor("chroma", "qdrant")) ?? "", /remove RAG_VECTOR_STORE_PREVIOUS/);
   });
 
+  it("names the database a re-index moves a collection to, not the variable that chooses it", () => {
+    for (const code of ["PREVIOUS_VECTOR_STORE_REACHABLE", "PREVIOUS_VECTOR_STORE_UNREACHABLE"]) {
+      const action = recommendedActionFor(code, configFor("chroma", "qdrant")) ?? "";
+      assert.match(action, /the database RAG_VECTOR_STORE names/, code);
+      assert.doesNotMatch(action, /to RAG_VECTOR_STORE[.;]/, code);
+    }
+  });
+
   it("never prints the database password", () => {
     const config = configFor("pgvector", "chroma");
     for (const code of ["PREVIOUS_VECTOR_STORE_REACHABLE", "PREVIOUS_VECTOR_STORE_UNREACHABLE", "PREVIOUS_VECTOR_STORE_UNUSED"]) {

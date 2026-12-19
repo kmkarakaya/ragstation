@@ -29,9 +29,9 @@ export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig
       if (runtimeConfig.vectorStore === "weaviate") return "Start Weaviate and check its addresses (RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL in .env; with the Docker profile it is http://weaviate:8080).";
       return "Start the vector store and check its address (RAG_CHROMA_URL in .env; with Docker it is http://chroma:8000).";
     case "PREVIOUS_VECTOR_STORE_REACHABLE":
-      return "Re-index the collections still in the previous vector store (dependencies.previousVectorStore.collectionsRemaining); each re-index moves one to RAG_VECTOR_STORE. When none remain, remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server.";
+      return "Re-index the collections still in the previous vector store (dependencies.previousVectorStore.collectionsRemaining); each re-index moves one collection into the database RAG_VECTOR_STORE names. When none remain, remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server.";
     case "PREVIOUS_VECTOR_STORE_UNREACHABLE":
-      return `Start the previous vector store and check its address (${vectorStoreAddressVariables(runtimeConfig.previousVectorStore)} in .env), or re-index the collections still in it to move them to RAG_VECTOR_STORE.`;
+      return `Start the previous vector store and check its address (${vectorStoreAddressVariables(runtimeConfig.previousVectorStore)} in .env), or re-index the collections still in it to move them into the database RAG_VECTOR_STORE names.`;
     case "PREVIOUS_VECTOR_STORE_UNUSED":
       return "Every collection has moved: remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server. Drop the old indexes in that database when you no longer need them.";
     case "COLLECTION_MISSING":
