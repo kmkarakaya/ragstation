@@ -361,7 +361,13 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
 
     async deleteCollection(input) {
       try {
-        await client.deleteCollection({ name: input.name });
+        // Its own deadline: a caller of this call has none to pass (the retired-index sweep), and a database that
+        // takes the connection and never answers would otherwise be waited on for as long as the operating system.
+        await withTimeoutAndAbort({
+          promise: client.deleteCollection({ name: input.name }),
+          timeoutMs: runtimeConfig.readyTimeoutMs,
+          label: `Chroma deleteCollection ${input.name}`,
+        });
       } catch (error) {
         // A collection that does not exist is not an error (the cleanup path relies on it); what is left is
         // converted like every other Chroma error.

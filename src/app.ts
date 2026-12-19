@@ -12,6 +12,7 @@ import { isAdminUserStore } from "./admin/users.js";
 import { createAdminRouter } from "./http/adminRouter.js";
 import type { deleteSourceChunks } from "./http/adminRouter.js";
 import { vectorStoreAdapterFor, vectorStoreDisplayUrl } from "./vectorStores/index.js";
+import { previousAdapterOf } from "./vectorStores/switching.js";
 import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import { createRagRouter } from "./http/ragRouter.js";
 import { appVersion } from "./version.js";
@@ -400,9 +401,18 @@ function configureApp(app: Express): void {
 async function getReadinessPayload(registry: CollectionRegistry | undefined, context: RequestContext) {
   const healthChecks = deps.healthChecks;
   const observedAt = new Date().toISOString();
-  const [vectorStoreHealth, registryHealth] = await Promise.all([
+  // While the server switches databases (RAG_VECTOR_STORE_PREVIOUS), the previous one is checked too.
+  const previousAdapter = previousAdapterOf(vectorStoreAdapter);
+  const previousVectorStoreType = runtimeConfig.previousVectorStore;
+  const [vectorStoreHealth, registryHealth, previousVectorStoreHealth, collectionsInPreviousStore] = await Promise.all([
     (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, { vectorStoreAdapter }),
     checkRegistryHealth(registry),
+    previousAdapter && previousVectorStoreType
+      ? (healthChecks?.checkChromaHealth ?? checkChromaHealth)(runtimeConfig, { vectorStoreAdapter: previousAdapter })
+      : Promise.resolve(null),
+    previousAdapter && previousVectorStoreType && registry?.countCollectionsInStore
+      ? registry.countCollectionsInStore(previousAdapter.type).catch(() => null)
+      : Promise.resolve(null),
   ]);
   const vectorStoreReachable = vectorStoreHealth.ok;
   const operationsAggregate = registry
@@ -433,6 +443,34 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
       error: vectorStoreHealth.error,
     },
   });
+
+  if (previousVectorStoreHealth && previousVectorStoreType) {
+    // Not blocking: only the collections not yet rebuilt read it, and their searches report their own error.
+    const previousUrl = vectorStoreDisplayUrl(runtimeConfig, previousVectorStoreType);
+    const remaining = collectionsInPreviousStore;
+    const unused = previousVectorStoreHealth.ok && remaining === 0;
+    checks.push({
+      code: !previousVectorStoreHealth.ok
+        ? "PREVIOUS_VECTOR_STORE_UNREACHABLE"
+        : unused ? "PREVIOUS_VECTOR_STORE_UNUSED" : "PREVIOUS_VECTOR_STORE_REACHABLE",
+      name: "Previous vector store (switch)",
+      status: previousVectorStoreHealth.ok && !unused ? "pass" : "warn",
+      blocking: false,
+      capabilities: ["retrieve", "query"],
+      message: !previousVectorStoreHealth.ok
+        ? `The previous vector store (${previousVectorStoreType}) is not reachable at ${previousUrl}: collections not yet rebuilt in ${runtimeConfig.vectorStore} cannot be searched. ${previousVectorStoreHealth.error ?? ""}`.trim()
+        : unused
+          ? `No collection reads the previous vector store (${previousVectorStoreType}) any more: the switch to ${runtimeConfig.vectorStore} is complete.`
+          : `The server is switching from ${previousVectorStoreType} to ${runtimeConfig.vectorStore}; ${remaining ?? "some"} collection(s) are still searched in the previous vector store at ${previousUrl} until they are re-indexed.`,
+      details: {
+        type: previousVectorStoreType,
+        url: previousUrl,
+        latencyMs: previousVectorStoreHealth.latencyMs,
+        error: previousVectorStoreHealth.error,
+        collectionsRemaining: remaining,
+      },
+    });
+  }
 
   checks.push({
     code: registryHealth.ok ? "REGISTRY_REACHABLE" : "REGISTRY_UNREACHABLE",
@@ -558,6 +596,15 @@ async function getReadinessPayload(registry: CollectionRegistry | undefined, con
           url: vectorStoreDisplayUrl(runtimeConfig),
           ...vectorStoreHealth,
         },
+        // Only while a switch is under way (RAG_VECTOR_STORE_PREVIOUS); null otherwise. The address carries no password.
+        previousVectorStore: previousVectorStoreHealth && previousVectorStoreType
+          ? {
+            type: previousVectorStoreType,
+            url: vectorStoreDisplayUrl(runtimeConfig, previousVectorStoreType),
+            ...previousVectorStoreHealth,
+            collectionsRemaining: collectionsInPreviousStore,
+          }
+          : null,
         registry: {
           ok: registryHealth.ok,
           latencyMs: registryHealth.latencyMs,
@@ -607,6 +654,16 @@ function summarizeReadinessPayload(payload: ReadinessPayload) {
     dependencies: {
       registry: { ok: payload.dependencies.registry.ok },
       vectorStore: { type: payload.dependencies.vectorStore.type, ok: payload.dependencies.vectorStore.ok },
+      // Only while a switch is under way.
+      ...(payload.dependencies.previousVectorStore
+        ? {
+          previousVectorStore: {
+            type: payload.dependencies.previousVectorStore.type,
+            ok: payload.dependencies.previousVectorStore.ok,
+            collectionsRemaining: payload.dependencies.previousVectorStore.collectionsRemaining,
+          },
+        }
+        : {}),
       chat: { ok: payload.dependencies.chat.ok, configured: payload.dependencies.chat.configured },
     },
     config: {

@@ -309,6 +309,11 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes('label: "Re-index needed"'));
     assert.ok(js.includes("Add documents, then re-index to make it searchable."));
     assert.ok(js.includes("Open it to see the error."));
+    // A server switching vector databases: the collection is still searched in the previous one (indexState).
+    assert.ok(js.includes("normalizedIndexState?.readsPreviousVectorStore === true"));
+    assert.ok(js.includes('label: "In previous vector store"'));
+    assert.ok(js.includes("indexState.readsPreviousVectorStore === true"));
+    assert.ok(js.includes("ready?.dependencies?.previousVectorStore"));
     assert.ok(js.includes("getCollectionCardStatusBadge(collection.status, collection.indexState)"));
     assert.ok(js.includes("getCollectionCardStatusNote(collection.status, collection.indexState)"));
     assert.ok(html.includes('id="collectionIndexState"'));

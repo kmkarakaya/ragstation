@@ -6,7 +6,8 @@ import type { IndexJobRequestedMode } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { loadLocalModels } from "./localModels/catalog.js";
 import { keywordIndexPath, SqliteKeywordIndex, type KeywordIndex } from "./keywordIndex/index.js";
-import { createVectorStoreAdapter } from "./vectorStores/index.js";
+import { createPreviousVectorStoreAdapter, createVectorStoreAdapter } from "./vectorStores/index.js";
+import { withPreviousVectorStore } from "./vectorStores/switching.js";
 import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   createConsoleLogSink,
@@ -49,12 +50,21 @@ export async function runIndexing(
   const mode = options.mode ?? "auto";
   log(`Starting reindex job for logical collection "${collectionId}" (mode: ${mode})`);
 
-  const registry = createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath, vectorStore: runtimeConfig.vectorStore });
+  const registry = createSqliteCollectionRegistry({
+    dbPath: runtimeConfig.registryPath,
+    vectorStore: runtimeConfig.vectorStore,
+    previousVectorStore: runtimeConfig.previousVectorStore,
+  });
   // This process writes the keyword index itself (the server has its own handle on the same file).
   const ownKeywordIndex = options.keywordIndex ? undefined : new SqliteKeywordIndex(keywordIndexPath(runtimeConfig.registryPath));
   const keywordIndex = options.keywordIndex ?? ownKeywordIndex;
-  // The vector store of the machine settings (RAG_VECTOR_STORE), closed again when this run ends.
-  const ownVectorStoreAdapter = options.vectorStoreAdapter ? undefined : createVectorStoreAdapter(runtimeConfig);
+  // The vector store of the machine settings (RAG_VECTOR_STORE), and the previous one during a switch
+  // (RAG_VECTOR_STORE_PREVIOUS), closed again when this run ends.
+  const ownVectorStoreAdapter = options.vectorStoreAdapter ? undefined : await withPreviousVectorStore({
+    current: createVectorStoreAdapter(runtimeConfig),
+    previous: createPreviousVectorStoreAdapter(runtimeConfig),
+    registry,
+  });
   const vectorStoreAdapter = options.vectorStoreAdapter ?? ownVectorStoreAdapter;
   // The settings saved in the admin panel (read once: changes made while this runs are not seen).
   await loadStoredSettings(registry, runtimeConfig, log);

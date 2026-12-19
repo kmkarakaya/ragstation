@@ -42,14 +42,24 @@ export function decideIndexMode(input: {
   ocrLanguages: readonly string[] | null;
   /** The vector database this build writes to; when given, the snapshot's must match (absent there = chroma). */
   vectorStore?: string;
+  /**
+   * The database the active index can be read from, when it is not the one this build writes to: the previous one
+   * while the server switches (RAG_VECTOR_STORE_PREVIOUS). Its chunks and vectors are then copied across, so a
+   * switch re-embeds only what changed.
+   */
+  activeIndexVectorStore?: string;
 }): IndexModeDecision {
   const full = (fullReason: FullReindexReason): IndexModeDecision => ({ mode: "full", fullReason });
   if (input.requestedMode === "full") return full("requested");
   if (!input.activePhysicalCollection) return full("no_active_index");
   const snapshot = input.activeSnapshot;
   if (!snapshot) return full("snapshot_missing");
-  // The active index is in another database (the server's RAG_VECTOR_STORE changed): nothing can be copied from it.
-  if (input.vectorStore !== undefined && (snapshot.vectorStore ?? "chroma") !== input.vectorStore) return full("vector_store_changed");
+  // The active index is in another database (the server's RAG_VECTOR_STORE changed): it can be copied from only
+  // while the server still reads that database (a switch with RAG_VECTOR_STORE_PREVIOUS); otherwise nothing can.
+  const snapshotStore = snapshot.vectorStore ?? "chroma";
+  if (input.vectorStore !== undefined && snapshotStore !== input.vectorStore && snapshotStore !== input.activeIndexVectorStore) {
+    return full("vector_store_changed");
+  }
   if (snapshot.formatVersion !== (input.formatVersion ?? INDEX_FORMAT_VERSION)) return full("format_version_changed");
   const snapshotOcr = snapshot.ocr === true;
   const snapshotLanguages = snapshotOcr ? normalizeStoredOcrLanguages(snapshot.ocrLanguages) : null;

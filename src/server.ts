@@ -5,7 +5,8 @@ import { isAdminUserStore } from "./admin/users.js";
 import type { CollectionRegistry } from "./collections/types.js";
 import { createSqliteCollectionRegistry } from "./collections/sqliteRegistry.js";
 import { createIndexJobRunner, type IndexJobRunner } from "./indexing/jobRunner.js";
-import { vectorStoreAdapterFor } from "./vectorStores/index.js";
+import { previousVectorStoreAdapterFor, vectorStoreAdapterFor } from "./vectorStores/index.js";
+import { withPreviousVectorStore } from "./vectorStores/switching.js";
 import type { VectorStoreAdapter } from "./vectorStores/types.js";
 import { createFolderScanCycle } from "./indexing/folderScan.js";
 import { cleanupRetiredPhysicalCollections, sweepOrphanKeywordTables } from "./indexing/cleanup.js";
@@ -218,7 +219,11 @@ export async function startServer(input: {
   staleJobCheckIntervalMs?: number;
 } = {}) {
   const runtimeConfig = input.runtimeConfig ?? config;
-  const registry = input.registry ?? createSqliteCollectionRegistry({ dbPath: runtimeConfig.registryPath, vectorStore: runtimeConfig.vectorStore });
+  const registry = input.registry ?? createSqliteCollectionRegistry({
+    dbPath: runtimeConfig.registryPath,
+    vectorStore: runtimeConfig.vectorStore,
+    previousVectorStore: runtimeConfig.previousVectorStore,
+  });
   const keywordIndex = input.keywordIndex
     ?? (input.registry ? undefined : new SqliteKeywordIndex(keywordIndexPath(runtimeConfig.registryPath)));
   const log = input.log ?? console;
@@ -226,8 +231,13 @@ export async function startServer(input: {
   await loadStoredSettings(registry, runtimeConfig, (message) => log.log(message));
   const rawLogEvent = input.logEvent ?? createConsoleLogSink();
   const logEvent = createPersistentOperationalLogSink(rawLogEvent, registry);
-  // One vector store adapter for the whole server (jobs, cleanup, the HTTP app): the database RAG_VECTOR_STORE names.
-  const vectorStoreAdapter = vectorStoreAdapterFor(runtimeConfig);
+  // One vector store adapter for the whole server (jobs, cleanup, the HTTP app): the database RAG_VECTOR_STORE names,
+  // and while a switch is under way (RAG_VECTOR_STORE_PREVIOUS) the previous one for the indexes still there.
+  const vectorStoreAdapter = await withPreviousVectorStore({
+    current: vectorStoreAdapterFor(runtimeConfig),
+    previous: previousVectorStoreAdapterFor(runtimeConfig),
+    registry,
+  });
   const jobRunner = input.jobRunner ?? createIndexJobRunner({
     registry,
     runtimeConfig,

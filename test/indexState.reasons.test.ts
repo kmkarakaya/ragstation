@@ -108,4 +108,47 @@ describe("indexState.reasons", () => {
     );
     assert.equal(inactive.status, "synced");
   });
+
+  describe("during a switch to another vector database", () => {
+    const moving = { ...collection, vectorStore: "pgvector" };
+
+    it("says searches read the previous database until the collection is re-indexed", () => {
+      const state = buildCollectionIndexState(moving, snapshot({ vectorStore: "chroma" }), 2, "chroma");
+      assert.equal(state.status, "reindex_required");
+      assert.deepEqual(state.reasons, ["settings_changed"]);
+      assert.deepEqual(state.changedFields, ["vectorStore"]);
+      assert.equal(state.readsPreviousVectorStore, true);
+      assert.match(state.note, /switching to another vector database \(pgvector\)/);
+      assert.match(state.note, /searches read its current index in the previous one \(chroma\)/);
+      assert.doesNotMatch(state.note, /searches use the current index/);
+    });
+
+    it("keeps the switch note when other reasons come first or with it", () => {
+      const state = buildCollectionIndexState(
+        { ...moving, chunkSize: 800, documentsChanged: true },
+        snapshot({ vectorStore: "chroma", formatVersion: 1 }),
+        2,
+        "chroma",
+      );
+      assert.deepEqual(state.reasons, ["settings_changed", "documents_changed", "reading_improved"]);
+      assert.equal(state.readsPreviousVectorStore, true);
+      assert.match(state.note, /previous one \(chroma\)/);
+    });
+
+    it("gives the usual note to a collection that has already moved", () => {
+      const state = buildCollectionIndexState(
+        { ...moving, chunkSize: 800 },
+        snapshot({ vectorStore: "pgvector" }),
+        2,
+        "chroma",
+      );
+      assert.equal(state.readsPreviousVectorStore, false);
+      assert.match(state.note, /searches use the current index/);
+    });
+
+    it("leaves readsPreviousVectorStore out when no switch is under way", () => {
+      const state = buildCollectionIndexState(collection, snapshot(), 2);
+      assert.equal("readsPreviousVectorStore" in state, false);
+    });
+  });
 });

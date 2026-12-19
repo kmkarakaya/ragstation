@@ -203,6 +203,15 @@ export function getCollectionCardStatusPresentation(status, indexState = null) {
         };
     }
 
+    // A server switching vector databases still searches this collection in the previous one (the API says so).
+    if (normalizedIndexState?.readsPreviousVectorStore === true) {
+        return {
+            label: "In previous vector store",
+            note: normalizedIndexState.note || "Searchable in the previous vector database; re-index to move it to the new one.",
+            tone: "info",
+        };
+    }
+
     if (normalizedIndexState?.reindexRequired) {
         return {
             label: "Re-index needed",

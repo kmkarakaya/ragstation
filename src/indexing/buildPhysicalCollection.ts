@@ -5,6 +5,7 @@ import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHo
 import { distanceMetricOf } from "../vectorStores/chroma.js";
 import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import type { IndexReader, StoredChunk, VectorStoreAdapter } from "../vectorStores/types.js";
+import { activeIndexVectorStoreOf } from "../vectorStores/switching.js";
 import { assertCollectionReadable, createVectorStore } from "../rag.js";
 import type {
   CreateIndexJobEventInput,
@@ -283,6 +284,8 @@ export async function buildPhysicalCollection(input: {
       activeSnapshot: collection.indexState?.activeSnapshot,
       target: input.embeddingTarget ?? { ...embeddingTarget, serviceId: collection.embeddingServiceId ?? null },
       ...indexSettings,
+      // During a switch the active index may still be in the previous database: copied from there.
+      activeIndexVectorStore: activeIndexVectorStoreOf(adapter, collection.activePhysicalCollection),
     });
     let activeIndex: IndexReader | null = null;
     let reusableFiles = new Map<string, ReusableFile>();

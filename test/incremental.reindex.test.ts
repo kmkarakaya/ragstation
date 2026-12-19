@@ -85,6 +85,18 @@ describe("decideIndexMode", () => {
     }
   });
 
+  it("copies from the previous database while the server still reads it (a switch)", () => {
+    assert.deepEqual(
+      decideIndexMode({ ...same, vectorStore: "pgvector", activeIndexVectorStore: "chroma" }),
+      { mode: "incremental", fullReason: null },
+    );
+    // The active index is in neither the database written to nor the one read during the switch.
+    assert.deepEqual(
+      decideIndexMode({ ...same, activeSnapshot: { ...snapshot, vectorStore: "qdrant" }, vectorStore: "pgvector", activeIndexVectorStore: "chroma" }),
+      { mode: "full", fullReason: "vector_store_changed" },
+    );
+  });
+
   it("copies from an index in the same database; a snapshot without one is chroma", () => {
     assert.equal(decideIndexMode({ ...same, vectorStore: "chroma" }).mode, "incremental");
     assert.equal(decideIndexMode({ ...same, activeSnapshot: { ...snapshot, vectorStore: "pgvector" }, vectorStore: "pgvector" }).mode, "incremental");
