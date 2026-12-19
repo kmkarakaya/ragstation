@@ -900,6 +900,25 @@
                     </div>
                 </section>
 
+                <!-- MCP setup: the server's two agent-neutral samples (connection details, setup prompt). Their titles,
+                     descriptions and text come from .../snippets; the panel holds none of their words. -->
+                <section id="useMcpConnectionSection" class="hidden space-y-3">
+                    <h4 id="useMcpConnectionTitle" class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP connection details</h4>
+                    <p id="useMcpConnectionDescription" class="text-xs text-slate-600"></p>
+                    <pre id="useMcpConnectionBlock" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
+                    <button type="button" id="btnUseMcpConnectionCopy" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Copy details</button>
+                </section>
+
+                <section id="useMcpPromptSection" class="hidden space-y-3">
+                    <h4 id="useMcpPromptTitle" class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP setup prompt</h4>
+                    <p id="useMcpPromptDescription" class="text-xs text-slate-600"></p>
+                    <pre id="useMcpPromptBlock" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" id="btnUseMcpPromptCopy" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Copy prompt</button>
+                        <p class="text-xs text-slate-500">Paste it into your coding assistant of choice; it writes its own settings.</p>
+                    </div>
+                </section>
+
                 <!-- MCP test: the panel is an MCP client of POST /v1/rag/mcp with one of the collection's keys (admins only, like the keys). -->
                 <section id="useMcpSection" class="hidden space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP test</h4>

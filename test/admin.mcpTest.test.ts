@@ -55,6 +55,32 @@ describe("admin panel MCP test", () => {
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
+  it("shows the server's MCP connection details and setup prompt above the MCP test, with no text of its own", async () => {
+    const [html, setup, useInApp] = await Promise.all([
+      readAdminFile("index.html"),
+      readAdminFile("js/views/mcpSetup.js"),
+      readAdminFile("js/views/useInApp.js"),
+    ]);
+    const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
+    for (const id of ["useMcpConnectionSection", "useMcpConnectionTitle", "useMcpConnectionDescription", "useMcpConnectionBlock",
+      "btnUseMcpConnectionCopy", "useMcpPromptSection", "useMcpPromptTitle", "useMcpPromptDescription", "useMcpPromptBlock", "btnUseMcpPromptCopy"]) {
+      assert.ok(tab.includes(`id="${id}"`), `${id} is in the Use in your app tab`);
+    }
+    // The order the setup follows: the details, then the prompt to paste, then the test of the connection.
+    const at = (needle: string) => tab.indexOf(needle);
+    assert.ok(at('id="useMcpConnectionSection"') < at('id="useMcpPromptSection"') && at('id="useMcpPromptSection"') < at('id="useMcpSection"'),
+      "connection details, then the setup prompt, then the MCP test");
+    for (const id of ["useMcpConnectionSection", "useMcpPromptSection"]) {
+      assert.ok(tab.includes(`id="${id}" class="hidden`), `${id} is hidden until its sample has arrived`);
+    }
+    // Everything is the server's: the ids of the two samples, their title, description and text, and nothing else.
+    assert.ok(setup.includes('{ id: "mcp-connection"') && setup.includes('{ id: "mcp-setup-prompt"'), "the two samples of the snippets answer");
+    assert.ok(setup.includes("elements[place.title].textContent = sample.title"), "the heading is the sample's title");
+    assert.ok(setup.includes("elements[place.block].textContent = sample.code"), "the text is set as text, never as HTML");
+    assert.ok(useInApp.includes("renderMcpSetup(canManageKeys())"), "shown with the fresh snippets, only to those who manage keys");
+    assert.doesNotMatch(setup, /claude|cursor|\bvs ?code\b|Bearer|rsk_|\/v1\/rag\/mcp|Streamable HTTP/i, "no assistant, no key and no address of its own");
+  });
+
   it("is an admin-only section of the Use in your app tab that calls the public MCP endpoint with the chosen key", async () => {
     const [html, view, useInApp] = await Promise.all([
       readAdminFile("index.html"),
