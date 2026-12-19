@@ -14,7 +14,7 @@ The API itself is described elsewhere. This guide links to it instead of repeati
 If you only want to put one collection into a web page or an app, skip the coding agent. Open the collection in the admin panel and choose **Use in your app**. The tab does two things:
 
 1. It creates an **access key** (`rsk_...`) for the collection. You name it, list the websites whose pages may use it, and set its requests per minute.
-2. It gives you ready-made code with the server address, the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python, and the setup of an AI assistant (MCP).
+2. It gives you ready-made code with the server address, the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python. The same tab has the [MCP](./user_api_endpoints.md#mcp-server-post-v1ragmcp) setup for an AI assistant: the server's connection details, and a setup prompt to paste into any assistant.
 
 You choose what the app shows: written answers (needs a chat LLM) or only the matching passages. The same code comes from `GET /v1/admin/collections/:collectionId/snippets`. Details: [project README](../README.md#put-a-collection-into-an-app-or-a-website) and [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
@@ -22,27 +22,10 @@ Use a coding agent when you need more than that: your own UI, your own LLM on to
 
 ## An AI assistant instead of an app (MCP)
 
-If you want an AI assistant (Claude Code, Cursor, VS Code and others) to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). That tab also gives the two samples below filled in with the server's address, a server name and the key: **Claude Code (MCP)** and **MCP settings (.mcp.json)**. Claude Code:
-
-```bash
-claude mcp add --transport http handbook http://localhost:3010/v1/rag/mcp --header "Authorization: Bearer rsk_..."
-```
-
-Or a project's `.mcp.json` (Cursor and VS Code take the same address and header in their own MCP settings):
-
-```json
-{
-  "mcpServers": {
-    "handbook": {
-      "type": "http",
-      "url": "http://localhost:3010/v1/rag/mcp",
-      "headers": { "Authorization": "Bearer rsk_..." }
-    }
-  }
-}
-```
+If you want an AI assistant to answer from the documents, you need no app: the assistant searches the collection itself through RAGStation's [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp), with a collection access key (created in **Use in your app**). No assistant is named or favoured here, because they do not keep their MCP settings alike: the tab gives you the server's **connection details** (name, address, transport, header, tools) and a **setup prompt**, and you paste the prompt into the assistant you use. It writes its own settings in its own format, is told not to put the key into a file that gets committed, connects, calls `ragstation_list_collections` to show the connection works, and tells you if it must be reloaded or restarted first.
 
 - A key reads one collection, so give each collection its own entry with its own name.
+- The prompt carries the key to the assistant's model, and so does every passage it reads later.
 - Use an address the assistant's computer reaches: `localhost` works only on the server's own computer.
 - An assistant that runs only local (stdio) servers, or that signs in only with OAuth, cannot use it directly.
 - The coding agent of the next sections can use it too: with the server in its settings it looks things up in the collection while it writes the app.
