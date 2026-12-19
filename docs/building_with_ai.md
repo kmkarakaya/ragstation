@@ -32,6 +32,19 @@ If you want an AI assistant to answer from the documents, you need no app: the a
 
 **Stored text reaches the assistant.** A passage is document text, and the collection's name and description are text an admin typed. Anyone who can upload a document to the collection can therefore put text in front of the assistant's model (a *prompt injection*). The server's instructions frame that text, but cannot stop a model from following it: give an assistant that runs tools without asking a key only for collections whose documents you trust.
 
+### Who does what
+
+MCP is a two-person setup. The **admin** decides what is searched and hands it over:
+
+- Give the collection a name and a description that say what it holds — they are the texts the assistant reads to pick the right server ([Several collections](#several-collections)).
+- Create one access key per person or team that will search it, with a requests-per-minute limit that fits it. Every search is one audit row under that key's name, the limit is shared by everyone who uses the key, and deleting the key stops it at once — for that person, without touching the others ([what a key can do](./user_api_endpoints.md#access-keys-websites-and-cors), the routes in [admin_api_endpoints.md](./admin_api_endpoints.md#using-a-collection-from-apps-and-websites)).
+- Test the connection before handing it over, with the tab's **MCP test** ([README](../README.md#connect-an-ai-assistant-mcp)).
+- Hand over the setup prompt — or the connection details, for a setup by hand — to the person who will use it, with a key of their own when the prompt carries the placeholder.
+
+The **end user** — the person who drives the assistant — pastes the prompt into the assistant they work in. The assistant adds the server next to the ones already configured, connects and calls `ragstation_list_collections` to show it works; if the prompt carries the placeholder key it stops and asks for the real one, and it never looks for a key anywhere else. Then the user asks their questions: the assistant searches the collection and answers from the passages, citing each one's file and location, and says so when the documents do not cover the question. The key stays out of anything committed, like any credential.
+
+**The chat widget serves the people a website or an app serves.** MCP sets up one person's assistant, one collection at a time, on the computer that person works in. The visitors of a website or the users of an app need no setup and no assistant: the admin pastes the [chat widget](#the-fastest-path-no-agent-needed) once, and every visitor gets a box. The same collection can serve both; an MCP search is an audit row that says so (`details.transport: "mcp"`), so the log tells the two apart ([MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp)).
+
 ### Several collections
 
 One key opens one collection, and that is on purpose: the key's scope is what protects the collection, and the MCP server takes nothing but a key, so one server entry can only reach one collection. To search several collections, connect each one as its own MCP server: every collection gets its own access key and its own server entry, all at the same address (`/v1/rag/mcp`). The setup prompt adds the new server next to the ones already configured and leaves those as they are.
