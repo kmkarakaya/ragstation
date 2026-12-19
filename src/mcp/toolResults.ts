@@ -1,10 +1,13 @@
+import { createHash } from "node:crypto";
+import type { Document } from "@langchain/core/documents";
 import type { RagCollection } from "../collections/types.js";
 import type { ResolvedConfig } from "../config.js";
 import { collectionFolder, type CollectionFile } from "../documents/collectionFiles.js";
 import { auditErrorMessage, buildErrorReply } from "../http/errors.js";
 import type { RequestContext } from "../http/requestContext.js";
+import { joinOverlapping } from "../neighbours.js";
 import { publicSourcePath } from "../paths.js";
-import { describeSourceLocation, type ContextPassage, type RagSource, type RetrievalResult, type SourceLocation } from "../rag.js";
+import { describeSourceLocation, sourceLocation, type ContextPassage, type RagSource, type RetrievalResult, type SourceLocation } from "../rag.js";
 
 /**
  * What the MCP tools give a language model: the collection search of /v1/rag in a shape made for reading, not for
@@ -35,6 +38,12 @@ export type McpPassage = {
   file: string | null;
   /** Where it is in the file, for citing it ("page 3", "sheet Offices, rows 2-21"); absent when the format has none. */
   location?: string;
+  /**
+   * The identifier the read-around tool reads this passage's file around with, when the index can locate the
+   * passage (a chunk index): opaque to the model, bound to the passage's text (see passageIdFor). Absent for a
+   * passage without a chunk index, which the index cannot position, so nothing can be read around it.
+   */
+  passageId?: string;
   content: string;
   /** Distance from the question (lower is closer); with neighbouring passages, the closest passage found inside. */
   distanceScore?: number;
@@ -180,6 +189,8 @@ function passageFrom(input: {
   sourcePath: string | undefined;
   location: SourceLocation;
   content: string;
+  /** The passage's chunk range when the index can locate it; it anchors the passageId (computed from the full content). */
+  chunk?: { start: number; end: number };
   distanceScore?: number;
   rerankScore?: number;
   ocr?: boolean;
@@ -192,6 +203,7 @@ function passageFrom(input: {
   return {
     file: fileName(input.sourcePath, prefixes),
     ...(location ? { location } : {}),
+    ...(input.chunk ? { passageId: passageIdFor(input.chunk.start, input.chunk.end, input.content) } : {}),
     content: input.content,
     ...(distanceScore !== undefined ? { distanceScore } : {}),
     ...(rerankScore !== undefined ? { rerankScore } : {}),
@@ -238,6 +250,10 @@ export function searchResultForModel(input: {
         sourcePath: passage.sourcePath,
         location: passage,
         content: passage.content,
+        // A context passage always carries its chunk range when the index can locate it (one per side is equal).
+        chunk: passage.chunkStart !== undefined && passage.chunkEnd !== undefined
+          ? { start: passage.chunkStart, end: passage.chunkEnd }
+          : undefined,
         distanceScore: best?.distanceScore,
         rerankScore: best?.rerankScore,
         ocr: passage.ocr,
@@ -248,6 +264,7 @@ export function searchResultForModel(input: {
       sourcePath: source.sourcePath,
       location: source,
       content: source.content,
+      chunk: source.chunkIndex !== undefined ? { start: source.chunkIndex, end: source.chunkIndex } : undefined,
       distanceScore: source.distanceScore,
       rerankScore: source.rerankScore,
       ocr: source.ocr,
@@ -296,6 +313,173 @@ export function searchResultForModel(input: {
   return shown;
 }
 
+/** The fingerprint of a passageId: the first characters of the SHA-256 of the passage's text, in hex. */
+const PASSAGE_HASH_CHARS = 16;
+
+function passageHash(content: string): string {
+  return createHash("sha256").update(content).digest("hex").slice(0, PASSAGE_HASH_CHARS);
+}
+
+/**
+ * A passage's id for the read-around tool: base64url of a short JSON (the chunk range `s`..`e` and the fingerprint
+ * `h`), opaque to the model and deterministic. The server is stateless — one server object per HTTP request,
+ * nothing kept between requests — so the id carries what it needs: a chunk index alone is not safe across re-indexes
+ * or files, and there is nowhere to store a mapping. The fingerprint binds the passage's own text, so the read
+ * verifies the passage is still the one the search returned: a re-index that changed the chunks, an id from another
+ * collection, or one that was never issued all fail the check and answer PASSAGE_NOT_FOUND. A model cannot forge an
+ * id for a chunk whose text it has not seen: the fingerprint is a hash of that text, and only the server issues ids
+ * (a model can rebuild one for a passage a search already returned, which it may read around anyway).
+ */
+export function passageIdFor(start: number, end: number, content: string): string {
+  return Buffer.from(JSON.stringify({ s: start, e: end, h: passageHash(content) })).toString("base64url");
+}
+
+/** The id's parts, or null when the id is damaged or was not issued by a search of this server. */
+export function parsePassageId(id: string): { start: number; end: number; hash: string } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const { s, e, h } = parsed as Record<string, unknown>;
+  if (!Number.isInteger(s) || !Number.isInteger(e)) return null;
+  if ((s as number) < 0 || (e as number) < (s as number)) return null;
+  if (typeof h !== "string" || !/^[0-9a-f]{16}$/.test(h)) return null;
+  return { start: s as number, end: e as number, hash: h };
+}
+
+/** How many chunks the read-around tool returns at most on each side; the text budget bounds the result as well. */
+export const MAX_READ_AROUND_CHUNKS = 10;
+
+/** One passage around the anchor, as the read-around tool returns it: every one is in the anchor's file, which the result names once. */
+export type McpNeighbourPassage = {
+  /** Where it is in the file, ready to cite; absent when the format has none. */
+  location?: string;
+  content: string;
+  ocr?: boolean;
+  ocrConfidence?: number;
+};
+
+export type McpReadAroundResult = {
+  collectionId: string;
+  /** The file the anchor passage is in, as the collection's document list and the search results name it. */
+  file: string;
+  /** The passages before the anchor, in file order: the one just before it is last. */
+  before: McpNeighbourPassage[];
+  /** The passages after the anchor, in file order: the one just after it is first. */
+  after: McpNeighbourPassage[];
+  /** Only when passages were left out for the text budget (MAX_RESULT_TEXT_CHARS), counted per side. */
+  omittedBefore?: number;
+  omittedAfter?: number;
+  /** A factual sentence when passages were left out, or none were found on either side. */
+  note?: string;
+};
+
+/** A read's outcome: `ok: false` when the anchor did not verify — the id is unknown, stale or from elsewhere. */
+export type ReadAroundOutcome = { ok: true; result: McpReadAroundResult } | { ok: false };
+
+function neighbourPassage(doc: Document): McpNeighbourPassage {
+  const location = describeSourceLocation(sourceLocation(doc.metadata));
+  const ocrConfidence = doc.metadata.ocr === true ? round(doc.metadata.ocrConfidence as number | undefined, 0) : undefined;
+  return {
+    ...(location ? { location } : {}),
+    content: doc.pageContent,
+    ...(doc.metadata.ocr === true ? { ocr: true } : {}),
+    ...(ocrConfidence !== undefined ? { ocrConfidence } : {}),
+  };
+}
+
+/**
+ * The read-around result for a model, from what the vector store returned for the range around the anchor
+ * (`chunksByIndexes` over `start - before` .. `end + after`). The anchor verifies first: every chunk of its range
+ * must be there, one file must hold them all, and joining their texts the way the search merges them
+ * (`joinOverlapping`) must hash to the id's fingerprint — anything else is `{ ok: false }` (PASSAGE_NOT_FOUND),
+ * never a wrong file's text. The neighbours are then the chunks of the same file on each side, nearest first for
+ * the text budget and in file order in the result; a passage that does not fit is left out whole and counted, as
+ * the search leaves its passages out (never cut). A side without chunks is the file's start or end, not an error.
+ */
+export function readAroundForModel(input: {
+  collection: Pick<RagCollection, "id" | "displayName" | "sourceFolder">;
+  runtimeConfig: Pick<ResolvedConfig, "uploadsDir" | "projectRoot" | "sourceFoldersDir">;
+  /** The passage's id parts (parsePassageId): the chunk range and the fingerprint of its text. */
+  passage: { start: number; end: number; hash: string };
+  chunks: readonly Document[];
+  before: number;
+  after: number;
+  maxTextChars?: number;
+}): ReadAroundOutcome {
+  const byIndex = new Map<number, Document>();
+  for (const doc of input.chunks) {
+    if (typeof doc.metadata.chunkIndex === "number") byIndex.set(doc.metadata.chunkIndex, doc);
+  }
+
+  const anchor: Document[] = [];
+  let sourcePath: string | undefined;
+  for (let index = input.passage.start; index <= input.passage.end; index += 1) {
+    const doc = byIndex.get(index);
+    const path = doc?.metadata.sourcePath;
+    if (!doc || typeof path !== "string" || path.length === 0) return { ok: false };
+    if (sourcePath === undefined) sourcePath = path;
+    else if (path !== sourcePath) return { ok: false };
+    anchor.push(doc);
+  }
+  if (sourcePath === undefined) return { ok: false };
+  let joined = anchor[0]!.pageContent;
+  for (const doc of anchor.slice(1)) joined = joinOverlapping(joined, doc.pageContent);
+  if (passageHash(joined) !== input.passage.hash) return { ok: false };
+
+  // The neighbours of the anchor's file only, nearest first (the budget spends it on what is closest).
+  const beforeNearest: Document[] = [];
+  for (let distance = 1; distance <= input.before; distance += 1) {
+    const index = input.passage.start - distance;
+    const doc = index >= 0 ? byIndex.get(index) : undefined;
+    if (doc && doc.metadata.sourcePath === sourcePath) beforeNearest.push(doc);
+  }
+  const afterNearest: Document[] = [];
+  for (let distance = 1; distance <= input.after; distance += 1) {
+    const index = input.passage.end + distance;
+    const doc = byIndex.get(index);
+    if (doc && doc.metadata.sourcePath === sourcePath) afterNearest.push(doc);
+  }
+
+  const budget = input.maxTextChars ?? MAX_RESULT_TEXT_CHARS;
+  let used = 0;
+  const take = (nearest: Document[]): { kept: Document[]; omitted: number } => {
+    const kept: Document[] = [];
+    for (const doc of nearest) {
+      if (used + doc.pageContent.length > budget) break;
+      kept.push(doc);
+      used += doc.pageContent.length;
+    }
+    return { kept, omitted: nearest.length - kept.length };
+  };
+  const before = take(beforeNearest);
+  const after = take(afterNearest);
+
+  const notes: string[] = [];
+  if (before.omitted > 0) notes.push(`${before.omitted} more passage${before.omitted === 1 ? " was" : "s were"} left out before it to keep the result small.`);
+  if (after.omitted > 0) notes.push(`${after.omitted} more passage${after.omitted === 1 ? " was" : "s were"} left out after it to keep the result small.`);
+  if (beforeNearest.length === 0 && afterNearest.length === 0) {
+    notes.push("No passage was found before or after it in the file; the passage may sit at the file's start or end.");
+  }
+
+  return {
+    ok: true,
+    result: {
+      collectionId: input.collection.id,
+      file: fileName(sourcePath, collectionFilePrefixes(input.collection, input.runtimeConfig))!,
+      // The before side was collected nearest first; in the result both sides read in file order.
+      before: before.kept.slice().reverse().map(neighbourPassage),
+      after: after.kept.map(neighbourPassage),
+      ...(before.omitted > 0 ? { omittedBefore: before.omitted } : {}),
+      ...(after.omitted > 0 ? { omittedAfter: after.omitted } : {}),
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+    },
+  };
+}
+
 /**
  * What a model is told for each error code of a search: our own fixed sentence, never the error's message. The
  * messages of the REST API are written for the collection's owner and may name the embedding service, its address,
@@ -308,6 +492,7 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   COLLECTION_NOT_READY: "The collection has no index yet, so it cannot be searched. Its owner must add documents and index it.",
   COLLECTION_INDEXING: "The collection is being indexed for the first time and cannot be searched yet.",
   COLLECTION_STORAGE_INCONSISTENT: "The collection's index cannot be read right now.",
+  PASSAGE_NOT_FOUND: "That passage is not in the collection's index: it may have been re-indexed since the search, or the id is not one this collection's search returned. Search again and use the id the search gives now.",
   MODEL_BACKPRESSURE: "The server is busy.",
   EMBEDDING_PROVIDER_NOT_CONFIGURED: "The collection's embedding service is not set up, so it cannot be searched. Its owner must fix that.",
   EMBEDDING_PROVIDER_UNREACHABLE: "The collection's embedding service cannot be reached right now.",

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import type { RagCollection } from "../src/collections/types.js";
 import type { CollectionFile } from "../src/documents/collectionFiles.js";
 import { HttpError } from "../src/http/errors.js";
-import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, quotedAdminText, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
+import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, passageIdFor, quotedAdminText, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
 import { RagQueryError, type RetrievalResult } from "../src/rag.js";
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
@@ -67,7 +67,8 @@ describe("searchResultForModel", () => {
       k: 4,
       passages: [
         { file: "sheets/offices.xlsx", location: "sheet Offices, rows 2-21", content: "Row text", distanceScore: 0.123, rerankScore: 0.988 },
-        { file: "deck.pptx", location: "slide 7", content: "Slide text", distanceScore: 0.5, ocr: true, ocrConfidence: 61 },
+        // Only the passage the index can locate (a chunk index) carries a passageId.
+        { file: "deck.pptx", location: "slide 7", passageId: passageIdFor(3, 3, "Slide text"), content: "Slide text", distanceScore: 0.5, ocr: true, ocrConfidence: 61 },
         { file: "data/collections/other/x.md", content: "Elsewhere", distanceScore: 0.55 },
         { file: null, content: "No location", distanceScore: 0.6 },
       ],
@@ -122,9 +123,10 @@ describe("searchResultForModel", () => {
       ],
     };
     assert.deepEqual(searchResultForModel({ collection, k: 4, result, runtimeConfig }).passages, [
-      { file: "a.md", location: "section Leave", content: "a b c d", distanceScore: 0.2, rerankScore: 0.9 },
-      { file: "b.pdf", location: "pages 1-2", content: "w x z", distanceScore: 0.5, ocr: true },
-      { file: "other.md", content: "y", distanceScore: 0.01 },
+      // A context passage is located by its chunk range, so it carries a passageId too; one without numbers has none.
+      { file: "a.md", location: "section Leave", passageId: passageIdFor(4, 7, "a b c d"), content: "a b c d", distanceScore: 0.2, rerankScore: 0.9 },
+      { file: "b.pdf", location: "pages 1-2", passageId: passageIdFor(0, 2, "w x z"), content: "w x z", distanceScore: 0.5, ocr: true },
+      { file: "other.md", passageId: passageIdFor(5, 5, "y"), content: "y", distanceScore: 0.01 },
       { file: "other.md", content: "y and more", distanceScore: 0.01 },
     ]);
   });

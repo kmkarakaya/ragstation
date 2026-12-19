@@ -14,11 +14,12 @@ import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { serverInstructions } from "../src/mcp/server.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
+import { passageIdFor } from "../src/mcp/toolResults.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
 import type { RetrievalResult, retrieveSources } from "../src/rag.js";
 import { RagQueryError } from "../src/rag.js";
 import { appVersion } from "../src/version.js";
-import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
+import { fakeVectorStoreAdapter, type FakeChunk } from "./helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import { waitFor } from "./helpers/waitFor.js";
 
@@ -35,6 +36,7 @@ const LEGACY = "2025-11-25";
 const SEARCH = MCP_TOOL_NAMES.search;
 const LIST = MCP_TOOL_NAMES.list;
 const DOCUMENTS = MCP_TOOL_NAMES.documents;
+const READ_AROUND = MCP_TOOL_NAMES.readAround;
 
 const builtinCollection = (displayName: string, description?: string) => ({
   displayName,
@@ -180,7 +182,7 @@ describe("the MCP endpoint", () => {
 
     const listed = await legacy("tools/list", {}, bearer, 2);
     const tools = listed.message.result.tools;
-    assert.deepEqual(tools.map((tool: any) => tool.name), [LIST, DOCUMENTS, SEARCH]);
+    assert.deepEqual(tools.map((tool: any) => tool.name), [LIST, DOCUMENTS, SEARCH, READ_AROUND]);
     for (const tool of tools) {
       assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
       assert.equal(tool.inputSchema.additionalProperties, false);
@@ -202,10 +204,10 @@ describe("the MCP endpoint", () => {
       collectionId: own.id,
       collectionDisplayName: "Handbook",
       k: 5,
-      // Files as the collection's document list names them; locations to cite.
+      // Files as the collection's document list names them; locations to cite; passageIds the read-around tool takes.
       passages: [
-        { file: "handbook.pdf", location: "page 3", content: "Employees get 30 days of leave.", distanceScore: 0.212 },
-        { file: "policies/leave.md", location: "section Planning", content: "Leave is planned with the team lead.", distanceScore: 0.4 },
+        { file: "handbook.pdf", location: "page 3", passageId: passageIdFor(4, 4, "Employees get 30 days of leave."), content: "Employees get 30 days of leave.", distanceScore: 0.212 },
+        { file: "policies/leave.md", location: "section Planning", passageId: passageIdFor(1, 1, "Leave is planned with the team lead."), content: "Leave is planned with the team lead.", distanceScore: 0.4 },
       ],
     });
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, "the same JSON as text");
@@ -231,7 +233,7 @@ describe("the MCP endpoint", () => {
     assert.equal(discover.message.result.cacheScope, "private", "the answer depends on the key");
 
     const listed = await modern("tools/list", {}, bearer, 2);
-    assert.deepEqual(listed.message.result.tools.map((tool: any) => tool.name), [LIST, DOCUMENTS, SEARCH]);
+    assert.deepEqual(listed.message.result.tools.map((tool: any) => tool.name), [LIST, DOCUMENTS, SEARCH, READ_AROUND]);
 
     const called = await modern("tools/call", { name: SEARCH, arguments: { question: "leave", k: 2 } }, bearer, 3);
     assert.equal(called.status, 200);
@@ -239,6 +241,50 @@ describe("the MCP endpoint", () => {
     assert.equal(called.message.result.structuredContent.k, 2);
     assert.equal(searches[0]!.options.k, 2);
     assert.equal(searches[0]!.options.collectionId, own.id);
+  });
+
+  it("reads the passages around a passage the search returned: a real call's request and answer", async () => {
+    // The chunks the vector store holds for the key's active index (phys_own): one file, three chunks. The array is
+    // filled after the collection exists (its id is in the source paths); the fake reads it at call time.
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg } = await start({}, store);
+    const { own, bearer } = await seed(reg);
+    const sourcePath = `data/collections/${own.id}/handbook.pdf`;
+    chunks.push(
+      { chunkIndex: 3, sourcePath, content: "The year before.", metadata: { pageNumber: 2 } },
+      { chunkIndex: 4, sourcePath, content: "Employees get 30 days of leave.", metadata: { pageNumber: 3 } },
+      { chunkIndex: 5, sourcePath, content: "The year after." },
+    );
+
+    // The assistant searches as any client does, and takes the passage's id from the result.
+    const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 2);
+    const passage = search.message.result.structuredContent.passages[0];
+    assert.ok(passage.passageId, "the search gives the passage's id");
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passage.passageId, before: 1, after: 1 } }, bearer, 3);
+    assert.equal(called.status, 200);
+    assert.equal(called.message.result.isError, undefined);
+    assert.deepEqual(called.message.result.structuredContent, {
+      collectionId: own.id,
+      file: "handbook.pdf",
+      before: [{ location: "page 2", content: "The year before." }],
+      after: [{ content: "The year after." }],
+    });
+    assert.deepEqual(JSON.parse(called.message.result.content[0].text), called.message.result.structuredContent, "the same JSON as text");
+
+    // One read of the active index for the whole range, and one audit row like a search's — but no question detail:
+    // the call has none (the passageId is not personal data the *Keep questions* setting covers).
+    assert.deepEqual(store.chunksByIndexesCalls, [{ collectionName: "phys_own", chunkIndexes: [3, 4, 5] }]);
+    const rows = searchRows();
+    assert.equal(rows.length, 2, "the search wrote its row, and the read its own");
+    const read = rows.find((row) => row.details?.tool === READ_AROUND);
+    assert.ok(read, "the read-around row is there");
+    assert.equal(read!.status, "succeeded");
+    assert.deepEqual({ ...read!.details }, {
+      method: "POST", path: "/v1/rag/mcp", statusCode: 200, transport: "mcp", tool: READ_AROUND, accessKeyName: "Assistant",
+    });
+    assert.equal(read!.details?.question, undefined);
   });
 
   it("lists only the key's own collection, with what it holds", async () => {

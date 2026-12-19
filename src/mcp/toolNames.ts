@@ -9,4 +9,5 @@ export const MCP_TOOL_NAMES = {
   list: "ragstation_list_collections",
   documents: "ragstation_list_documents",
   search: "ragstation_search",
+  readAround: "ragstation_read_around",
 } as const;
