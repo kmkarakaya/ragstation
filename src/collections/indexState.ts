@@ -129,6 +129,13 @@ export function buildCollectionIndexState(
 ): CollectionIndexState {
   const desiredSnapshot = buildCollectionIndexSnapshot(collection);
   const documentsChanged = collection.documentsChanged === true;
+  // Searches read the previous database while the active index is still there (the switch has not reached it).
+  const readsPreviousVectorStore = Boolean(
+    previousVectorStore
+    && collection.activePhysicalCollection
+    && activeSnapshot
+    && snapshotFieldValue(activeSnapshot, "vectorStore") === previousVectorStore,
+  );
   const state = (
     status: CollectionIndexState["status"],
     reasons: CollectionIndexReason[],
@@ -145,13 +152,6 @@ export function buildCollectionIndexState(
     note,
     ...(previousVectorStore ? { readsPreviousVectorStore } : {}),
   });
-  // Searches read the previous database while the active index is still there (the switch has not reached it).
-  const readsPreviousVectorStore = Boolean(
-    previousVectorStore
-    && collection.activePhysicalCollection
-    && activeSnapshot
-    && snapshotFieldValue(activeSnapshot, "vectorStore") === previousVectorStore,
-  );
 
   if (!collection.activePhysicalCollection) {
     return state("no_active_index", ["no_active_index"], [...INDEX_SNAPSHOT_FIELDS],
