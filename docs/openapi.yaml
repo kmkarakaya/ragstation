@@ -446,7 +446,8 @@ paths:
         a question, the same search as /retrieve with the collection's own settings, at most 20,000 characters
         of passage text; each passage the index can locate carries a `passageId`),
         `ragstation_read_around` (the passages before and after one of those, in the same file, by its
-        `passageId`, at most 10 per side within the same 20,000-character budget),
+        `passageId`, at most 10 per side within the same 20,000-character budget; an id wider than the widest
+        passage a search can issue is refused like an unknown one, and the index is not read for it),
         `ragstation_list_collections` (the key's collection: what it holds and whether it
         can be searched) and `ragstation_list_documents` (the collection's documents before searching: file
         names, sizes, last-modified dates and OCR need, sorted, at most 200 with the total counted). A
