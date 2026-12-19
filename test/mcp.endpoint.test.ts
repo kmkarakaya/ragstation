@@ -21,6 +21,7 @@ import type { RetrievalResult, retrieveSources } from "../src/rag.js";
 import { RagQueryError } from "../src/rag.js";
 import { appVersion } from "../src/version.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
+import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { fakeVectorStoreAdapter, type FakeChunk } from "./helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import { waitFor } from "./helpers/waitFor.js";
@@ -85,7 +86,7 @@ describe("the MCP endpoint", () => {
     retrieveOverride = undefined;
   });
 
-  async function start(overrides: Partial<ResolvedConfig> = {}, store = fakeVectorStoreAdapter({ count: 3 })) {
+  async function start(overrides: Partial<ResolvedConfig> = {}, store: VectorStoreAdapter = fakeVectorStoreAdapter({ count: 3 })) {
     registry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
     const runtimeConfig: ResolvedConfig = { ...config, chat: { ...config.chat }, ...overrides };
     const app = createApp({
