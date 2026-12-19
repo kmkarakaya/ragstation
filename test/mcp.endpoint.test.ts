@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Document } from "@langchain/core/documents";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -599,6 +599,64 @@ describe("the MCP endpoint", () => {
       const shown = called.message.result.structuredContent;
       assert.equal(shown.collectionId, draft.id);
       assert.deepEqual(shown.documents.map((entry: any) => entry.file), ["first-draft.md"]);
+    } finally {
+      rmSync(uploadsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists the documents of a folder collection, from its server folder and relative to it", async () => {
+    const uploadsDir = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-docs-"));
+    const foldersRoot = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-folders-"));
+    try {
+      const { registry: reg } = await start({ uploadsDir, sourceFoldersDir: foldersRoot });
+      const folder = await reg.createCollection(tenantA, { ...builtinCollection("HR"), sourceFolder: "hr/policies" });
+      const folderKey = await reg.createAccessKey(tenantA, folder.id, { name: "Assistant", allowedOrigins: [], maxRequestsPerMinute: 60 });
+      const sourceDir = path.join(foldersRoot, "hr", "policies");
+      mkdirSync(path.join(sourceDir, "team"), { recursive: true });
+      writeFileSync(path.join(sourceDir, "leave.md"), "x");
+      writeFileSync(path.join(sourceDir, "team", "roster.md"), "yy");
+      writeFileSync(path.join(sourceDir, "payroll.exe"), "zzz"); // unsupported: the indexer never reads it
+      // The collection's own upload folder stays out: a folder collection reads its server folder, never uploads.
+      const uploadFolder = path.join(uploadsDir, folder.id);
+      mkdirSync(uploadFolder, { recursive: true });
+      writeFileSync(path.join(uploadFolder, "stray.md"), "w");
+
+      const called = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, { authorization: `Bearer ${folderKey.key}` });
+      assert.equal(called.message.result.isError, undefined);
+      const shown = called.message.result.structuredContent;
+      assert.equal(shown.collectionId, folder.id);
+      assert.equal(shown.fileCount, 2, "only the files the indexer reads are counted");
+      assert.deepEqual(shown.documents.map((entry: any) => entry.file), ["leave.md", "team/roster.md"],
+        "sorted, relative to the server folder — as the search's file names are");
+      assert.ok(!called.message.result.content[0].text.includes(foldersRoot), "no absolute server path");
+      assert.ok(!called.message.result.content[0].text.includes("stray.md"), "the upload folder is not read");
+    } finally {
+      rmSync(uploadsDir, { recursive: true, force: true });
+      rmSync(foldersRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("passes what the registry knows about a file's OCR need through to the answer", async () => {
+    const uploadsDir = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-docs-"));
+    try {
+      const { registry: reg } = await start({ uploadsDir });
+      const { own, bearer } = await seed(reg);
+      const folder = path.join(uploadsDir, own.id);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "scan.png"), "a scanned page saved as a picture");
+      writeFileSync(path.join(folder, "notes.md"), "plain text");
+      // What an index job learned when it read the file, stored for the file as it was then.
+      const scan = statSync(path.join(folder, "scan.png"));
+      await reg.recordDocumentOcrNeeds({
+        tenantId: "tenant-a", collectionId: own.id,
+        files: [{ fileName: "scan.png", needed: true, reason: "image_file", sizeBytes: scan.size, modifiedAt: scan.mtime.toISOString() }],
+      });
+
+      const called = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer);
+      assert.equal(called.message.result.isError, undefined);
+      const shown = called.message.result.structuredContent;
+      assert.deepEqual(shown.documents.map((entry: any) => [entry.file, entry.ocrNeed]),
+        [["notes.md", null], ["scan.png", "image_file"]], "sorted by name; the known answer reaches the model, the unknown stays null");
     } finally {
       rmSync(uploadsDir, { recursive: true, force: true });
     }
