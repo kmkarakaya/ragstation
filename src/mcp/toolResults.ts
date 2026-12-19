@@ -504,10 +504,11 @@ export function readAroundForModel(input: {
 }
 
 /**
- * What a model is told for each error code of a search: our own fixed sentence, never the error's message. The
- * messages of the REST API are written for the collection's owner and may name the embedding service, its address,
- * a model or a physical collection; a tool result goes to an outside model, so it gets none of that. The request id
- * finds the full error in the audit log.
+ * What a model is told for each error code: our own fixed sentence, never the error's message. The messages of the
+ * REST API are written for the collection's owner and may name the embedding service, its address, a model or a
+ * physical collection; a tool result goes to an outside model, so it gets none of that. The request id finds the
+ * full error in the audit log. These are the search's sentences: a tool that is not a search but shares a code with
+ * it has its own in TOOL_ERROR_TEXT_BY_TOOL, so no sentence tells a tool it cannot do what it never does.
  */
 const TOOL_ERROR_TEXT: Record<string, string> = {
   COLLECTION_NOT_FOUND: "This access key cannot search that collection, or it does not exist.",
@@ -523,12 +524,36 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   EMBEDDING_DIMENSION_MISMATCH: "The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it.",
   INVALID_REQUEST_BODY: "The arguments of the call are not valid.",
 };
+
+/** What a tool is called in the error sentences: the fallback names it as failing, and its own sentences answer the codes it shares with the search. */
+type ToolSubject = "collection list" | "document list" | "search" | "passage read";
+
 /**
- * A failed tool call as a model reads it: the API's error code, a fixed sentence for it (see TOOL_ERROR_TEXT), when
- * to try again, and the request id. `subject` names what failed in the fallback sentence for a code without one of
- * its own ("search" by default; the list-documents tool says "document list").
+ * The sentences the tools that are not a search give the codes they share with the search, worded for their own
+ * action: the document list never answers that it cannot search, and the read never answers that the collection
+ * cannot be searched. Keyed by the subject in `ToolSubject`; a subject without an entry answers the shared codes
+ * with the search's sentences, and a code without one of its own falls to the fallback (which names the subject).
  */
-export function toolError(error: unknown, context: RequestContext, subject = "search"): {
+const TOOL_ERROR_TEXT_BY_TOOL: Partial<Record<ToolSubject, Record<string, string>>> = {
+  "document list": {
+    COLLECTION_NOT_FOUND: "This access key cannot list that collection's documents, or it does not exist.",
+  },
+  "passage read": {
+    COLLECTION_NOT_FOUND: "This access key cannot read that collection's passages, or it does not exist.",
+    COLLECTION_FORBIDDEN: "This access key cannot read that collection's passages, or it does not exist.",
+    COLLECTION_NOT_READY: "The collection has no index yet, so there are no passages to read around. Its owner must add documents and index it.",
+    COLLECTION_INDEXING: "The collection is being indexed for the first time and has no passages to read around yet.",
+  },
+};
+
+/**
+ * A failed tool call as a model reads it: the API's error code, a fixed sentence for it (the search's sentences in
+ * TOOL_ERROR_TEXT, the other tools' own in TOOL_ERROR_TEXT_BY_TOOL), when to try again, and the request id.
+ * `subject` says which tool failed: the fallback sentence for a code without a sentence of its own names it
+ * ("search" by default; the listing tools say "collection list" and "document list", the read "passage read"), and
+ * it picks the sentences the shared codes are answered with.
+ */
+export function toolError(error: unknown, context: RequestContext, subject: ToolSubject = "search"): {
   code: string;
   statusCode: number;
   text: string;
@@ -541,10 +566,11 @@ export function toolError(error: unknown, context: RequestContext, subject = "se
   const again = reply.statusCode === 503 || reply.statusCode === 429
     ? retryAfter ? ` Try again in ${retryAfter} seconds.` : " Try again later."
     : "";
+  const sentence = TOOL_ERROR_TEXT_BY_TOOL[subject]?.[code] ?? TOOL_ERROR_TEXT[code] ?? `The ${subject} failed on the server.`;
   return {
     code,
     statusCode: reply.statusCode,
-    text: `${code}: ${TOOL_ERROR_TEXT[code] ?? `The ${subject} failed on the server.`}${again} (request id ${context.requestId})`,
+    text: `${code}: ${sentence}${again} (request id ${context.requestId})`,
     auditMessage: auditErrorMessage(code, reply.body.message),
   };
 }

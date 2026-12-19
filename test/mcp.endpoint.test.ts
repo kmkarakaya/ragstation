@@ -654,6 +654,40 @@ describe("the MCP endpoint", () => {
     assert.match(busy.message.result.content[0].text, /^MODEL_BACKPRESSURE: The server is busy\. Try again in 7 seconds\. \(request id [^)]+\)$/);
   });
 
+  it("answers a failing collection list with its own failure, not the search's", async () => {
+    const { registry: reg } = await start();
+    const { bearer } = await seed(reg);
+    reg.listVisibleCollections = async () => { throw new Error("SQLITE_BUSY"); };
+
+    const called = await legacy("tools/call", { name: LIST, arguments: {} }, bearer);
+    assert.equal(called.message.result.isError, true);
+    assert.match(called.message.result.content[0].text, /^INTERNAL_ERROR: The collection list failed on the server\. \(request id [^)]+\)$/);
+  });
+
+  it("answers the documents list whose collection is gone in its own words, not the search's", async () => {
+    const { registry: reg } = await start();
+    const { bearer } = await seed(reg);
+    // The key's collection cannot be read (deleted after the key was made): the tool says what it could not do.
+    reg.getVisibleCollection = async () => null;
+
+    const called = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer);
+    assert.equal(called.message.result.isError, true);
+    assert.match(called.message.result.content[0].text, /^COLLECTION_NOT_FOUND: This access key cannot list that collection's documents, or it does not exist\. \(request id [^)]+\)$/);
+  });
+
+  it("answers a read around an unindexed collection in its own words, not the search's", async () => {
+    const { registry: reg } = await start();
+    const { own, bearer } = await seed(reg);
+    await reg.updateCollection(tenantA, own.id, { status: "failed", activePhysicalCollection: null });
+
+    // The collection check runs before the passage's id is even parsed: the collection answers first, in its own words.
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passageIdFor(4, 4, "Employees get 30 days of leave.") } }, bearer);
+    assert.equal(called.message.result.isError, true);
+    assert.match(called.message.result.content[0].text, /^COLLECTION_NOT_READY: The collection has no index yet, so there are no passages to read around\. Its owner must add documents and index it\. \(request id [^)]+\)$/);
+    const [row] = searchRows().filter((event) => event.details?.tool === READ_AROUND);
+    assert.deepEqual([row!.status, row!.errorCode], ["failed", "COLLECTION_NOT_READY"], "the refusal is the read's audit row");
+  });
+
   it("checks the collection is readable before every search: a lost index is never searched", async () => {
     // searchCollection skips the readability check of retrieveSources (collectionVerified), so the tool must run
     // resolveReadableCollectionById first. A registry that names an index the vector store no longer holds is

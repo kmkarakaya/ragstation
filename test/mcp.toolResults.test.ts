@@ -421,7 +421,29 @@ describe("toolError", () => {
   it("names what failed in the fallback sentence for a tool that is not a search", () => {
     const failure = toolError(new Error("ENOENT: no such file"), context, "document list");
     assert.equal(failure.text, "INTERNAL_ERROR: The document list failed on the server. (request id req-1)");
+    assert.equal(toolError(new Error("collection list read failed"), context, "collection list").text, "INTERNAL_ERROR: The collection list failed on the server. (request id req-1)");
     assert.equal(toolError(new Error("ENOENT"), context).text, "INTERNAL_ERROR: The search failed on the server. (request id req-1)", "and the search keeps its own wording");
+  });
+
+  it("words the codes a non-search tool shares with the search for that tool, not the search's", () => {
+    // The shared table is the search's; the document list and the read answer the codes they share with it in
+    // their own words (TOOL_ERROR_TEXT_BY_TOOL), so no sentence tells them they cannot search.
+    const documents = toolError(new HttpError(404, "COLLECTION_NOT_FOUND", "The key's collection cannot be read."), context, "document list");
+    assert.equal(documents.text, "COLLECTION_NOT_FOUND: This access key cannot list that collection's documents, or it does not exist. (request id req-1)");
+    const notFound = toolError(new HttpError(404, "COLLECTION_NOT_FOUND", "Collection not found"), context, "passage read");
+    assert.equal(notFound.text, "COLLECTION_NOT_FOUND: This access key cannot read that collection's passages, or it does not exist. (request id req-1)");
+    const forbidden = toolError(new HttpError(403, "COLLECTION_FORBIDDEN", "Collection access forbidden"), context, "passage read");
+    assert.equal(forbidden.text, "COLLECTION_FORBIDDEN: This access key cannot read that collection's passages, or it does not exist. (request id req-1)");
+    const notReady = toolError(new HttpError(404, "COLLECTION_NOT_READY", "Collection has no active indexed version yet."), context, "passage read");
+    assert.equal(notReady.text, "COLLECTION_NOT_READY: The collection has no index yet, so there are no passages to read around. Its owner must add documents and index it. (request id req-1)");
+    const indexing = toolError(new HttpError(503, "COLLECTION_INDEXING", "Indexing."), context, "passage read");
+    assert.equal(indexing.text, "COLLECTION_INDEXING: The collection is being indexed for the first time and has no passages to read around yet. Try again later. (request id req-1)");
+    // A code the read does not word for itself keeps the shared sentence (already neutral), and the search keeps
+    // its own wording for all of them (pinned above).
+    assert.equal(toolError(new HttpError(503, "COLLECTION_STORAGE_INCONSISTENT", "lost"), context, "passage read").text,
+      "COLLECTION_STORAGE_INCONSISTENT: The collection's index cannot be read right now. Try again later. (request id req-1)");
+    assert.equal(toolError(new HttpError(404, "COLLECTION_NOT_READY", "Collection has no active indexed version yet."), context).text,
+      "COLLECTION_NOT_READY: The collection has no index yet, so it cannot be searched. Its owner must add documents and index it. (request id req-1)");
   });
 
   it("keeps an internal error's own text out of the audit row too", () => {

@@ -177,7 +177,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       const collections = await listVisibleRagCollections(registry, context);
       return jsonResult({ collections: collections.map(collectionSummary) });
     } catch (error) {
-      return errorResult(toolError(error, context).text);
+      return errorResult(toolError(error, context, "collection list").text);
     }
   });
 
