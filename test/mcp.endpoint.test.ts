@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Document } from "@langchain/core/documents";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -114,6 +114,21 @@ describe("the MCP endpoint", () => {
     await new Promise<void>((resolve) => { server = app.listen(0, () => resolve()); });
     baseUrl = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
     return { registry, runtimeConfig, settle };
+  }
+
+  /**
+   * The app under test again, under another config: the running one is closed first (one server and one registry at
+   * a time, as `afterEach` leaves them). For a test that needs two machine states of the same code path.
+   */
+  async function restart(overrides: Partial<ResolvedConfig> = {}, store: VectorStoreAdapter = fakeVectorStoreAdapter({ count: 3 })) {
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+    registry?.close?.();
+    registry = undefined;
+    return start(overrides, store);
   }
 
   /** Waits until every audit row this tenant's app wrote is in the registry (see `start`). */
@@ -634,6 +649,87 @@ describe("the MCP endpoint", () => {
     } finally {
       rmSync(uploadsDir, { recursive: true, force: true });
       rmSync(foldersRoot, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * The two errors a folder collection's read of its folder gives when the machine cannot serve it, and what the
+   * model is told for each. The admin route answers the same two with messages that name `RAG_SOURCE_FOLDERS_DIR`
+   * or the relative folder (docs/admin_api_endpoints.md, "Server folders"); an access key's model gets a fixed
+   * sentence instead, which says what its owner must do and carries no path of the server.
+   */
+  it("answers a document list whose server folders cannot be read, and says who must fix it", async () => {
+    const uploadsDir = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-docs-"));
+    const foldersRoot = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-folders-"));
+    /** A folder collection of `reg` with an access key of its own, and the call that lists its documents. */
+    const listFolderCollection = async (reg: SqliteRegistry, sourceFolder: string) => {
+      const collection = await reg.createCollection(tenantA, { ...builtinCollection("HR"), sourceFolder });
+      const key = await reg.createAccessKey(tenantA, collection.id, { name: "Assistant", allowedOrigins: [], maxRequestsPerMinute: 60 });
+      return legacy("tools/call", { name: DOCUMENTS, arguments: {} }, { authorization: `Bearer ${key.key}` });
+    };
+    try {
+      // 1. The machine has no server folders root at all (RAG_SOURCE_FOLDERS_DIR unset).
+      const { registry: reg } = await start({ uploadsDir, sourceFoldersDir: null });
+      const unset = await listFolderCollection(reg, "hr/policies");
+      assert.equal(unset.message.result.isError, true);
+      const unsetText = unset.message.result.content[0].text;
+      assert.match(unsetText, /^SOURCE_FOLDERS_NOT_CONFIGURED: This server has no document folders it can read, so a collection that reads one cannot list its documents\. Its owner must set the server folders up\./);
+      assert.ok(!unsetText.includes("RAG_SOURCE_FOLDERS_DIR"), "no .env variable is pushed at an outside model");
+      assert.ok(!unsetText.includes(uploadsDir), "no server path");
+      assert.ok(!unsetText.includes("hr/policies"), "not even the collection's own relative folder");
+
+      // 2. The root is set but its folder is gone (the mount was removed with the server's .env still pointing there).
+      await restart({ uploadsDir, sourceFoldersDir: path.join(foldersRoot, "removed") });
+      const missing = await listFolderCollection(registry!, "hr/policies");
+      assert.match(missing.message.result.content[0].text, /^SOURCE_FOLDERS_NOT_CONFIGURED: /);
+    } finally {
+      rmSync(uploadsDir, { recursive: true, force: true });
+      rmSync(foldersRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("answers a document list whose server folder is gone, escapes the root or is not a folder", async () => {
+    const uploadsDir = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-docs-"));
+    const foldersRoot = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-folders-"));
+    const outside = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-outside-"));
+    mkdirSync(path.join(outside, "payroll"), { recursive: true });
+    writeFileSync(path.join(outside, "payroll", "salaries.md"), "x");
+    /** A folder collection of `reg` with an access key of its own, and the call that lists its documents. */
+    const listFolderCollection = async (sourceFolder: string) => {
+      const collection = await registry!.createCollection(tenantA, { ...builtinCollection("HR"), sourceFolder });
+      const key = await registry!.createAccessKey(tenantA, collection.id, { name: "Assistant", allowedOrigins: [], maxRequestsPerMinute: 60 });
+      return legacy("tools/call", { name: DOCUMENTS, arguments: {} }, { authorization: `Bearer ${key.key}` });
+    };
+    try {
+      await start({ uploadsDir, sourceFoldersDir: foldersRoot });
+      const folder = path.join(foldersRoot, "hr", "policies");
+      mkdirSync(folder, { recursive: true });
+
+      // 1. The folder is gone: an admin removed or renamed it (the folder check will fail its next job too).
+      const gone = await listFolderCollection("hr/policies");
+      rmSync(folder, { recursive: true, force: true });
+      const removed = await listFolderCollection("hr/policies");
+      assert.equal(removed.message.result.isError, true);
+      const text = removed.message.result.content[0].text;
+      assert.match(text, /^INVALID_SOURCE_FOLDER: The collection's document folder is not there or cannot be read on this server, so its documents cannot be listed\. Its owner must check that the collection's folder is there\./);
+      assert.ok(!text.includes(foldersRoot), "no absolute server path");
+      assert.ok(!text.includes("hr/policies"), "not even the relative folder: the fixed sentence carries none");
+      assert.ok(gone.message.result.isError === undefined, "while the folder was there the same key listed it");
+
+      // 2. The folder leads out of the root through a symbolic link (a junction on Windows, which needs no rights).
+      symlinkSync(outside, path.join(foldersRoot, "escape"), process.platform === "win32" ? "junction" : "dir");
+      const escaped = await listFolderCollection("escape");
+      assert.match(escaped.message.result.content[0].text, /^INVALID_SOURCE_FOLDER: /);
+      assert.ok(!escaped.message.result.content[0].text.includes("salaries.md"), "the folder outside is not read");
+
+      // 3. The stored folder path is not a subfolder of the root at all (an absolute one).
+      const absolute = await listFolderCollection("C:\\private");
+      assert.match(absolute.message.result.content[0].text, /^INVALID_SOURCE_FOLDER: /);
+    } finally {
+      rmSync(path.join(foldersRoot, "escape"), { recursive: true, force: true });
+      rmSync(uploadsDir, { recursive: true, force: true });
+      rmSync(foldersRoot, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 

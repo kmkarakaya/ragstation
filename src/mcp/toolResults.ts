@@ -533,10 +533,19 @@ type ToolSubject = "collection list" | "document list" | "search" | "passage rea
  * action: the document list never answers that it cannot search, and the read never answers that the collection
  * cannot be searched. Keyed by the subject in `ToolSubject`; a subject without an entry answers the shared codes
  * with the search's sentences, and a code without one of its own falls to the fallback (which names the subject).
+ * A code only one tool can give is in that tool's entry as well: the two server-folder codes come from the document
+ * list's read of a folder collection's folder, so no other tool's sentence is written for them.
  */
 const TOOL_ERROR_TEXT_BY_TOOL: Partial<Record<ToolSubject, Record<string, string>>> = {
   "document list": {
     COLLECTION_NOT_FOUND: "This access key cannot list that collection's documents, or it does not exist.",
+    // A collection that reads a server folder: the machine has no root to read it from, or the folder is gone, is
+    // not a folder, or leads out of the root. Each of those is the server's own state, not a failure of the tool,
+    // so the fallback ("The document list failed on the server.") would send the model looking in the wrong place.
+    // The sentence names neither the root nor the folder (an absolute path is the server's, the relative one is the
+    // collection's owner's business), only what its owner has to do.
+    SOURCE_FOLDERS_NOT_CONFIGURED: "This server has no document folders it can read, so a collection that reads one cannot list its documents. Its owner must set the server folders up.",
+    INVALID_SOURCE_FOLDER: "The collection's document folder is not there or cannot be read on this server, so its documents cannot be listed. Its owner must check that the collection's folder is there.",
   },
   "passage read": {
     COLLECTION_NOT_FOUND: "This access key cannot read that collection's passages, or it does not exist.",
