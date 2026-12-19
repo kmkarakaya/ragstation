@@ -1197,6 +1197,28 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     }
   });
 
+  router.get("/audit-log/mcp-usage", requireRegistry, async (req, res, next) => {
+    try {
+      const context = res.locals.requestContext as RequestContext;
+      const listAuditMcpUsage = deps.registry!.listAuditMcpUsage;
+      if (!listAuditMcpUsage) {
+        throw new HttpError(500, "INTERNAL_ERROR", "Audit log persistence is not available");
+      }
+      const collectionIds = normalizeStringList((req.query as Record<string, unknown>).collectionId);
+      for (const collectionId of collectionIds) {
+        await requireVisibleCollection(context, collectionId);
+      }
+      const mcpUsage = await listAuditMcpUsage.call(deps.registry, context, {
+        collectionId: collectionIds.length > 0 ? collectionIds : undefined,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      // The counts cover the rows still kept, so the answer says how long a row is kept (null: forever).
+      res.json({ mcpUsage, logRetentionDays: runtimeConfig.logRetentionDays ?? null });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/audit-log", requireRegistry, async (req, res, next) => {
     try {
       const context = res.locals.requestContext as RequestContext;

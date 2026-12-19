@@ -31,6 +31,7 @@ import type {
   AccessKey,
   AuditAccessKey,
   AuditLogRecord,
+  AuditMcpUsage,
   CreateAccessKeyInput,
   UpdateAccessKeyPatch,
   BeginIndexJobInput,
@@ -47,6 +48,7 @@ import type {
   UpdateServiceConnectionPatch,
   ListAuditLogInput,
   ListAuditLogResult,
+  ListAuditMcpUsageInput,
   FullReindexReason,
   IndexJob,
   IndexJobMode,
@@ -1669,6 +1671,48 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         deleted: row.currentName === null,
       }))
       .sort((left, right) => (left.name ?? left.id).localeCompare(right.name ?? right.id));
+  }
+
+  async listAuditMcpUsage(context: RequestContext, filters: ListAuditMcpUsageInput = {}): Promise<AuditMcpUsage[]> {
+    const where: string[] = ["tenant_id = @tenantId", "access_key_id IS NOT NULL"];
+    const params: Record<string, unknown> = { tenantId: context.tenantId };
+    addInFilter(where, params, "collection_id", "mcpCollection", filters.collectionId);
+    // Only the MCP server's own tool calls (details.transport); a key's retrieve and query rows are not these.
+    where.push("json_extract(details_json, '$.transport') = 'mcp'");
+    const rows = this.db.prepare(`
+      SELECT used.access_key_id AS accessKeyId, keys.name AS currentName, used.calls, used.succeeded, used.failed,
+        used.refused, used.firstKeptAt, used.lastUsedAt,
+        -- Only a deleted key needs its last logged name.
+        CASE WHEN keys.name IS NULL THEN
+          (SELECT json_extract(named.details_json, '$.accessKeyName') FROM operational_logs named
+            WHERE named.tenant_id = @tenantId AND named.access_key_id = used.access_key_id
+              AND json_extract(named.details_json, '$.accessKeyName') IS NOT NULL
+            ORDER BY named.id DESC LIMIT 1)
+        END AS loggedName
+      FROM (
+        SELECT access_key_id, COUNT(*) AS calls,
+          SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
+          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+          SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS refused,
+          MIN(timestamp) AS firstKeptAt, MAX(timestamp) AS lastUsedAt
+        FROM operational_logs
+        WHERE ${where.join(" AND ")}
+        GROUP BY access_key_id
+      ) AS used
+      LEFT JOIN access_keys AS keys ON keys.id = used.access_key_id AND keys.tenant_id = @tenantId
+      ORDER BY used.lastUsedAt DESC
+    `).all(params) as Array<{ accessKeyId: string; currentName: string | null; calls: number; succeeded: number; failed: number; refused: number; firstKeptAt: string; lastUsedAt: string; loggedName: unknown }>;
+    return rows.map((row) => ({
+      accessKeyId: row.accessKeyId,
+      name: row.currentName ?? (typeof row.loggedName === "string" ? row.loggedName : null),
+      deleted: row.currentName === null,
+      calls: numberOrZero(row.calls),
+      succeeded: numberOrZero(row.succeeded),
+      failed: numberOrZero(row.failed),
+      refused: numberOrZero(row.refused),
+      firstKeptAt: row.firstKeptAt,
+      lastUsedAt: row.lastUsedAt,
+    }));
   }
 
   async listAuditLog(context: RequestContext, filters: ListAuditLogInput = {}): Promise<ListAuditLogResult> {

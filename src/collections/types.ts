@@ -538,6 +538,32 @@ export type AuditAccessKey = {
   deleted: boolean;
 };
 
+/**
+ * One access key's use of the MCP server (`POST /v1/rag/mcp`), counted over the audit rows the server still keeps.
+ * A key with no MCP call in them is not listed at all.
+ */
+export type AuditMcpUsage = {
+  accessKeyId: string;
+  /** The key's name now, or for a deleted key the last name the log recorded; null if neither is known. */
+  name: string | null;
+  /** The key no longer exists; its rows are still counted. */
+  deleted: boolean;
+  /** MCP tool calls in the kept rows (the search and the read-around tools; the listing tools write no row). */
+  calls: number;
+  succeeded: number;
+  /** Calls that ended in an error, including one the client cancelled. */
+  failed: number;
+  /** Calls the rate limit turned away. */
+  refused: number;
+  /** The oldest kept row of this key: not the day it was first used, when the log is pruned. */
+  firstKeptAt: string;
+  lastUsedAt: string;
+};
+
+export type ListAuditMcpUsageInput = {
+  collectionId?: string[];
+};
+
 export type ListAuditLogInput = {
   collectionId?: string[];
   operation?: string[];
@@ -659,6 +685,8 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   listAuditOperations?(context: RequestContext): Promise<string[]>;
   /** The access keys in the tenant's audit log, for filters: the current name, else the last logged one (deleted keys). */
   listAuditAccessKeys?(context: RequestContext): Promise<AuditAccessKey[]>;
+  /** Each access key's MCP tool calls over the audit rows still kept, newest last used first. */
+  listAuditMcpUsage?(context: RequestContext, filters?: ListAuditMcpUsageInput): Promise<AuditMcpUsage[]>;
   deleteJob(context: RequestContext, jobId: string): Promise<void>;
   deleteJobs(context: RequestContext, jobIds: string[]): Promise<void>;
   getActiveJobForCollection(context: RequestContext, collectionId: string): Promise<IndexJob | null>;

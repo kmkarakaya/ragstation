@@ -2600,6 +2600,83 @@ paths:
                           type: boolean
         "401":
           $ref: "#/components/responses/ApiError"
+  /v1/admin/audit-log/mcp-usage:
+    get:
+      tags: [Admin Audit]
+      operationId: listAuditLogMcpUsage
+      summary: Count each access key's use of the MCP server over the audit rows still kept
+      description: >-
+        One entry per access key with at least one `POST /v1/rag/mcp` tool call (`details.transport: "mcp"`) in the
+        tenant's audit log. The counts cover the rows the server still keeps: with the `logRetentionDays` setting on
+        they are not all-time (`logRetentionDays` says how long a row is kept, `null` that they are kept for ever),
+        and `firstKeptAt` is the oldest row of that key still there. Only the two MCP tools that search write a row
+        (`ragstation_search`, `ragstation_read_around`), so a key whose assistant only listed collections or
+        documents does not appear.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - name: collectionId
+          in: query
+          required: false
+          description: Exact collection filter. Repeat the parameter to match any selected collection. Each one is checked with the same tenant-scoped visibility rules as `GET /v1/admin/audit-log`; another tenant's collection is `403 COLLECTION_FORBIDDEN`, an unknown one `404 COLLECTION_NOT_FOUND`.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: The keys' MCP use, newest last used first
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mcpUsage, logRetentionDays]
+                properties:
+                  mcpUsage:
+                    type: array
+                    items:
+                      type: object
+                      required: [accessKeyId, name, deleted, calls, succeeded, failed, refused, firstKeptAt, lastUsedAt]
+                      properties:
+                        accessKeyId:
+                          type: string
+                        name:
+                          type: [string, "null"]
+                          description: The key's name now; for a deleted key the last name the log recorded.
+                        deleted:
+                          type: boolean
+                          description: True when the key no longer exists (its rows are still counted).
+                        calls:
+                          type: integer
+                          description: MCP tool calls of this key over the rows still kept.
+                        succeeded:
+                          type: integer
+                        failed:
+                          type: integer
+                          description: Calls that ended in an error, including one the client cancelled.
+                        refused:
+                          type: integer
+                          description: Calls the rate limit turned away (status `rejected`).
+                        firstKeptAt:
+                          type: string
+                          description: The oldest row of this key still kept; not the day it was first used.
+                        lastUsedAt:
+                          type: string
+                  logRetentionDays:
+                    type: [integer, "null"]
+                    description: The `logRetentionDays` setting (Housekeeping). Rows older than this are deleted daily; `null` means they are kept for ever.
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
   /v1/admin/audit-log:
     get:
       tags: [Admin Audit]

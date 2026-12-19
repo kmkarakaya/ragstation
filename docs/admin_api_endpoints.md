@@ -842,6 +842,37 @@ The distinct operation names in the tenant's audit log, sorted, for an operation
 
 The access keys that appear in the tenant's audit log, for an access key filter: `{ "accessKeys": [{ "id": "key_abc", "name": "Help site", "collectionId": "col_123", "deleted": false }] }`. `name` is the key's current name, or for a deleted key (`deleted: true`, `collectionId: null`) the last name the log recorded. Capability: `read`. Returns `Cache-Control: no-store`.
 
+### `GET /v1/admin/audit-log/mcp-usage`
+
+How each access key is used over MCP (`POST /v1/rag/mcp`), counted from the audit rows, so an admin can see who reaches a collection through an AI assistant and whether it works for them:
+
+```json
+{
+  "mcpUsage": [
+    {
+      "accessKeyId": "ak_0f3c1d5e7a9b2c41",
+      "name": "Help site",
+      "deleted": false,
+      "calls": 42,
+      "succeeded": 38,
+      "failed": 3,
+      "refused": 1,
+      "firstKeptAt": "2026-11-30T09:12:44.018Z",
+      "lastUsedAt": "2026-12-19T08:03:10.772Z"
+    }
+  ],
+  "logRetentionDays": 30
+}
+```
+
+- Only rows with `details.transport: "mcp"` count, so a key's ordinary `retrieve` and `query` calls are not in these numbers; the entry lists the keys of the tenant's log, newest last used first.
+- Only the two MCP tools that search write a row (`ragstation_search`, `ragstation_read_around`), like every other MCP call; a key whose assistant only listed the collections or the documents does not appear.
+- **These counts are over the audit rows the server still keeps, not all-time.** `logRetentionDays` is the *Keep log entries* setting ([configuration.md](./configuration.md#everything-else-the-admin-panel); rows older than it are deleted daily, `null` = kept for ever), and `firstKeptAt` is the oldest row of that key still there, not the day it was first used. Read `failed` and `refused` against `calls` to see whether the assistant is getting answers.
+- `name` is the key's current name, or for a deleted key (`deleted: true`, whose rows are still counted) the last name the log recorded.
+- Query params: `collectionId` (repeatable), checked with the same tenant visibility rules as [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). Capability: `read`, like the other audit routes — it adds nothing the raw rows do not already give (no question text, no address, no user). Returns `Cache-Control: no-store`.
+
+The panel shows it in the collection's **Use in your app** tab, next to each access key.
+
 ### `POST /v1/admin/collections/validate`
 
 Validates a create draft without mutating state.
