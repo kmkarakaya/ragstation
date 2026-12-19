@@ -3404,6 +3404,26 @@ components:
                       description: >-
                         The kind of vector database in use (chroma, pgvector, qdrant or weaviate); another adapter
                         reports its own. It comes from the adapter the server runs, never from a fixed value.
+            previousVectorStore:
+              type: object
+              description: >-
+                Only while the server switches vector databases (the machine setting RAG_VECTOR_STORE_PREVIOUS):
+                the database switched from, which collections not yet re-indexed are still searched in. Absent
+                otherwise.
+              required: [type, ok, collectionsRemaining]
+              properties:
+                type:
+                  type: string
+                  enum: [chroma, pgvector, qdrant, weaviate]
+                ok:
+                  type: boolean
+                  description: Whether the previous database answered. It never blocks the server.
+                collectionsRemaining:
+                  type: [integer, "null"]
+                  description: >-
+                    How many collections (of every tenant, archived ones left out) still have their active index
+                    in the previous database; 0 means the switch is done and the setting can be removed. null when
+                    the registry could not count them.
             chat:
               type: object
               required: [ok, configured]
@@ -3580,6 +3600,35 @@ components:
                   type: string
                   description: The kind of vector database in use (chroma, pgvector, qdrant or weaviate), from the running adapter.
               additionalProperties: true
+            previousVectorStore:
+              description: >-
+                The database the server is switching away from (RAG_VECTOR_STORE_PREVIOUS), checked like the current
+                one; null when no switch is under way. Its check (PREVIOUS_VECTOR_STORE_REACHABLE,
+                PREVIOUS_VECTOR_STORE_UNREACHABLE or PREVIOUS_VECTOR_STORE_UNUSED) is never blocking: a database
+                that does not answer is a warning, because only the collections still in it are affected.
+              oneOf:
+                - type: "null"
+                - type: object
+                  required: [type, url, ok, collectionsRemaining]
+                  properties:
+                    type:
+                      type: string
+                      enum: [chroma, pgvector, qdrant, weaviate]
+                    url:
+                      type: string
+                      description: Its address, without a user, a password or a query (a connection string carries a password).
+                    ok:
+                      type: boolean
+                    latencyMs:
+                      type: integer
+                    error:
+                      type: string
+                    collectionsRemaining:
+                      type: [integer, "null"]
+                      description: >-
+                        How many collections still have their active index there (server-wide, archived ones left
+                        out); 0 = the switch is done. null when the registry could not count them.
+                  additionalProperties: true
             registry:
               type: object
               additionalProperties: true
@@ -3895,7 +3944,10 @@ components:
             The vector database the index was built in (activeSnapshot) or that this server uses (desiredSnapshot,
             the machine setting RAG_VECTOR_STORE). Always present; an index built before it was recorded counts as
             chroma. After a server switches databases, indexState is reindex_required (changedFields contains
-            vectorStore) and the next re-index rebuilds everything (fullReason vector_store_changed).
+            vectorStore). With RAG_VECTOR_STORE_PREVIOUS naming the database switched from, the collection keeps
+            being searched there (indexState.readsPreviousVectorStore) and the next re-index copies the unchanged
+            files from it instead of embedding them again; without it the collection cannot be searched until it is
+            re-indexed, and that re-index rebuilds everything (fullReason vector_store_changed).
         formatVersion:
           type: integer
           description: >-
@@ -3949,6 +4001,12 @@ components:
             enum: [no_active_index, settings_changed, documents_changed, reading_improved]
         note:
           type: string
+        readsPreviousVectorStore:
+          type: boolean
+          description: >-
+            Present only while the server switches vector databases (RAG_VECTOR_STORE_PREVIOUS is set). true: the
+            active index is still in the previous database, and searches read it there until the collection is
+            re-indexed (the re-index builds in the new one); false: the collection is in the server's own database.
     PublicCollection:
       type: object
       required:
@@ -6688,7 +6746,9 @@ components:
             Why the job rebuilds everything (mode "full"); null for incremental jobs and before the decision.
             "ocr_changed" is no longer given: a change of the OCR settings no longer rebuilds everything, the next
             incremental re-index reads only the files that need OCR. It stays in this list because jobs recorded by
-            earlier versions carry it.
+            earlier versions carry it. "vector_store_changed": the active index is in another vector database than
+            the server's and the server does not read that one (no RAG_VECTOR_STORE_PREVIOUS naming it); during a
+            switch the job stays incremental and copies from the previous database.
         reusedFileCount:
           type: [integer, "null"]
           description: Files copied unchanged from the active index (0 for full jobs); null until the source was read.
