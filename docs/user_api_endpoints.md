@@ -713,7 +713,7 @@ AI assistants that speak the [Model Context Protocol](https://modelcontextprotoc
 
 **It needs a collection access key** ([Access keys](#access-keys-websites-and-cors)), sent as `Authorization: Bearer rsk_...`. A request without a key is refused in the access layer with `401 ACCESS_KEY_REQUIRED` (an `access_denied` audit row), even with an admin session and even when the server does not require keys for the other routes: the tools search the key's collection, and only a key names one. No `WWW-Authenticate` header is sent, so a client does not start an OAuth sign-in; a client that can only sign in with OAuth cannot use it. One key opens one collection, on purpose, so searching several collections means one server entry per collection (each with its own key), all at the same address; the assistant tells them apart by the server name, taken from the collection's name, so a good collection name and description help it pick the right one. Setting an assistant up with the panel's connection details or its setup prompt (no assistant is favoured), how to connect several collections, what a good name and description do, and where to start the assistant: [building_with_ai.md](./building_with_ai.md#an-ai-assistant-instead-of-an-app-mcp).
 
-**Tools.** All four are read-only (`readOnlyHint: true`), declare their output schema, and return the same JSON as text and as `structuredContent`.
+**Tools.** Each is read-only (`readOnlyHint: true`), declares its output schema, and returns the same JSON as text and as `structuredContent`.
 
 | Tool | Input | Returns |
 | --- | --- | --- |

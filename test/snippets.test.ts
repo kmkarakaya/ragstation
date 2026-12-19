@@ -106,10 +106,6 @@ describe("generated code samples", () => {
       assert.ok(connection.includes(`Address:       ${JSON.stringify("https://rag.example.com/v1/rag/mcp")}`));
       assert.ok(connection.includes(`Header:        ${JSON.stringify(`Authorization: Bearer ${input.accessKey}`)}`));
       assert.ok(connection.includes("Streamable HTTP"), "the transport is named");
-      assert.ok(
-        connection.includes(MCP_TOOL_NAMES.list) && connection.includes(MCP_TOOL_NAMES.documents) && connection.includes(MCP_TOOL_NAMES.search) && connection.includes(MCP_TOOL_NAMES.readAround),
-        "all four tools are named",
-      );
       // The hostile name is one quoted line, so it adds no line of its own: its line break is escaped, not real.
       const nameLine = connection.split("\n").find((line) => line.startsWith("MCP server of the "))!;
       assert.ok(nameLine.includes(JSON.stringify(HOSTILE_NAME)), "the name is a quoted, escaped value");
@@ -125,6 +121,13 @@ describe("generated code samples", () => {
         `header: ${JSON.stringify(`Authorization: Bearer ${input.accessKey}`)}`,
         `tools: ${JSON.stringify(MCP_TOOL_NAMES.list)}, ${JSON.stringify(MCP_TOOL_NAMES.documents)}, ${JSON.stringify(MCP_TOOL_NAMES.search)}, ${JSON.stringify(MCP_TOOL_NAMES.readAround)}`,
       ], "one value per line, each of them a quoted value or a fixed word");
+      // Every tool the server registers is named in both samples: they are what a client is set up from, so one
+      // left out is one the assistant is never told about. The names are taken from MCP_TOOL_NAMES itself, so a
+      // tool added there and not to the samples fails here instead of drifting out of them unnoticed.
+      for (const name of Object.values(MCP_TOOL_NAMES)) {
+        assert.ok(connection.includes(name), `${name} is named in the connection details`);
+        assert.ok(prompt.includes(name), `${name} is named in the setup prompt`);
+      }
       assert.equal(prompt.split(MCP_TOOL_NAMES.list).length, 3, "the list tool is named in the values and in the step that calls it");
       assert.ok(prompt.includes(`call the tool ${JSON.stringify(MCP_TOOL_NAMES.list)}`), "and asks for the call");
       assert.match(prompt, /Do not write the key into a file that is committed or shared/);

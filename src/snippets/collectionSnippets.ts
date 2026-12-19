@@ -588,6 +588,9 @@ function promptValue(value: string): string {
 /**
  * The MCP server's connection details: everything an MCP client needs to be set up by hand, and nothing about one
  * assistant. No file format, no command line, no restart rule: the client's own documentation has those.
+ *
+ * The Tools block names every tool of MCP_TOOL_NAMES, each with what it takes: a tool added there and not here is
+ * left out of the sample a client is set up from, so a test fails when the two drift apart.
  */
 function mcpConnectionDetails(input: CollectionSnippetInput, key: string): string {
   return `MCP server of the ${promptValue(input.displayName)} collection on RAGStation. Set it up by hand in any MCP
@@ -757,7 +760,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
       title: "MCP connection details",
       language: "text",
       description: sentence(
-        "For any AI assistant: the collection's MCP server — its name, address, transport, header and its three tools — so any MCP client can be set up by hand, in the settings it documents itself.",
+        "For any AI assistant: the collection's MCP server — its name, address, transport, header and its tools — so any MCP client can be set up by hand, in the settings it documents itself.",
         "It searches the passages whatever the choice above, and it is not bound by the key's websites.",
         "Whoever can read the key in these details can search the collection.",
       ),

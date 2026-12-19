@@ -442,7 +442,7 @@ paths:
         Cursor and VS Code. It serves the 2026-07-28 revision (requests carry the MCP-Protocol-Version, Mcp-Method
         and Mcp-Name headers and an envelope in `_meta`) and the earlier revisions that open with `initialize`.
         Every answer is a Server-Sent Events stream of one JSON-RPC message, sent with keep-alive comments while
-        a search runs; a notification gets 202. Four read-only tools: `ragstation_search` (the passages that match
+        a search runs; a notification gets 202. The read-only tools are: `ragstation_search` (the passages that match
         a question, the same search as /retrieve with the collection's own settings, at most 20,000 characters
         of passage text; each passage the index can locate carries a `passageId`),
         `ragstation_read_around` (the passages before and after one of those, in the same file, by its
