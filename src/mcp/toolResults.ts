@@ -1,6 +1,6 @@
 import type { RagCollection } from "../collections/types.js";
 import type { ResolvedConfig } from "../config.js";
-import { collectionFolder } from "../documents/collectionFiles.js";
+import { collectionFolder, type CollectionFile } from "../documents/collectionFiles.js";
 import { auditErrorMessage, buildErrorReply } from "../http/errors.js";
 import type { RequestContext } from "../http/requestContext.js";
 import { publicSourcePath } from "../paths.js";
@@ -72,6 +72,76 @@ export function collectionSummary(collection: RagCollection): McpCollectionSumma
     indexedFileCount: collection.indexedFileCount ?? null,
     documentsChanged: collection.indexState?.documentsChanged === true,
   };
+}
+
+/** How many documents the list-documents tool returns at most; the rest are left out and counted. */
+export const MAX_LISTED_DOCUMENTS = 200;
+
+/** A file name as the model reads it, at most this long; uploads are already capped at 255 bytes, folder names are not. */
+export const MAX_FILE_NAME_CHARS = 255;
+
+/** One document of a collection, as the list-documents tool shows it: the same name the search results cite by. */
+export type McpDocument = {
+  /** The file as the collection's document list names it, relative to the collection's folder, one line. */
+  file: string;
+  sizeBytes: number;
+  /** When the file system last saw the file change (ISO 8601). */
+  modifiedAt: string;
+  /** What RAGStation knows about the file's OCR need, from the job that read it; null when it does not know. */
+  ocrNeed: CollectionFile["ocrNeed"];
+};
+
+export type McpDocumentsResult = {
+  collectionId: string;
+  /** How many documents the collection holds (only the files the indexer reads), beyond the bound. */
+  fileCount: number;
+  /** Sorted by file name, at most MAX_LISTED_DOCUMENTS. */
+  documents: McpDocument[];
+  /** Only when documents were left out to keep the result small (MAX_LISTED_DOCUMENTS). */
+  omittedDocuments?: number;
+  /** A factual sentence when documents were left out or the collection holds none. */
+  note?: string;
+};
+
+/**
+ * A file name as the model reads it: one line, bounded. A file name is data written by whoever uploaded the
+ * document (a folder collection's names carry no rule of their own), so control characters and line separators
+ * cannot break it into lines, and a name cannot grow past the upload limit.
+ */
+export function documentFileName(name: string): string {
+  const oneLine = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
+  return oneLine.length > MAX_FILE_NAME_CHARS ? `${oneLine.slice(0, MAX_FILE_NAME_CHARS - 1).trimEnd()}…` : oneLine;
+}
+
+/**
+ * The documents of a collection for a model: the files the indexer reads (the handler filters `supported` out of
+ * the folder listing), sorted by name, bounded to MAX_LISTED_DOCUMENTS with the total counted, as the search
+ * result bounds its text. The names stay relative to the collection's folder, as the search's `file` does: never
+ * an absolute path.
+ */
+export function documentsResultForModel(input: {
+  collectionId: string;
+  files: readonly CollectionFile[];
+  maxDocuments?: number;
+}): McpDocumentsResult {
+  const all = input.files
+    .map((file) => ({
+      file: documentFileName(file.name),
+      sizeBytes: file.sizeBytes,
+      modifiedAt: file.modifiedAt,
+      ocrNeed: file.ocrNeed,
+    }))
+    .sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0));
+  const budget = input.maxDocuments ?? MAX_LISTED_DOCUMENTS;
+  const documents = all.slice(0, budget);
+  const omitted = all.length - documents.length;
+  const shown: McpDocumentsResult = { collectionId: input.collectionId, fileCount: all.length, documents };
+  if (omitted > 0) {
+    shown.omittedDocuments = omitted;
+    shown.note = `${omitted} more document${omitted === 1 ? " was" : "s were"} left out to keep the result small; the list is sorted by file name.`;
+  }
+  if (all.length === 0) shown.note = "The collection holds no documents yet.";
+  return shown;
 }
 
 /**
@@ -245,13 +315,12 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   EMBEDDING_DIMENSION_MISMATCH: "The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it.",
   INVALID_REQUEST_BODY: "The arguments of the call are not valid.",
 };
-const DEFAULT_TOOL_ERROR_TEXT = "The search failed on the server.";
-
 /**
  * A failed tool call as a model reads it: the API's error code, a fixed sentence for it (see TOOL_ERROR_TEXT), when
- * to try again, and the request id.
+ * to try again, and the request id. `subject` names what failed in the fallback sentence for a code without one of
+ * its own ("search" by default; the list-documents tool says "document list").
  */
-export function toolError(error: unknown, context: RequestContext): {
+export function toolError(error: unknown, context: RequestContext, subject = "search"): {
   code: string;
   statusCode: number;
   text: string;
@@ -267,7 +336,7 @@ export function toolError(error: unknown, context: RequestContext): {
   return {
     code,
     statusCode: reply.statusCode,
-    text: `${code}: ${TOOL_ERROR_TEXT[code] ?? DEFAULT_TOOL_ERROR_TEXT}${again} (request id ${context.requestId})`,
+    text: `${code}: ${TOOL_ERROR_TEXT[code] ?? `The ${subject} failed on the server.`}${again} (request id ${context.requestId})`,
     auditMessage: auditErrorMessage(code, reply.body.message),
   };
 }
