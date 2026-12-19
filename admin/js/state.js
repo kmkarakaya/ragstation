@@ -51,8 +51,12 @@ export let state = {
     currentView: "collections",
     activeTab: "ready",
     files: { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null },
-    // "Use in your app" tab: the collection's access keys and the generated code (GET .../access-keys, .../snippets).
-    useInApp: { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "" },
+    // "Use in your app" tab: the collection's access keys and the generated code (GET .../access-keys, .../snippets),
+    // and how each key is used over MCP (GET /audit-log/mcp-usage: mcpUsage, logRetentionDays).
+    useInApp: {
+        collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "",
+        mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null,
+    },
     embeddingServices: emptyEmbeddingServicesState(),
     chatServices: emptyServiceViewState(),
     // GET /v1/admin/retrieval-models (admins): the models that run inside the backend, and the Add model form's check.
@@ -378,6 +382,7 @@ export const elements = {
     tabFiles: document.getElementById("tab-files"),
     tabUse: document.getElementById("tab-use"),
     useKeysSection: document.getElementById("useKeysSection"),
+    useMcpUsageNote: document.getElementById("useMcpUsageNote"),
     useKeysWarnings: document.getElementById("useKeysWarnings"),
     useKeysList: document.getElementById("useKeysList"),
     btnUseKeyNew: document.getElementById("btnUseKeyNew"),

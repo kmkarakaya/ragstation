@@ -849,6 +849,8 @@
                 <!-- Every sentence about keys and code comes from the API (notes and warnings), written from the actual state. -->
                 <section id="useKeysSection" class="hidden space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Access keys</h4>
+                    <!-- What the counts under each key cover: the audit rows the server still keeps (GET /audit-log/mcp-usage). -->
+                    <p id="useMcpUsageNote" class="hidden text-xs text-slate-500"></p>
                     <ul id="useKeysWarnings" class="hidden space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-6 text-xs text-amber-800 list-disc"></ul>
                     <div id="useKeysList" class="space-y-2"></div>
                     <button type="button" id="btnUseKeyNew" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">New access key</button>

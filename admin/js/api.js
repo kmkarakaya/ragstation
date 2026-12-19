@@ -56,6 +56,11 @@ export function adminCollectionSnippetsUrl(id, accessKeyId, mode) {
     return query ? `${base}?${query}` : base;
 }
 
+/** How each access key is used over MCP, counted from the audit rows (GET /v1/admin/audit-log/mcp-usage). */
+export function adminAuditMcpUsageUrl(collectionId) {
+    return `${API.admin}/audit-log/mcp-usage?collectionId=${encodeURIComponent(collectionId)}`;
+}
+
 export function adminCollectionPhysicalCollectionsUrl(id) {
     return `${API.admin}/collections/${id}/physical-collections`;
 }

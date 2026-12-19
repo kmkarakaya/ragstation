@@ -89,6 +89,35 @@ describe("admin panel MCP test", () => {
     assert.doesNotMatch(setup, /claude|cursor|\bvs ?code\b|Bearer|rsk_|\/v1\/rag\/mcp|Streamable HTTP/i, "no assistant, no key and no address of its own");
   });
 
+  it("shows how each key is used over MCP on its card, every number the audit-log answer gives", async () => {
+    const [html, api, view] = await Promise.all([
+      readAdminFile("index.html"),
+      readAdminFile("js/api.js"),
+      readAdminFile("js/views/useInApp.js"),
+    ]);
+    const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
+    assert.ok(tab.includes('id="useMcpUsageNote" class="hidden'), "the window note is hidden until there is something to say");
+    // The address is built in api.js from the panel's API base and carries the collection, like the keys' address.
+    assert.ok(api.includes("return `${API.admin}/audit-log/mcp-usage?collectionId=${encodeURIComponent(collectionId)}`;"));
+    assert.ok(view.includes("await apiRequest(adminAuditMcpUsageUrl(collectionId))"), "the counts are read, never counted here");
+    // Every number on the card is the answer's: the calls, the three outcomes, and when it was last used.
+    assert.ok(view.includes("${usage.calls} MCP call${usage.calls === 1 ? \"\" : \"s\"}"));
+    assert.ok(view.includes('createBadge(`${usage.succeeded} worked`, getStatusColor("succeeded"))'));
+    assert.ok(view.includes('createBadge(`${usage.failed} failed`, getStatusColor("failed"))'));
+    assert.ok(view.includes('createBadge(`${usage.refused} refused`, getStatusColor("fail"))'));
+    assert.ok(view.includes("last ${formatDateTime(usage.lastUsedAt)}"));
+    // A key the answer does not list has no MCP use, and the note says what the counts cover (the setting's window).
+    assert.ok(view.includes('createEl("span", "italic", "No MCP call yet")'));
+    assert.ok(view.includes("entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? \"\" : \"s\"} are deleted daily."));
+    assert.ok(view.includes("this server keeps them for ever"), "logRetentionDays null: kept for ever, said as much");
+    // A failed read says so instead of showing "no MCP call" for every key.
+    assert.ok(view.includes("if (state.useInApp.mcpUsageError) return null;"));
+    assert.ok(view.includes('showErrorToast(error, "Could not load the MCP use")'));
+    // Only those who manage keys see it, with the keys it counts.
+    assert.ok(view.includes("if (manage) await loadMcpUsage();"));
+    assert.ok(!view.includes(".innerHTML"));
+  });
+
   it("is an admin-only section of the Use in your app tab that calls the public MCP endpoint with the chosen key", async () => {
     const [html, view, useInApp] = await Promise.all([
       readAdminFile("index.html"),

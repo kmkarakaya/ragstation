@@ -1,8 +1,8 @@
-import { adminAccessKeyUrl, adminCollectionAccessKeysUrl, adminCollectionSnippetsUrl, adminMutationRequest, apiRequest } from "../api.js";
+import { adminAccessKeyUrl, adminAuditMcpUsageUrl, adminCollectionAccessKeysUrl, adminCollectionSnippetsUrl, adminMutationRequest, apiRequest, normalizeError } from "../api.js";
 import { settingValues } from "./settings.js";
 import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
-import { clearNode, copyToClipboard, createButton, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
+import { clearNode, copyToClipboard, createBadge, createButton, createEl, formatDateTime, getStatusColor, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
 import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
 import { renderMcpTest, setupMcpTest } from "./mcpTest.js";
@@ -17,7 +17,10 @@ function canManageKeys() {
 
 function emptyUseInAppState(collectionId = null) {
     // mode "": the server's default (a written answer when a chat LLM is ready, else the passages).
-    return { collectionId, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: state.useInApp?.kind || "chat-widget", mode: "" };
+    return {
+        collectionId, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: state.useInApp?.kind || "chat-widget", mode: "",
+        mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null,
+    };
 }
 
 /** The key with its middle hidden, so a screen share does not show it whole. */
@@ -50,6 +53,8 @@ export async function loadUseInAppTab() {
     elements.btnUseKeyNew?.classList.toggle("hidden", !manage);
     if (manage) await loadAccessKeys();
     else renderAccessKeys();
+    // The MCP use of each key comes from the audit log, shown on the key it counts (admins only, like the keys).
+    if (manage) await loadMcpUsage();
     await loadSnippets();
 }
 
@@ -72,10 +77,68 @@ async function loadAccessKeys() {
     renderAccessKeys();
 }
 
+/**
+ * How each of the collection's keys is used over MCP (GET /v1/admin/audit-log/mcp-usage). The numbers are the
+ * server's, counted from the audit rows it still keeps; a key with no MCP call is simply not in the answer.
+ */
+async function loadMcpUsage() {
+    const collectionId = state.useInApp.collectionId;
+    try {
+        const data = await apiRequest(adminAuditMcpUsageUrl(collectionId));
+        if (state.useInApp.collectionId !== collectionId) return;
+        state.useInApp.mcpUsage = Array.isArray(data?.mcpUsage) ? data.mcpUsage : [];
+        state.useInApp.mcpUsageRetention = Number.isFinite(data?.logRetentionDays) ? data.logRetentionDays : null;
+        state.useInApp.mcpUsageError = null;
+    } catch (error) {
+        if (state.useInApp.collectionId !== collectionId) return;
+        state.useInApp.mcpUsage = [];
+        state.useInApp.mcpUsageRetention = null;
+        state.useInApp.mcpUsageError = normalizeError(error);
+        showErrorToast(error, "Could not load the MCP use");
+    }
+    renderAccessKeys();
+}
+
+/** The keys' MCP use, by key id (the answer holds one entry per key with at least one MCP call). */
+function mcpUsageByKey() {
+    return new Map((state.useInApp.mcpUsage || []).map((entry) => [entry?.accessKeyId, entry]));
+}
+
+/** What the counts cover, in one line: the log keeps its rows for `logRetentionDays`, or for ever. */
+function renderMcpUsageNote() {
+    const note = elements.useMcpUsageNote;
+    if (!note) return;
+    const { mcpUsage, mcpUsageRetention, mcpUsageError } = state.useInApp;
+    const text = mcpUsageError || mcpUsage.length === 0 ? null
+        : Number.isFinite(mcpUsageRetention)
+            ? `MCP use is counted from the audit rows this server still keeps: entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? "" : "s"} are deleted daily.`
+            : "MCP use is counted from every audit row; this server keeps them for ever.";
+    note.textContent = text || "";
+    note.classList.toggle("hidden", !text);
+}
+
+/** One line on a key's card: its MCP calls and how they went, or that the key has none. Null when unknown. */
+function renderMcpUsage(key) {
+    if (state.useInApp.mcpUsageError) return null;
+    const usage = mcpUsageByKey().get(key.id);
+    const line = createEl("div", "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500");
+    if (!usage) {
+        line.appendChild(createEl("span", "italic", "No MCP call yet"));
+        return line;
+    }
+    line.appendChild(createEl("span", "", `${usage.calls} MCP call${usage.calls === 1 ? "" : "s"}`));
+    if (usage.succeeded > 0) line.appendChild(createBadge(`${usage.succeeded} worked`, getStatusColor("succeeded")));
+    if (usage.failed > 0) line.appendChild(createBadge(`${usage.failed} failed`, getStatusColor("failed")));
+    if (usage.refused > 0) line.appendChild(createBadge(`${usage.refused} refused`, getStatusColor("fail")));
+    line.appendChild(createEl("span", "", `last ${formatDateTime(usage.lastUsedAt)}`));
+    return line;
+}
+
 function renderAccessKeys() {
     const { keys, keysWarnings } = state.useInApp;
     const manage = canManageKeys();
     renderList(elements.useKeysWarnings, manage ? messagesOf(keysWarnings) : []);
+    renderMcpUsageNote();
     clearNode(elements.useKeysList);
     keys.forEach((key) => elements.useKeysList.appendChild(renderKeyItem(key)));
     renderKeyChoice();
@@ -103,6 +166,9 @@ function renderKeyItem(key) {
     messagesOf(key.warnings).forEach((message) => keyWarnings.appendChild(createEl("li", "", message)));
     if (keyWarnings.childElementCount > 0) item.appendChild(keyWarnings);
     item.appendChild(createEl("p", "text-xs text-slate-500", key.lastUsedAt ? `Last used ${formatDateTime(key.lastUsedAt)}` : "Not used yet"));
+    // What this key's AI assistant does over MCP, counted from the audit rows the server still keeps.
+    const mcpUsage = renderMcpUsage(key);
+    if (mcpUsage) item.appendChild(mcpUsage);
     return item;
 }
 
