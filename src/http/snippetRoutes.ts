@@ -11,8 +11,10 @@ import type { RequestContext } from "./requestContext.js";
 
 /**
  * GET /v1/admin/collections/:collectionId/snippets: code that asks the collection through /v1/rag (chat widget,
- * JavaScript, curl, PowerShell, Python), filled in with the server's address, the collection and, with ?accessKeyId, one of its
- * access keys. Generated here so the admin panel and any other client show the same thing.
+ * JavaScript, curl, PowerShell, Python) and the agent-neutral setup of an AI assistant for its MCP server (the
+ * server's connection details, and a prompt the user pastes into any coding assistant), filled in with the server's
+ * address, the collection and, with ?accessKeyId, one of its access keys. Generated here so the admin panel and any
+ * other client show the same thing.
  */
 
 export type SnippetWarning = { code: string; message: string };

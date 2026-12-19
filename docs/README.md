@@ -15,7 +15,7 @@ Running and configuring the server:
 Using the API:
 
 - [building_with_ai.md](./building_with_ai.md): the fastest way to put a collection into an app, what to give an AI coding agent, a copy-paste prompt, the rules a client must follow and an acceptance checklist.
-- [user_api_endpoints.md](./user_api_endpoints.md): the public `/v1/rag` API for people: access keys, readiness, retrieve, query, errors.
+- [user_api_endpoints.md](./user_api_endpoints.md): the public `/v1/rag` API for people: access keys, readiness, retrieve, query, the MCP server for AI assistants, errors.
 - [admin_api_endpoints.md](./admin_api_endpoints.md): the admin `/v1/admin` API: collections, documents, jobs, services, settings, users.
 - [http_workflows.md](./http_workflows.md): step-by-step curl and PowerShell examples.
 - [openapi.yaml](./openapi.yaml): the machine-readable contract. When anything else disagrees with it, fix the other file.

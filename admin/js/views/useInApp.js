@@ -4,6 +4,7 @@ import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, copyToClipboard, createButton, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
+import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
 import { renderMcpTest, setupMcpTest } from "./mcpTest.js";
 
 // ---- "Use in your app" tab: a client of the access keys API and of the generated code (snippets) API ----
@@ -229,6 +230,8 @@ function renderSnippets() {
     elements.btnUseCodeCopy.disabled = !snippet;
     elements.btnUseCodeDownload.classList.toggle("hidden", !snippet?.fileName);
     if (snippet?.fileName) elements.btnUseCodeDownload.textContent = `Download ${snippet.fileName}`;
+    // The MCP connection details and the setup prompt are samples of the same answer, shown above the MCP test.
+    renderMcpSetup(canManageKeys());
 }
 
 /** Written answer (query) or passages only (retrieve); a written answer needs the tenant's chat LLM. */
@@ -285,5 +288,6 @@ export function setupUseInAppTab() {
         if (snippet) copyText(snippet.code, `${snippet.title} code copied.`);
     });
     elements.btnUseCodeDownload?.addEventListener("click", downloadSnippet);
+    setupMcpSetup();
     setupMcpTest();
 }

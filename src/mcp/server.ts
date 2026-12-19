@@ -17,6 +17,7 @@ import type { RequestContext } from "../http/requestContext.js";
 import { auditSafeText } from "../observability/auditThrottle.js";
 import { emitOperationalLog, requestSourceFields } from "../observability/logger.js";
 import { appVersion } from "../version.js";
+import { MCP_TOOL_NAMES } from "./toolNames.js";
 import { collectionSummary, quotedAdminText, searchResultForModel, toolError } from "./toolResults.js";
 
 /**
@@ -29,9 +30,6 @@ import { collectionSummary, quotedAdminText, searchResultForModel, toolError } f
  */
 
 const MCP_FULL_PATH = "/v1/rag/mcp";
-
-/** Product-prefixed, so they do not collide with other servers' tools in clients that do not prefix them. */
-export const MCP_TOOL_NAMES = { list: "ragstation_list_collections", search: "ragstation_search" } as const;
 
 /** How much of a collection's name and description goes into the instructions and the tool description. */
 const MAX_NAME_CHARS = 100;
