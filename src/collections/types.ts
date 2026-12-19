@@ -548,12 +548,17 @@ export type AuditMcpUsage = {
   name: string | null;
   /** The key no longer exists; its rows are still counted. */
   deleted: boolean;
-  /** MCP tool calls in the kept rows (the search and the read-around tools; the listing tools write no row). */
+  /**
+   * Every kept row of this key at `POST /v1/rag/mcp`: the tool calls the server ran (the search and the read-around
+   * tools; the listing tools write no row) and the requests its rate limit turned away. The three outcomes add up
+   * to it, so it is the number the outcomes are read against.
+   */
   calls: number;
   succeeded: number;
   /** Calls that ended in an error, including one the client cancelled. */
   failed: number;
-  /** Calls the rate limit turned away. */
+  /** Requests turned away before a tool ran: the key's rate limit. At most one row a minute per key (the log's
+   *  flood guard), so it is the least of what was turned away. */
   refused: number;
   /** The oldest kept row of this key: not the day it was first used, when the log is pruned. */
   firstKeptAt: string;

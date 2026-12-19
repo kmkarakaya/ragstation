@@ -1677,8 +1677,11 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     const where: string[] = ["tenant_id = @tenantId", "access_key_id IS NOT NULL"];
     const params: Record<string, unknown> = { tenantId: context.tenantId };
     addInFilter(where, params, "collection_id", "mcpCollection", filters.collectionId);
-    // Only the MCP server's own tool calls (details.transport); a key's retrieve and query rows are not these.
-    where.push("json_extract(details_json, '$.transport') = 'mcp'");
+    // This key's MCP use, and nothing else. Two writers reach POST /v1/rag/mcp: the server's own tools mark their
+    // row with details.transport, while the rate limiter's refusal of an MCP request has no transport (the request
+    // log has no operation for the endpoint), so its path tells it. A key's retrieve and query rows are not these.
+    where.push(`(json_extract(details_json, '$.transport') = 'mcp'
+      OR (error_code = 'RATE_LIMIT_EXCEEDED' AND json_extract(details_json, '$.path') = '/v1/rag/mcp'))`);
     const rows = this.db.prepare(`
       SELECT used.access_key_id AS accessKeyId, keys.name AS currentName, used.calls, used.succeeded, used.failed,
         used.refused, used.firstKeptAt, used.lastUsedAt,
