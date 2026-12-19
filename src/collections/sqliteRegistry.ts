@@ -623,9 +623,11 @@ function migrateSchema(db: SqliteDatabase): void {
   // Audit log: the access key a public request used, and the client address (admin requests; public ones when on).
   ensureColumn(db, "operational_logs", "access_key_id", "TEXT");
   ensureColumn(db, "operational_logs", "client_ip", "TEXT");
-  // The vector database each index version lives in, so a server switching databases (RAG_VECTOR_STORE_PREVIOUS)
-  // reads and drops it there. Versions recorded before it get their collection's: the database its active index
-  // was built in (the snapshot's vectorStore; none = chroma, the only one there was before snapshots named it).
+  // The vector database each index version lives in, recorded when it is built, so a server switching databases
+  // (RAG_VECTOR_STORE_PREVIOUS) reads and drops it there. Of the versions recorded before the column, only a
+  // collection's active index is known: its snapshot names the database it was built in (none = chroma, the only one
+  // there was before snapshots named it). Any other version (retired, failed, building) may come from before an
+  // RAG_VECTOR_STORE change, so its database stays unknown (NULL) rather than guessed from the collection's.
   if (!columnExists(db, "physical_collections", "vector_store")) {
     ensureColumn(db, "physical_collections", "vector_store", "TEXT");
     db.exec(`
@@ -636,6 +638,8 @@ function migrateSchema(db: SqliteDatabase): void {
         'chroma'
       )
       WHERE vector_store IS NULL
+        AND EXISTS (SELECT 1 FROM collections c
+          WHERE c.id = physical_collections.collection_id AND c.active_physical_collection = physical_collections.name)
     `);
   }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_operational_logs_access_key_desc
@@ -2801,6 +2805,15 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       SELECT name FROM physical_collections
       WHERE vector_store = ? AND status != 'deleted'
     `).all(vectorStore) as Array<{ name: string }>;
+    return rows.map((row) => row.name);
+  }
+
+  async listPhysicalCollectionNamesOfUnknownStore(): Promise<string[]> {
+    // Versions recorded before physical_collections.vector_store that were not a collection's active index then.
+    const rows = this.db.prepare(`
+      SELECT name FROM physical_collections
+      WHERE vector_store IS NULL AND status != 'deleted'
+    `).all() as Array<{ name: string }>;
     return rows.map((row) => row.name);
   }
 

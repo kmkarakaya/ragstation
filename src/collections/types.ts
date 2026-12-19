@@ -747,6 +747,11 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
    * what a server switching away from it routes there (RAG_VECTOR_STORE_PREVIOUS).
    */
   listPhysicalCollectionNamesInStore?(vectorStore: string): Promise<string[]>;
+  /**
+   * Index versions whose database is not known: recorded before `physical_collections.vector_store` and not a
+   * collection's active index then. A switch drops them in both databases.
+   */
+  listPhysicalCollectionNamesOfUnknownStore?(): Promise<string[]>;
   /** Server-wide: how many collections (not archived) have their active index in this vector database. */
   countCollectionsInStore?(vectorStore: string): Promise<number>;
   /**

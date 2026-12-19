@@ -12,6 +12,10 @@ import type { VectorStoreAdapter } from "./types.js";
  * Which names the previous database holds is known when the server starts (`previousNames`, from the registry's
  * `physical_collections.vector_store`) and never grows while it runs, because nothing is ever created there: the
  * set is fixed for the process. A name outside it is the current database's, as without a switch.
+ *
+ * `unknownNames` are versions recorded before the registry stored their database that were not a collection's active
+ * index then (retired, failed or unfinished builds, possibly from before an earlier RAG_VECTOR_STORE change). Nothing
+ * reads them; dropping one drops it in both databases, since every adapter's drop of a missing collection is a no-op.
  */
 export type SwitchingVectorStoreAdapter = VectorStoreAdapter & {
   readonly current: VectorStoreAdapter;
@@ -24,9 +28,11 @@ export function createSwitchingVectorStoreAdapter(input: {
   current: VectorStoreAdapter;
   previous: VectorStoreAdapter;
   previousNames: Iterable<string>;
+  unknownNames?: Iterable<string>;
 }): SwitchingVectorStoreAdapter {
   const { current, previous } = input;
   const previousNames = new Set(input.previousNames);
+  const unknownNames = new Set(input.unknownNames ?? []);
   const holdsPrevious = (name: string) => previousNames.has(name);
   const storeOf = (name: string) => (holdsPrevious(name) ? previous : current);
 
@@ -37,7 +43,13 @@ export function createSwitchingVectorStoreAdapter(input: {
     holdsPrevious,
     createCollection: (createInput) => current.createCollection(createInput),
     assertReadable: (readableInput) => storeOf(readableInput.name).assertReadable(readableInput),
-    deleteCollection: (deleteInput) => storeOf(deleteInput.name).deleteCollection(deleteInput),
+    async deleteCollection(deleteInput) {
+      if (!unknownNames.has(deleteInput.name) || holdsPrevious(deleteInput.name)) {
+        return storeOf(deleteInput.name).deleteCollection(deleteInput);
+      }
+      // Both are tried even if one fails; the first failure is reported, so the cleanup retries it later.
+      await settleBoth([current.deleteCollection(deleteInput), previous.deleteCollection(deleteInput)]);
+    },
     heartbeat: (heartbeatInput) => current.heartbeat(heartbeatInput),
     distancesByIds: (distancesInput) => storeOf(distancesInput.collectionName).distancesByIds(distancesInput),
     chunksByIndexes: (chunksInput) => storeOf(chunksInput.collectionName).chunksByIndexes(chunksInput),
@@ -46,11 +58,15 @@ export function createSwitchingVectorStoreAdapter(input: {
     vectorStore: (collectionName, embeddings) => storeOf(collectionName).vectorStore(collectionName, embeddings),
     async close() {
       // Both are closed even if one fails; the first failure is reported.
-      const results = await Promise.allSettled([current.close?.(), previous.close?.()]);
-      const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-      if (failed) throw failed.reason;
+      await settleBoth([current.close?.(), previous.close?.()]);
     },
   };
+}
+
+async function settleBoth(work: Array<Promise<unknown> | undefined>): Promise<void> {
+  const results = await Promise.allSettled(work);
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /** The previous database's adapter of a switching adapter, or null for any other adapter. */
@@ -79,9 +95,13 @@ function isSwitchingAdapter(adapter: VectorStoreAdapter): adapter is SwitchingVe
 export async function withPreviousVectorStore(input: {
   current: VectorStoreAdapter;
   previous: VectorStoreAdapter | null;
-  registry: { listPhysicalCollectionNamesInStore?(vectorStore: string): Promise<string[]> };
+  registry: {
+    listPhysicalCollectionNamesInStore?(vectorStore: string): Promise<string[]>;
+    listPhysicalCollectionNamesOfUnknownStore?(): Promise<string[]>;
+  };
 }): Promise<VectorStoreAdapter> {
   if (!input.previous) return input.current;
   const previousNames = await input.registry.listPhysicalCollectionNamesInStore?.(input.previous.type) ?? [];
-  return createSwitchingVectorStoreAdapter({ current: input.current, previous: input.previous, previousNames });
+  const unknownNames = await input.registry.listPhysicalCollectionNamesOfUnknownStore?.() ?? [];
+  return createSwitchingVectorStoreAdapter({ current: input.current, previous: input.previous, previousNames, unknownNames });
 }
