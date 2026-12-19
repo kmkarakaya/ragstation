@@ -23,6 +23,7 @@ import { RagQueryError } from "../src/rag.js";
 import { appVersion } from "../src/version.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
 import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
+import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import { fakeVectorStoreAdapter, type FakeChunk } from "./helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "./helpers/testAdminAuth.js";
 import { waitFor } from "./helpers/waitFor.js";
@@ -974,6 +975,81 @@ describe("the MCP endpoint", () => {
       accessKeyId: key.id, name: "Assistant", deleted: false, calls: 1, succeeded: 1, failed: 0, refused: 0,
       firstKeptAt: row.timestamp, lastUsedAt: row.timestamp,
     }], "a row older than the window is in no number");
+  });
+
+  /**
+   * The four tools working together in the order an assistant goes in — the tool list, the key's collection, its
+   * documents, a search, and a read around the passage the search returned — through the real endpoint with the
+   * key, over the real audit rows the calls write; then the admin reads the key's MCP use and the numbers are the
+   * calls' numbers. Of the five calls only the two retrievals write an audit row (the tool list, the collection
+   * list and the document list write none, by design — pinned in "writes one audit row per search ... and none for
+   * the protocol's own requests"), so the use numbers count those two.
+   */
+  it("works end to end the way an assistant uses it, and the admin's use numbers are the calls' numbers", async () => {
+    // A fresh project root (makeTestRuntimeConfig): the collection's documents live in its temp uploads folder, and
+    // the search's source paths (`data/collections/<id>/...`) are the ones the tools cite files by there.
+    const made = await makeTestRuntimeConfig();
+    try {
+      const chunks: FakeChunk[] = [];
+      const store = fakeVectorStoreAdapter({ count: 3, chunks });
+      const { registry: reg, settle } = await start(made.runtimeConfig, store);
+      const { own, key, bearer } = await seed(reg);
+      const folder = path.join(made.runtimeConfig.uploadsDir, own.id);
+      mkdirSync(path.join(folder, "policies"), { recursive: true });
+      writeFileSync(path.join(folder, "handbook.pdf"), "a");
+      writeFileSync(path.join(folder, "policies", "leave.md"), "bb");
+      // The chunks the active index holds for the read-around, around the passage the search finds.
+      const sourcePath = `data/collections/${own.id}/handbook.pdf`;
+      chunks.push(
+        { chunkIndex: 3, sourcePath, content: "The year before.", metadata: { pageNumber: 2 } },
+        { chunkIndex: 4, sourcePath, content: "Employees get 30 days of leave.", metadata: { pageNumber: 3 } },
+        { chunkIndex: 5, sourcePath, content: "The year after." },
+      );
+
+      // 1. The tool list: the four tools, as any client sees them.
+      const listed = await legacy("tools/list", {}, bearer, 1);
+      assert.deepEqual(listed.message.result.tools.map((tool: any) => tool.name), [LIST, DOCUMENTS, SEARCH, READ_AROUND]);
+
+      // 2. The key's collection.
+      const collections = await legacy("tools/call", { name: LIST, arguments: {} }, bearer, 2);
+      assert.equal(collections.message.result.isError, undefined);
+      assert.deepEqual(collections.message.result.structuredContent.collections.map((entry: any) => entry.id), [own.id]);
+
+      // 3. Its documents, before any search.
+      const documents = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer, 3);
+      assert.equal(documents.message.result.isError, undefined);
+      assert.deepEqual(documents.message.result.structuredContent.documents.map((entry: any) => entry.file),
+        ["handbook.pdf", "policies/leave.md"], "the collection's folder, sorted");
+
+      // 4. A search, and 5. a read around the passage it returned.
+      const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 4);
+      assert.equal(search.message.result.isError, undefined);
+      const passage = search.message.result.structuredContent.passages[0];
+      assert.ok(passage.passageId, "the search gives the passage's id");
+      assert.equal(passage.file, "handbook.pdf");
+      const read = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passage.passageId, before: 1, after: 1 } }, bearer, 5);
+      assert.equal(read.message.result.isError, undefined);
+      assert.deepEqual(read.message.result.structuredContent, {
+        collectionId: own.id,
+        file: "handbook.pdf",
+        before: [{ location: "page 2", content: "The year before." }],
+        after: [{ content: "The year after." }],
+      });
+
+      // The admin's MCP use for the key, over the rows these very calls wrote: the two retrievals, both worked.
+      await settle();
+      const [searched, readAround] = searchRows();
+      assert.deepEqual(searchRows().map((event) => event.details?.tool), [SEARCH, READ_AROUND], "two rows, the search's and the read's");
+      assert.equal(searched!.status, "succeeded");
+      assert.equal(readAround!.status, "succeeded");
+      assert.deepEqual(await mcpUsage(own.id), [{
+        accessKeyId: key.id, name: "Assistant", deleted: false,
+        calls: 2, succeeded: 2, failed: 0, refused: 0,
+        firstKeptAt: searched!.timestamp, lastUsedAt: readAround!.timestamp,
+      }], "the numbers are the calls that wrote rows, and nothing else");
+    } finally {
+      await made.cleanup();
+    }
   });
 
   it("keeps service and model details out of the results", async () => {
