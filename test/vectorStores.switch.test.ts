@@ -145,6 +145,24 @@ describe("the switching adapter", () => {
     await adapter.deleteCollection({ name: "rag_orphan" });
   });
 
+  it("still drops an index version of unknown database in one database when the other fails, and reports the failure", async () => {
+    for (const failing of ["current", "previous"] as const) {
+      const down = new Error(`${failing} database is down`);
+      const current = memoryStore("pgvector");
+      const previous = memoryStore("chroma");
+      for (const store of [current, previous]) await store.createCollection({ name: "rag_orphan", distanceMetric: "l2" });
+      const broken = failing === "current" ? current : previous;
+      const working = failing === "current" ? previous : current;
+      broken.deleteCollection = async () => { throw down; };
+      const adapter = createSwitchingVectorStoreAdapter({ current, previous, previousNames: [], unknownNames: ["rag_orphan"] });
+
+      await assert.rejects(adapter.deleteCollection({ name: "rag_orphan" }), (error) => error === down);
+      // The drop in the other database was still made, and the failing one keeps its copy for the next sweep.
+      await assert.rejects(working.assertReadable({ name: "rag_orphan" }));
+      assert.deepEqual(await broken.assertReadable({ name: "rag_orphan" }), { count: 0 });
+    }
+  });
+
   it("passes the registry's index versions of unknown database to the switching adapter", async () => {
     const previous = memoryStore("chroma");
     await previous.createCollection({ name: "rag_orphan", distanceMetric: "l2" });
