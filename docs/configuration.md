@@ -19,7 +19,7 @@ There is no config file. Every setting has a default, so a fresh server runs wit
 | `RAG_PGVECTOR_URL` | empty | With `RAG_VECTOR_STORE=pgvector` or `RAG_VECTOR_STORE_PREVIOUS=pgvector` (and required then): the PostgreSQL connection string, such as `postgres://user:password@localhost:5432/ragstation`. Ignored otherwise |
 | `RAG_QDRANT_URL` | empty | With `RAG_VECTOR_STORE=qdrant` or `RAG_VECTOR_STORE_PREVIOUS=qdrant` (and required then): the address of Qdrant's REST API, such as `http://localhost:6333`. Ignored otherwise |
 | `RAG_WEAVIATE_URL` | empty | With `RAG_VECTOR_STORE=weaviate` or `RAG_VECTOR_STORE_PREVIOUS=weaviate` (and required then): the address of Weaviate's REST API, such as `http://localhost:8080`. Ignored otherwise |
-| `RAG_WEAVIATE_GRPC_URL` | the host of `RAG_WEAVIATE_URL`, port `50051` | With `RAG_VECTOR_STORE=weaviate`: the address of Weaviate's gRPC API, such as `http://localhost:50051` (`https://` for TLS). Ignored otherwise |
+| `RAG_WEAVIATE_GRPC_URL` | the host of `RAG_WEAVIATE_URL`, port `50051` | With `RAG_VECTOR_STORE=weaviate` or `RAG_VECTOR_STORE_PREVIOUS=weaviate`: the address of Weaviate's gRPC API, such as `http://localhost:50051` (`https://` for TLS). Ignored otherwise |
 | `RAG_EMBEDDING_CACHE_DIR` | `models` | Where the built-in embedding model is downloaded; the reranker model, the [retrieval models](./admin_api_endpoints.md#retrieval-models) added in the panel and OCR language data (`models/ocr`) are stored here too |
 | `RAG_EMBEDDING_BUILTIN_THREADS` | `0` | CPU threads of the built-in model; `0` = automatic |
 | `RAG_SAMPLE_COLLECTION` | `true` | `false` skips the "Sample documents" collection on the very first start |
