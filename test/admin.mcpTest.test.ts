@@ -19,6 +19,7 @@ let protocol: McpProtocol;
 
 const searchTool: McpTool = { name: "ragstation_search", inputSchema: { properties: { question: {}, k: {} } } };
 const listTool: McpTool = { name: "ragstation_list_collections", inputSchema: { properties: {} } };
+const documentsTool: McpTool = { name: "ragstation_list_documents", inputSchema: { properties: {} } };
 
 function readAdminFile(file: string): Promise<string> {
   return readFile(path.resolve(process.cwd(), "admin", file), "utf8");
@@ -52,6 +53,7 @@ describe("admin panel MCP test", () => {
     });
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "" }), { question: "q" });
     assert.deepEqual(protocol.mcpToolArguments(listTool, { question: "q", k: "3" }), {});
+    assert.deepEqual(protocol.mcpToolArguments(documentsTool, { question: "q", k: "3" }), {}, "the documents tool takes no arguments");
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
@@ -100,6 +102,7 @@ describe("admin panel MCP test", () => {
     assert.ok(view.includes("Authorization: `Bearer ${key.key}`"), "signs in with the access key");
     assert.ok(view.includes('credentials: "omit"'), "never with the admin's session");
     assert.ok(view.includes('rpc("initialize"') && view.includes('rpc("tools/list"') && view.includes('rpc("tools/call"'));
+    assert.ok(view.includes("mcp.tools = Array.isArray(listed?.tools)"), "the tool list is what the server answers, so a new tool needs no panel change");
     assert.ok(view.includes("elements.useMcpLog.textContent +="), "shows the JSON as text, never as HTML");
     assert.ok(!view.includes(".innerHTML"));
   });

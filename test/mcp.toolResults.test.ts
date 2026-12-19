@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { RagCollection } from "../src/collections/types.js";
+import type { CollectionFile } from "../src/documents/collectionFiles.js";
 import { HttpError } from "../src/http/errors.js";
-import { collectionFilePrefixes, collectionSummary, quotedAdminText, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
+import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, quotedAdminText, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
 import { RagQueryError, type RetrievalResult } from "../src/rag.js";
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
@@ -165,6 +166,52 @@ describe("searchResultForModel", () => {
   });
 });
 
+describe("documentsResultForModel", () => {
+  const doc = (name: string, extra: Partial<CollectionFile> = {}): CollectionFile => ({
+    name, sizeBytes: 10, modifiedAt: "2026-12-19T00:00:00.000Z", supported: true, ocrNeed: null, ...extra,
+  });
+
+  it("gives the documents sorted by file name, each with the four fields and nothing else", () => {
+    const shown = documentsResultForModel({ collectionId: "handbook", files: [doc("policies/leave.md"), doc("handbook.pdf")] });
+    assert.deepEqual(shown, {
+      collectionId: "handbook",
+      fileCount: 2,
+      documents: [
+        { file: "handbook.pdf", sizeBytes: 10, modifiedAt: "2026-12-19T00:00:00.000Z", ocrNeed: null },
+        { file: "policies/leave.md", sizeBytes: 10, modifiedAt: "2026-12-19T00:00:00.000Z", ocrNeed: null },
+      ],
+    }, "no absolute path, no supported flag: the handler lists only what the indexer reads");
+  });
+
+  it("folds a file name to one line and bounds it, as the setup samples fold the texts they quote", () => {
+    // A folder collection's names carry no rule of their own: quotes stay data, but control characters and the two
+    // line separators cannot break the name into lines, and a name cannot grow past the upload limit.
+    assert.equal(documentFileName('a"b\nc\u0000d\u2028e'), 'a"b c d e');
+    const long = documentFileName("x".repeat(300));
+    assert.equal(long.length, MAX_FILE_NAME_CHARS);
+    assert.ok(long.endsWith("…"), "cut with an ellipsis");
+    const shown = documentsResultForModel({ collectionId: "c", files: [doc("tab\there.md")] });
+    assert.equal(shown.documents[0]!.file, "tab here.md", "and the result folds it too");
+  });
+
+  it("leaves out documents beyond the bound and counts them, as the search result does with its text budget", () => {
+    assert.equal(MAX_LISTED_DOCUMENTS, 200);
+    const files = ["a", "b", "c", "d"].map((name) => doc(`${name}.md`));
+    const shown = documentsResultForModel({ collectionId: "c", files, maxDocuments: 2 });
+    assert.deepEqual(shown.documents.map((entry) => entry.file), ["a.md", "b.md"], "sorted, the first two");
+    assert.equal(shown.fileCount, 4, "the total beyond the bound");
+    assert.equal(shown.omittedDocuments, 2);
+    assert.equal(shown.note, "2 more documents were left out to keep the result small; the list is sorted by file name.");
+  });
+
+  it("says when the collection holds no documents, and passes the OCR knowledge through", () => {
+    const empty = documentsResultForModel({ collectionId: "c", files: [] });
+    assert.deepEqual(empty, { collectionId: "c", fileCount: 0, documents: [], note: "The collection holds no documents yet." });
+    const shown = documentsResultForModel({ collectionId: "c", files: [doc("scan.png", { ocrNeed: "image_file" })] });
+    assert.equal(shown.documents[0]!.ocrNeed, "image_file");
+  });
+});
+
 describe("quotedAdminText", () => {
   it("quotes an administrator's text on one line, bounded", () => {
     assert.equal(quotedAdminText("Tax\nrulings\u2028 \"2025\"\u0007", 100), JSON.stringify('Tax rulings "2025"'));
@@ -196,6 +243,12 @@ describe("toolError", () => {
     assert.equal(leaky.text, "EMBEDDING_DIMENSION_MISMATCH: The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it. (request id req-1)");
     const unknown = toolError(new HttpError(409, "COLLECTION_INDEX_ALREADY_RUNNING", "Job j1 runs on /data/x."), context);
     assert.equal(unknown.text, "COLLECTION_INDEX_ALREADY_RUNNING: The search failed on the server. (request id req-1)");
+  });
+
+  it("names what failed in the fallback sentence for a tool that is not a search", () => {
+    const failure = toolError(new Error("ENOENT: no such file"), context, "document list");
+    assert.equal(failure.text, "INTERNAL_ERROR: The document list failed on the server. (request id req-1)");
+    assert.equal(toolError(new Error("ENOENT"), context).text, "INTERNAL_ERROR: The search failed on the server. (request id req-1)", "and the search keeps its own wording");
   });
 
   it("keeps an internal error's own text out of the audit row too", () => {
