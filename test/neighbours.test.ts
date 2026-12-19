@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MAX_RETRIEVAL_K } from "../src/config.js";
 import { MAX_PASSAGE_RANGE_CHUNKS } from "../src/mcp/toolResults.js";
-import { buildNeighbourContext, joinOverlapping, NEIGHBOUR_WINDOW_MAX, neighbourChunkIndexes } from "../src/neighbours.js";
+import { buildNeighbourContext, joinOverlapping, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN, neighbourChunkIndexes } from "../src/neighbours.js";
 import type { RagSource } from "../src/rag.js";
 
 const src = (sourcePath: string, chunkIndex: number, content: string, extra: Record<string, unknown> = {}): RagSource => ({
@@ -11,6 +11,10 @@ const src = (sourcePath: string, chunkIndex: number, content: string, extra: Rec
   content,
   ...extra,
 });
+
+/** The chunks the real loader fetches for these found passages: the indexes within `window` of one of them. */
+const around = (found: RagSource[], window: number): RagSource[] =>
+  neighbourChunkIndexes(found, window).map((chunkIndex) => src("a", chunkIndex, `chunk ${chunkIndex}`));
 
 describe("neighbourChunkIndexes", () => {
   it("lists the indexes around the found ones, excluding the found ones", () => {
@@ -98,20 +102,38 @@ describe("buildNeighbourContext", () => {
   });
 
   it("never merges more chunks into one block than a passageId can name", () => {
-    // The widest block one search can make: its most passages (MAX_RETRIEVAL_K, the largest k) in one file, one
-    // after another, with the widest window (NEIGHBOUR_WINDOW_MAX) merged onto each end. A search issues a
-    // passageId for the range of the block its passage sits in, so this is the widest range that id must carry:
-    // the read-around tool refuses a wider one (MAX_PASSAGE_RANGE_CHUNKS), and this is why that is not too tight.
-    const found = Array.from({ length: MAX_RETRIEVAL_K }, (_, rank) => src("a", 10 + rank, `found ${10 + rank}`));
-    const neighbours = [
-      ...Array.from({ length: NEIGHBOUR_WINDOW_MAX }, (_, distance) => src("a", 10 - NEIGHBOUR_WINDOW_MAX + distance, `before ${distance}`)),
-      ...Array.from({ length: NEIGHBOUR_WINDOW_MAX }, (_, distance) => src("a", 10 + MAX_RETRIEVAL_K + distance, `after ${distance}`)),
-    ];
-    const built = buildNeighbourContext({ found, neighbours, window: NEIGHBOUR_WINDOW_MAX, remainingChars: null });
-    const ranges = built.blockRanges.filter((range): range is { start: number; end: number } => range !== null);
-    const widest = Math.max(...ranges.map((range) => range.end - range.start + 1));
-    assert.equal(built.added, 2 * NEIGHBOUR_WINDOW_MAX);
-    assert.equal(widest, MAX_PASSAGE_RANGE_CHUNKS, "the widest real range is exactly the bound the tool allows");
+    // A search issues a passageId for the range of the block its passage sits in, so the bound the read-around tool
+    // allows (MAX_PASSAGE_RANGE_CHUNKS) must be the widest block the real code makes. The widest one is the most
+    // passages of one file (MAX_RETRIEVAL_K, the largest k) at the widest gap that bridges them into a single
+    // block, with the widest window (NEIGHBOUR_WINDOW_MAX) merged onto each end of the run.
+    const widest = (found: RagSource[], window: number) => {
+      const built = buildNeighbourContext({ found, neighbours: around(found, window), window, remainingChars: null });
+      const ranges = built.blockRanges.filter((range): range is { start: number; end: number } => range !== null);
+      return Math.max(...ranges.map((range) => range.end - range.start + 1));
+    };
+    const spaced = (count: number, gap: number) =>
+      Array.from({ length: count }, (_, rank) => src("a", 100 + rank * gap, `found ${100 + rank * gap}`));
+
+    // Consecutive found chunks: their own count plus the window on each end.
+    const consecutive = spaced(MAX_RETRIEVAL_K, 1);
+    assert.equal(widest(consecutive, NEIGHBOUR_WINDOW_MAX), MAX_RETRIEVAL_K + 2 * NEIGHBOUR_WINDOW_MAX);
+    // Spaced at the widest gap that still bridges (2 * window + 1): every passage joins the one block, so the
+    // widest real range is k * (2 * window + 1) — exactly the bound, and no real id is wider than it.
+    const bridging = 2 * NEIGHBOUR_WINDOW_MAX + 1;
+    const worst = spaced(MAX_RETRIEVAL_K, bridging);
+    assert.equal(widest(worst, NEIGHBOUR_WINDOW_MAX), MAX_PASSAGE_RANGE_CHUNKS, "the widest real range is exactly the bound the tool allows");
+    // The same, one window narrower: its own widest bridging gap, so a narrower window cannot ask for more.
+    assert.equal(widest(spaced(MAX_RETRIEVAL_K, 2 * (NEIGHBOUR_WINDOW_MAX - 1) + 1), NEIGHBOUR_WINDOW_MAX - 1), MAX_RETRIEVAL_K * (2 * (NEIGHBOUR_WINDOW_MAX - 1) + 1));
+    // One chunk wider than the bridging gap: two blocks, each the window plus the passage itself.
+    assert.equal(widest(spaced(MAX_RETRIEVAL_K, bridging + 1), NEIGHBOUR_WINDOW_MAX), 2 * NEIGHBOUR_WINDOW_MAX + 1);
+
+    // Every window, every gap up to and past the widest bridging one, the most passages of one file: none is wider.
+    for (let window = NEIGHBOUR_WINDOW_MIN; window <= NEIGHBOUR_WINDOW_MAX; window += 1) {
+      for (let gap = 1; gap <= 2 * window + 2; gap += 1) {
+        const width = widest(spaced(MAX_RETRIEVAL_K, gap), window);
+        assert.ok(width <= MAX_PASSAGE_RANGE_CHUNKS, `window ${window}, gap ${gap}: a block of ${width} chunks`);
+      }
+    }
   });
 
   it("keeps blocks in the order of their best found passage", () => {

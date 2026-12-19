@@ -6,6 +6,8 @@ import type { RagCollection } from "../src/collections/types.js";
 import type { CollectionFile } from "../src/documents/collectionFiles.js";
 import { HttpError } from "../src/http/errors.js";
 import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, MAX_PASSAGE_ID_CHARS, MAX_PASSAGE_RANGE_CHUNKS, MAX_READ_AROUND_CHUNKS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, parsePassageId, passageIdFor, quotedAdminText, readAroundForModel, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
+import { buildNeighbourContext, NEIGHBOUR_WINDOW_MAX, neighbourChunkIndexes } from "../src/neighbours.js";
+import { MAX_RETRIEVAL_K } from "../src/config.js";
 import { RagQueryError, type RetrievalResult } from "../src/rag.js";
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
@@ -212,6 +214,33 @@ describe("passageId and readAroundForModel", () => {
     // An id longer than any the server issues is refused without decoding it.
     assert.equal(parsePassageId(passageIdFor(0, 0, "x").padEnd(MAX_PASSAGE_ID_CHARS + 1, "=")), null);
     assert.ok(parsePassageId(passageIdFor(0, 0, "x")), "and a real id of its own length parses");
+  });
+
+  it("reads the widest passage a search can issue, the one the bound is set for", () => {
+    // The bound exists so no real id is refused. The widest block the real neighbour code makes is MAX_RETRIEVAL_K
+    // found passages of one file at the widest gap that bridges them, with NEIGHBOUR_WINDOW_MAX on each end (the
+    // derivation in test/neighbours.test.ts); its id must parse and read, not answer PASSAGE_NOT_FOUND.
+    const gap = 2 * NEIGHBOUR_WINDOW_MAX + 1;
+    const found = Array.from({ length: MAX_RETRIEVAL_K }, (_, rank) => ({
+      sourcePath: fileA, chunkIndex: 100 + rank * gap, content: `chunk ${100 + rank * gap} of the handbook`,
+    }));
+    const built = buildNeighbourContext({
+      found,
+      neighbours: neighbourChunkIndexes(found, NEIGHBOUR_WINDOW_MAX).map((chunkIndex) => ({ sourcePath: fileA, chunkIndex, content: `chunk ${chunkIndex} of the handbook` })),
+      window: NEIGHBOUR_WINDOW_MAX,
+      remainingChars: null,
+    });
+    const index = built.blockRanges.findIndex((range) => range !== null && range.end - range.start + 1 === MAX_PASSAGE_RANGE_CHUNKS);
+    assert.ok(index >= 0, "the real code makes a block as wide as the bound");
+    const range = built.blockRanges[index]!;
+    // The server's own steps for that id: the read builds one chunk index per chunk of the range plus the sides.
+    const chunks = [];
+    for (let chunkIndex = range.start - MAX_READ_AROUND_CHUNKS; chunkIndex <= range.end + MAX_READ_AROUND_CHUNKS; chunkIndex += 1) {
+      chunks.push(chunk(chunkIndex, fileA, `chunk ${chunkIndex} of the handbook`));
+    }
+    const outcome = readAroundForModel({ collection, runtimeConfig, passage: parsePassageId(passageIdFor(range.start, range.end, built.blocks[index]!.content))!, chunks, before: MAX_READ_AROUND_CHUNKS, after: MAX_READ_AROUND_CHUNKS });
+    assert.ok(outcome.ok, "the widest real passage reads");
+    assert.ok(outcome.ok && outcome.result.file === "a.md");
   });
 
   it("reads before only, after only, and both, each in file order", () => {

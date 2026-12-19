@@ -335,12 +335,15 @@ export function passageIdFor(start: number, end: number, content: string): strin
 }
 
 /**
- * The widest chunk range a real passageId can name. A search returns at most `MAX_RETRIEVAL_K` passages and the
- * neighbouring passages merge at most `NEIGHBOUR_WINDOW_MAX` chunks onto each end of the run a passage sits in, so
- * the widest passage a search can issue spans that many chunks. An id wider than this names no passage: it is
- * refused here, because the read builds one chunk index per chunk of the range an id names.
+ * The widest chunk range a real passageId can name. A search returns at most `MAX_RETRIEVAL_K` passages of any one
+ * file, and with neighbouring passages on the chunks around them are merged into one block: a found passage brings
+ * in `NEIGHBOUR_WINDOW_MAX` chunks on each side, so the gap between two found passages of the same file is filled —
+ * they land in the one block — exactly while it is at most `2 * NEIGHBOUR_WINDOW_MAX + 1` chunks. The widest block
+ * is therefore all of them at that widest gap, spaced apart as well as consecutive: `MAX_RETRIEVAL_K * (2 *
+ * NEIGHBOUR_WINDOW_MAX + 1)`. An id wider than this names no passage: it is refused here, because the read builds
+ * one chunk index per chunk of the range an id names, and no real read needs more than this.
  */
-export const MAX_PASSAGE_RANGE_CHUNKS = MAX_RETRIEVAL_K + 2 * NEIGHBOUR_WINDOW_MAX;
+export const MAX_PASSAGE_RANGE_CHUNKS = MAX_RETRIEVAL_K * (2 * NEIGHBOUR_WINDOW_MAX + 1);
 
 /** How long a passageId may be. One the server issues is about 60 characters; a longer one is refused before it is decoded. */
 export const MAX_PASSAGE_ID_CHARS = 128;
