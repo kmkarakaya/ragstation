@@ -456,8 +456,9 @@ paths:
         rate limit; each search and each read-around writes one audit row (operation `retrieve`,
         details.transport `mcp`, details.tool naming the tool). Errors
         before the protocol (key, origin, rate limit, body) are ApiErrorResponse bodies; protocol errors are
-        JSON-RPC errors, and a failed search is a tool result with `isError` true whose text starts with the
-        error code and says whether to try again, never the error's own message. GET and DELETE are answered
+        JSON-RPC errors, and a failed tool call is a tool result with `isError` true whose text starts with the
+        error code, is worded for the tool that failed, says whether to try again, and never carries the error's
+        own message. GET and DELETE are answered
         405 (Allow POST). The protocol: https://modelcontextprotocol.io/specification.
       parameters:
         - $ref: "#/components/parameters/XRequestId"
