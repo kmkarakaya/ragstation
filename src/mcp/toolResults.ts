@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Document } from "@langchain/core/documents";
 import type { RagCollection } from "../collections/types.js";
-import type { ResolvedConfig } from "../config.js";
+import { MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import { collectionFolder, type CollectionFile } from "../documents/collectionFiles.js";
 import { auditErrorMessage, buildErrorReply } from "../http/errors.js";
 import type { RequestContext } from "../http/requestContext.js";
-import { joinOverlapping } from "../neighbours.js";
+import { joinOverlapping, NEIGHBOUR_WINDOW_MAX } from "../neighbours.js";
 import { publicSourcePath } from "../paths.js";
 import { describeSourceLocation, sourceLocation, type ContextPassage, type RagSource, type RetrievalResult, type SourceLocation } from "../rag.js";
 
@@ -334,8 +334,26 @@ export function passageIdFor(start: number, end: number, content: string): strin
   return Buffer.from(JSON.stringify({ s: start, e: end, h: passageHash(content) })).toString("base64url");
 }
 
-/** The id's parts, or null when the id is damaged or was not issued by a search of this server. */
+/**
+ * The widest chunk range a real passageId can name. A search returns at most `MAX_RETRIEVAL_K` passages and the
+ * neighbouring passages merge at most `NEIGHBOUR_WINDOW_MAX` chunks onto each end of the run a passage sits in, so
+ * the widest passage a search can issue spans that many chunks. An id wider than this names no passage: it is
+ * refused here, because the read builds one chunk index per chunk of the range an id names.
+ */
+export const MAX_PASSAGE_RANGE_CHUNKS = MAX_RETRIEVAL_K + 2 * NEIGHBOUR_WINDOW_MAX;
+
+/** How long a passageId may be. One the server issues is about 60 characters; a longer one is refused before it is decoded. */
+export const MAX_PASSAGE_ID_CHARS = 128;
+
+/**
+ * The id's parts, or null when the id is damaged, was not issued by a search of this server, or names a range no
+ * search can issue. Every refusal is the same null, so the caller cannot tell a forged id from one that never was.
+ *
+ * The id is the caller's input and its range decides how much work the read does, so nothing in it may cost more
+ * than a real id does: its length is checked before it is decoded, and its range before anything is built from it.
+ */
 export function parsePassageId(id: string): { start: number; end: number; hash: string } | null {
+  if (id.length > MAX_PASSAGE_ID_CHARS) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));
@@ -344,8 +362,10 @@ export function parsePassageId(id: string): { start: number; end: number; hash: 
   }
   if (typeof parsed !== "object" || parsed === null) return null;
   const { s, e, h } = parsed as Record<string, unknown>;
-  if (!Number.isInteger(s) || !Number.isInteger(e)) return null;
+  // Safe integers only: past them, counting up by one does not reach the end of a range.
+  if (!Number.isSafeInteger(s) || !Number.isSafeInteger(e)) return null;
   if ((s as number) < 0 || (e as number) < (s as number)) return null;
+  if ((e as number) - (s as number) + 1 > MAX_PASSAGE_RANGE_CHUNKS) return null;
   if (typeof h !== "string" || !/^[0-9a-f]{16}$/.test(h)) return null;
   return { start: s as number, end: e as number, hash: h };
 }

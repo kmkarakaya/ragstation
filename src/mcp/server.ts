@@ -366,7 +366,9 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       const before = args.before ?? 1;
       const after = args.after ?? 1;
       // One read of the vector store for the whole range, as the neighbouring passages do; the file is taken from
-      // the stored chunks, never from the call, so the tool cannot read past the passage's file.
+      // the stored chunks, never from the call, so the tool cannot read past the passage's file. The id parsed, so
+      // its range is one a search can issue (MAX_PASSAGE_RANGE_CHUNKS) and this list is bounded with it: a forged
+      // id cannot make the server build a list of millions of indexes.
       const indexes: number[] = [];
       for (let index = Math.max(0, passage.start - before); index <= passage.end + after; index += 1) indexes.push(index);
       const adapter = deps.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig);

@@ -384,6 +384,27 @@ describe("the MCP endpoint", () => {
     }
   });
 
+  it("refuses a forged passageId whose range no search can issue, before the index is read", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg } = await start({}, store);
+    const { bearer } = await seed(reg);
+
+    // An id of a real shape with a range no search can issue: the read builds one chunk index per chunk of the
+    // range, so an unbounded range is one request that makes the server build and send a list of millions. It is
+    // refused like an id that never was, and the index is never read for it.
+    const forged = (end: number) => Buffer.from(JSON.stringify({ s: 0, e: end, h: "0123456789abcdef" })).toString("base64url");
+    for (const end of [500_000, 1_000_000]) {
+      const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: forged(end), before: 10, after: 10 } }, bearer);
+      assert.equal(called.message.result.isError, true, String(end));
+      assert.match(called.message.result.content[0].text, /^PASSAGE_NOT_FOUND: /, "the same answer as any unknown id");
+    }
+    assert.deepEqual(store.chunksByIndexesCalls, [], "no list of chunk indexes was built and read");
+
+    const rows = searchRows().filter((row) => row.details?.tool === READ_AROUND);
+    assert.deepEqual(rows.map((row) => [row!.status, row!.errorCode]), [["failed", "PASSAGE_NOT_FOUND"], ["failed", "PASSAGE_NOT_FOUND"]]);
+  });
+
   it("reads around a passage at the file's start and says so when the file holds nothing around it", async () => {
     const chunks: FakeChunk[] = [];
     const store = fakeVectorStoreAdapter({ count: 3, chunks });

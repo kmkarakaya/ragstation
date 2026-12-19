@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { RagCollection } from "../src/collections/types.js";
 import type { CollectionFile } from "../src/documents/collectionFiles.js";
 import { HttpError } from "../src/http/errors.js";
-import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, MAX_READ_AROUND_CHUNKS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, parsePassageId, passageIdFor, quotedAdminText, readAroundForModel, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
+import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, MAX_PASSAGE_ID_CHARS, MAX_PASSAGE_RANGE_CHUNKS, MAX_READ_AROUND_CHUNKS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, parsePassageId, passageIdFor, quotedAdminText, readAroundForModel, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
 import { RagQueryError, type RetrievalResult } from "../src/rag.js";
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
@@ -196,6 +196,22 @@ describe("passageId and readAroundForModel", () => {
     assert.equal(parsePassageId(forged({ s: 3, e: 1, h: "0123456789abcdef" })), null, "an end before the start");
     assert.equal(parsePassageId(forged({ s: 1, e: 1, h: "abc" })), null, "a fingerprint of the wrong shape");
     assert.equal(parsePassageId(forged([1, 2])), null, "not an object");
+  });
+
+  it("refuses a forged id whose range is wider than any a search can issue, before any work", () => {
+    // The id is a caller's input: its range decides how many chunk indexes the read builds, so a forged wide one
+    // must be refused like an unknown id (the same null, so the same PASSAGE_NOT_FOUND), never read from.
+    const forged = (payload: unknown) => Buffer.from(JSON.stringify(payload)).toString("base64url");
+    assert.equal(parsePassageId(forged({ s: 0, e: 50_000_000, h: "0123456789abcdef" })), null, "the check's forged id");
+    assert.equal(parsePassageId(forged({ s: 0, e: 1_000_000_000, h: "0123456789abcdef" })), null, "a wider one");
+    assert.equal(parsePassageId(forged({ s: 0, e: Number.MAX_SAFE_INTEGER, h: "0123456789abcdef" })), null, "the largest one");
+    assert.equal(parsePassageId(forged({ s: 2 ** 53, e: 2 ** 53, h: "0123456789abcdef" })), null, "an index past the safe integers, where counting up by one does not end");
+    // The widest range a real passage can have is accepted, and one chunk more is not: the bound is the real one.
+    assert.ok(parsePassageId(passageIdFor(0, MAX_PASSAGE_RANGE_CHUNKS - 1, "a whole file")), "the widest real range parses");
+    assert.equal(parsePassageId(passageIdFor(0, MAX_PASSAGE_RANGE_CHUNKS, "one chunk too wide")), null);
+    // An id longer than any the server issues is refused without decoding it.
+    assert.equal(parsePassageId(passageIdFor(0, 0, "x").padEnd(MAX_PASSAGE_ID_CHARS + 1, "=")), null);
+    assert.ok(parsePassageId(passageIdFor(0, 0, "x")), "and a real id of its own length parses");
   });
 
   it("reads before only, after only, and both, each in file order", () => {
