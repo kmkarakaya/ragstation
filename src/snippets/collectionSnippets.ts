@@ -609,6 +609,11 @@ reaches; localhost works only on the server's own computer.
  * A prompt for any coding assistant: the user pastes it, and the assistant adds the server to its own MCP settings
  * in its own format instead of being told one client's command or file. It is read by a language model, so the
  * values are plain `name: value` lines between two marked lines, and the prompt says they are data.
+ *
+ * The first step and the refusal rule of step 5 are a field-test result: an assistant given the placeholder key
+ * searched the user's disk for a key and found a deleted one. Unlike the code samples, whose placeholder is inert
+ * until the user replaces it, a placeholder in a prompt is an invitation to "fix" it, so the prompt says what to
+ * do instead: stop, ask, and never look for a credential anywhere else.
  */
 function mcpSetupPrompt(input: CollectionSnippetInput, key: string): string {
   return `Add an MCP server to your own settings, then check that it works. Use the format and the settings your
@@ -628,13 +633,19 @@ ${MCP_PROMPT_BLOCK_END}
 
 Do this, in this order:
 
-1. Add the server under the name above, with that url, that transport and that header, in your own MCP settings.
-2. Do not write the key into a file that is committed or shared (a project's settings file in a repository, for
+1. Look at the key in the header value above. If it is ${ACCESS_KEY_PLACEHOLDER}, that is a placeholder, not a
+   key: stop here, ask me for a real one and wait for my answer; use the key I give you in the header from then
+   on. Never look for a key or any other credential anywhere else (files, databases, environment variables, other
+   settings), and never use one you find there.
+2. Add the server under the name above, with that url, that transport and that header, in your own MCP settings.
+3. Do not write the key into a file that is committed or shared (a project's settings file in a repository, for
    example). Keep it where your assistant keeps its own secrets. If it has no such place, say so and ask me before
    you write the key anywhere.
-3. If your settings are only read when you start, tell me what I have to do first and wait for me; do not assume.
-4. Then connect and call the tool ${promptValue(MCP_TOOL_NAMES.list)} once, and show me what it returns.
-5. Tell me what you changed, and whether you had to be reloaded or restarted to pick the settings up.
+4. If your settings are only read when you start, tell me what I have to do first and wait for me; do not assume.
+5. Then connect and call the tool ${promptValue(MCP_TOOL_NAMES.list)} once, and show me what it returns. If the
+   server refuses the key (401, ACCESS_KEY_REQUIRED or ACCESS_KEY_INVALID), stop there: show me the error and ask
+   me for a valid key. Do not try another key and do not look for one anywhere else.
+6. Tell me what you changed, and whether you had to be reloaded or restarted to pick the settings up.
 
 Do not search the collection for anything else, and do not answer a question from it until I ask.`;
 }

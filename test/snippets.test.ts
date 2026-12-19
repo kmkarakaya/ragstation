@@ -147,6 +147,26 @@ describe("generated code samples", () => {
     assert.equal(lines.filter((line) => line === MCP_PROMPT_BLOCK_END).length, 1, "one end of the block");
   });
 
+  it("stops and asks when the key is the placeholder or the server refuses it", () => {
+    // A field test found an assistant given the placeholder searching the user's disk for a key and reading a
+    // deleted one out of an old file. The prompt now says, for both cases (a key chosen and none chosen), that a
+    // placeholder or a refused key means stop and ask the user, and forbids looking for a credential anywhere else.
+    for (const accessKey of ["rsk_real_key_1", null] as const) {
+      const prompt = snippet(buildCollectionSnippets({ ...input, accessKey, mode: "retrieve" }), "mcp-setup-prompt");
+      const flat = prompt.replace(/\s+/g, " ");
+      // The header value carries the chosen key, or the placeholder when none is chosen.
+      const header = `header: ${JSON.stringify(`Authorization: Bearer ${accessKey ?? ACCESS_KEY_PLACEHOLDER}`)}`;
+      assert.ok(promptBlock(prompt).includes(header), "the header line carries the key or the placeholder");
+      assert.ok(flat.includes(`If it is ${ACCESS_KEY_PLACEHOLDER}, that is a placeholder, not a key: stop here, ask me for a real one and wait for my answer`));
+      assert.ok(flat.includes("use the key I give you in the header from then on"));
+      assert.ok(flat.includes("Never look for a key or any other credential anywhere else (files, databases, environment variables, other settings), and never use one you find there."));
+      assert.ok(flat.includes("If the server refuses the key (401, ACCESS_KEY_REQUIRED or ACCESS_KEY_INVALID), stop there: show me the error and ask me for a valid key."));
+      assert.ok(flat.includes("Do not try another key and do not look for one anywhere else."));
+      // The values block is untouched by the new text: still exactly six data lines.
+      assert.equal(promptBlock(prompt).length, 6);
+    }
+  });
+
   it("names no one assistant in any sample", () => {
     // The maintainer's decision: the panel and the docs favour no assistant. A sample is for any MCP client, and
     // the setup prompt asks the assistant for its own format instead of naming one.
