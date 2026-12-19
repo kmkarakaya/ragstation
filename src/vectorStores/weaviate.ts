@@ -400,8 +400,13 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
 
     async deleteCollection(input) {
       fixed.delete(input.name);
-      // Weaviate answers a collection that does not exist as done (the cleanup relies on it).
-      await weaviateCall(input.name, async () => (await client()).collections.delete(weaviateCollectionName(input.name)));
+      // Weaviate answers a collection that does not exist as done (the cleanup relies on it). Its own deadline: a
+      // caller of this call has none to pass (the retired-index sweep).
+      await weaviateCall(
+        input.name,
+        async () => (await client()).collections.delete(weaviateCollectionName(input.name)),
+        { timeoutMs: runtimeConfig.readyTimeoutMs, label: `Weaviate deleteCollection ${input.name}` },
+      );
     },
 
     async heartbeat(input) {

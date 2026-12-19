@@ -425,7 +425,12 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
 
     async deleteCollection(input) {
       infos.delete(input.name);
-      await pgCall(input.name, () => pool.query(`DROP TABLE IF EXISTS ${pgvectorTableName(input.name)}`));
+      // Its own deadline: a caller of this call has none to pass (the retired-index sweep).
+      await pgCall(
+        input.name,
+        () => pool.query(`DROP TABLE IF EXISTS ${pgvectorTableName(input.name)}`),
+        { timeoutMs: runtimeConfig.readyTimeoutMs, label: `pgvector drop ${input.name}` },
+      );
     },
 
     async heartbeat(input) {

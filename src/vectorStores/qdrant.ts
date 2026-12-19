@@ -363,7 +363,12 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     async deleteCollection(input) {
       fixed.delete(input.name);
       try {
-        await qdrantCall(input.name, () => client.deleteCollection(qdrantCollectionName(input.name)));
+        // Its own deadline: a caller of this call has none to pass (the retired-index sweep).
+        await qdrantCall(
+          input.name,
+          () => client.deleteCollection(qdrantCollectionName(input.name)),
+          { timeoutMs: runtimeConfig.readyTimeoutMs, label: `Qdrant deleteCollection ${input.name}` },
+        );
       } catch (error) {
         // A collection that does not exist is not an error (the cleanup relies on it).
         if (!(error instanceof CollectionNotFoundError)) throw error;
