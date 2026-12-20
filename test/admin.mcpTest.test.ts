@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * The AI assistants tab of the admin panel: the MCP setup, the MCP test and the MCP use per key. Its protocol
- * helpers (admin/js/mcpProtocol.js) are a plain ES module with no imports and no DOM, loaded here as in the
- * browser; the tab is checked statically.
+ * The AI assistants tab of the admin panel: the one access key it works with, the MCP setup and the MCP test. Its
+ * protocol helpers (admin/js/mcpProtocol.js) are a plain ES module with no imports and no DOM, loaded here as in
+ * the browser; the tab is checked statically.
  */
 
 type McpTool = { name: string; inputSchema?: { properties?: Record<string, unknown> } };
@@ -87,7 +87,7 @@ describe("admin panel MCP test", () => {
     const use = tabOf(html, "use", "assistants");
     assert.ok(!/id="[^"]*mcp/i.test(use), "the Use in your app tab holds no MCP element of its own");
     const assistants = tabOf(html, "assistants", "chatbot");
-    for (const id of ["useMcpUsageSection", "useMcpUsageList", "useMcpUsageNote", "useMcpConnectionSection", "useMcpPromptSection", "useMcpSection"]) {
+    for (const id of ["useMcpKeySection", "useMcpNoKeyNote", "useMcpConnectionSection", "useMcpPromptSection", "useMcpSection"]) {
       assert.equal(assistants.split(`id="${id}"`).length - 1, 1, `${id} appears once in the AI assistants tab`);
     }
     // The tab has its own route and its own help topic, like its siblings.
@@ -191,37 +191,18 @@ describe("admin panel MCP test", () => {
     assert.doesNotMatch(setup, /claude|cursor|\bvs ?code\b|Bearer|rsk_|\/v1\/rag\/mcp|Streamable HTTP/i, "no assistant, no key and no address of its own");
   });
 
-  it("shows how each key is used over MCP in the AI assistants tab, every number the audit-log answer gives", async () => {
-    const [html, api, view] = await Promise.all([
+  it("counts no key's MCP use: the panel reads no use route and holds no use state", async () => {
+    const [html, api, view, panelState] = await Promise.all([
       readAdminFile("index.html"),
       readAdminFile("js/api.js"),
       readAdminFile("js/views/useInApp.js"),
+      readAdminFile("js/state.js"),
     ]);
-    const tab = tabOf(html, "assistants", "chatbot");
-    assert.ok(tab.includes('id="useMcpUsageNote" class="hidden'), "the window note is hidden until there is something to say");
-    // The address is built in api.js from the panel's API base and carries the collection, like the keys' address.
-    assert.ok(api.includes("return `${API.admin}/audit-log/mcp-usage?collectionId=${encodeURIComponent(collectionId)}`;"));
-    assert.ok(view.includes("await apiRequest(adminAuditMcpUsageUrl(collectionId))"), "the counts are read, never counted here");
-    // Every number on the card is the answer's: the calls, the three outcomes, and when it was last used.
-    assert.ok(view.includes("${usage.calls} MCP call${usage.calls === 1 ? \"\" : \"s\"}"));
-    assert.ok(view.includes('createBadge(`${usage.succeeded} worked`, getStatusColor("succeeded"))'));
-    assert.ok(view.includes('createBadge(`${usage.failed} failed`, getStatusColor("failed"))'));
-    // A refusal is not the colour of a failure: amber, the panel's "not an error, but look" tone.
-    assert.ok(view.includes('createBadge(`${usage.refused} refused`, getStatusColor("warn"))'));
-    assert.ok(view.includes("last ${formatDateTime(usage.lastUsedAt)}"));
-    // A key the answer does not list has no counted call — not "no call", since the listing tools leave no row —
-    // and the note says what the counts cover (the calls that leave a row, and the setting's window).
-    assert.ok(view.includes('createEl("span", "italic", "No counted MCP call")'));
-    assert.ok(view.includes("a search, a read-around, and a request the key's rate limit turned away. Listing the collections or the documents leaves none."));
-    assert.ok(view.includes("Entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? \"\" : \"s\"} are deleted daily."));
-    assert.ok(view.includes("This server keeps every row."), "logRetentionDays null: kept for ever, said as much");
-    // A failed read says so on the screen instead of showing an empty list.
-    assert.ok(view.includes("Could not load the MCP use of the keys"));
-    assert.ok(view.includes('showErrorToast(error, "Could not load the MCP use")'));
-    // Everyone signed in reads it (the route's capability is `read`, as the Audit log's), so it is not behind the keys.
-    assert.ok(view.includes("await loadMcpUsage();"), "the counts are read for every role, not only for the key managers");
-    assert.ok(!view.includes("if (manage) await loadMcpUsage();"));
-    assert.ok(!view.includes(".innerHTML"));
+    // The count was one route, one panel section and the state to hold it; all three are gone, and the audit log
+    // (its own view, its own route) is where the same rows are read.
+    assert.ok(!html.includes("mcp-usage") && !api.includes("mcp-usage"), "no address of the route is built");
+    assert.ok(!view.includes("mcpUsage") && !panelState.includes("mcpUsage"), "no state holds the counts");
+    assert.ok(!/id="useMcpUsage/.test(html), "the section is out of the page");
   });
 
   it("is an admin-only section of the AI assistants tab that calls the public MCP endpoint with the chosen key", async () => {

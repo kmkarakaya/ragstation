@@ -904,9 +904,8 @@
             </div>
 
             <!-- Tab: AI assistants (an AI assistant reaching this collection through POST /v1/rag/mcp). Everything
-                 about the MCP server is here and nowhere else: what each key does over it (the audit log's counts),
-                 the server's two agent-neutral setup samples (the snippets whose audience is "mcp") and the panel's
-                 own test of the connection. -->
+                 about the MCP server is here and nowhere else: the server's two agent-neutral setup samples (the
+                 snippets whose audience is "mcp") and the panel's own test of the connection. -->
             <div id="tab-assistants" role="tabpanel" aria-label="AI assistants" class="tab-content hidden space-y-8">
                 <p class="text-sm text-slate-600">Connect an AI assistant (a coding agent, an editor's chat, a command-line one) to this collection over MCP: it lists the collection's documents and searches them, and writes nothing.</p>
 
@@ -926,13 +925,6 @@
                     <a href="#" id="linkUseMcpCreateKey" class="hidden font-bold underline">Create an access key in the Use in your app tab</a>
                 </div>
 
-                <!-- What each key does over MCP, counted from the audit rows the server still keeps
-                     (GET /audit-log/mcp-usage). Everyone signed in reads it, like the Audit log view does. -->
-                <section id="useMcpUsageSection" class="space-y-3">
-                    <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP use per access key</h4>
-                    <p id="useMcpUsageNote" class="hidden text-xs text-slate-500"></p>
-                    <div id="useMcpUsageList" class="space-y-2"></div>
-                </section>
 
                 <!-- MCP setup: the server's two agent-neutral samples (connection details, setup prompt). Their titles,
                      descriptions and text come from .../snippets; the panel holds none of their words. Both are closed

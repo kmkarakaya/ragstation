@@ -818,7 +818,7 @@ Notes:
 - A client that disconnects before the end gives a row with status `failed`, `499`, `errorCode: CLIENT_CLOSED_REQUEST` and `cause: client_closed`.
 - `question`: only with the setting `auditQuestionText` (off by default: personal data), the first 500 characters. Answers are never kept.
 
-**Rows of the MCP server.** A tool call of `POST /v1/rag/mcp` writes its own row (the request log has no operation for that path), with `operation: "retrieve"`, the key's `collectionId` and `accessKeyId`, and `details.transport: "mcp"` plus `details.tool` — the tool's name (`ragstation_search`, `ragstation_read_around`) — so the row says which tool was called. Only the two tools that search write a row: `ragstation_list_collections` and `ragstation_list_documents` write none, and the protocol's own requests (`initialize`, `tools/list`) write none either. The request the key's rate limit turned away is written by the rate limiter, with no transport and `details.path: "/v1/rag/mcp"`; it is counted as MCP use ([#get-v1adminaudit-logmcp-usage](#get-v1adminaudit-logmcp-usage)). The admin panel shows `details.tool` under the operation's name in its Audit log table, as the server writes it.
+**Rows of the MCP server.** A tool call of `POST /v1/rag/mcp` writes its own row (the request log has no operation for that path), with `operation: "retrieve"`, the key's `collectionId` and `accessKeyId`, and `details.transport: "mcp"` plus `details.tool` — the tool's name (`ragstation_search`, `ragstation_read_around`) — so the row says which tool was called. Only the two tools that search write a row: `ragstation_list_collections` and `ragstation_list_documents` write none, and the protocol's own requests (`initialize`, `tools/list`) write none either. The request the key's rate limit turned away is written by the rate limiter, with no transport and `details.path: "/v1/rag/mcp"`, so the rows of one endpoint can be found with the `operation` and `accessKeyId` filters of [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). The admin panel shows `details.tool` under the operation's name in its Audit log table, as the server writes it.
 
 **Rate-limit rows.** A `429` is one row with status `rejected` and `errorCode: RATE_LIMIT_EXCEEDED`, with `details.rateLimitKey`, `limit`, `resetAt` and `retryAfterMs`. At most one row a minute per rate-limit bucket; `details.suppressed` says how many were left out since the last row (limits: [operations.md](./operations.md#logs-and-timings)).
 
@@ -843,38 +843,6 @@ The distinct operation names in the tenant's audit log, sorted, for an operation
 ### `GET /v1/admin/audit-log/access-keys`
 
 The access keys that appear in the tenant's audit log, for an access key filter: `{ "accessKeys": [{ "id": "key_abc", "name": "Help site", "collectionId": "col_123", "deleted": false }] }`. `name` is the key's current name, or for a deleted key (`deleted: true`, `collectionId: null`) the last name the log recorded. Capability: `read`. Returns `Cache-Control: no-store`.
-
-### `GET /v1/admin/audit-log/mcp-usage`
-
-How each access key is used over MCP (`POST /v1/rag/mcp`), counted from the audit rows, so an admin can see who reaches a collection through an AI assistant and whether it works for them. Every number is one of the key's rows at that endpoint: the tool calls the server ran, and the requests its rate limit turned away.
-
-```json
-{
-  "mcpUsage": [
-    {
-      "accessKeyId": "ak_0f3c1d5e7a9b2c41",
-      "name": "Help site",
-      "deleted": false,
-      "calls": 42,
-      "succeeded": 38,
-      "failed": 3,
-      "refused": 1,
-      "firstKeptAt": "2026-11-30T09:12:44.018Z",
-      "lastUsedAt": "2026-12-19T08:03:10.772Z"
-    }
-  ],
-  "logRetentionDays": 30
-}
-```
-
-- **What counts.** Two writers reach the endpoint, and both count: a tool call, marked `details.transport: "mcp"`, and the request the key's rate limit turned away, which the rate limiter writes for itself with no transport and `details.path: "/v1/rag/mcp"` (`RATE_LIMIT_EXCEEDED`, status `rejected`) — the request log has no operation for the endpoint, so no other row exists for it. So `calls` is every kept row of the key there and `succeeded + failed + refused` is it. A key's ordinary `retrieve` and `query` calls are not in these numbers, and neither are the requests the access layer refused before the tools (`ACCESS_KEY_REQUIRED`, `ACCESS_KEY_INVALID`, `ACCESS_KEY_ORIGIN_NOT_ALLOWED`): those rows carry no collection for an MCP request, so they would change the answer with the `collectionId` filter; `GET /v1/admin/audit-log` shows them. The entry lists the keys of the tenant's log, newest last used first.
-- Only the two MCP tools that search write a row (`ragstation_search`, `ragstation_read_around`), like every other MCP call; a key whose assistant only listed the collections or the documents does not appear, and neither does one whose handshake and tool list are all it did (`initialize` and `tools/list` write no row).
-- **These counts are over the audit rows the server still keeps, not all-time.** `logRetentionDays` is the *Keep log entries* setting ([configuration.md](./configuration.md#everything-else-the-admin-panel); rows older than it are deleted daily, `null` = kept for ever), and `firstKeptAt` is the oldest row of that key still there, not the day it was first used. Read `failed` and `refused` against `calls` to see whether the assistant is getting answers.
-- **`refused` is a lower bound.** The flood guard writes at most one rate-limit row a minute per key (its address 20 times and everyone 300 times, with `details.suppressed` on the row that is written); the left-out ones are not added to the number, because those counts are shared with the key's other requests and other tenants' — see [operations.md](./operations.md#logs-and-timings).
-- `name` is the key's current name, or for a deleted key (`deleted: true`, whose rows are still counted) the last name the log recorded.
-- Query params: `collectionId` (repeatable), checked with the same tenant visibility rules as [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). Capability: `read`, like the other audit routes — it adds nothing the raw rows do not already give (no question text, no address, no user). Returns `Cache-Control: no-store`.
-
-The panel shows it in the collection's **AI assistants** tab, one card per key of the collection: every role that may read the audit log sees it (the capability is `read`, and the entry names the key itself, so no key list is needed), and an admin sees the keys with no counted call too, marked as such. A key that cannot be counted says so on the screen when this route fails, instead of an empty list.
 
 ### `POST /v1/admin/collections/validate`
 

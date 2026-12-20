@@ -129,7 +129,6 @@ globals.fetch = async (url: string, init?: { body?: string }) => {
   asked.push(address);
   if (address.includes("/access-keys")) return json({ accessKeys: keys, warnings: [] });
   if (address.includes("/snippets")) return json({ snippets: [], warnings: [] });
-  if (address.includes("/audit-log/")) return json({ mcpUsage: [], logRetentionDays: null });
   // The MCP endpoint: one JSON-RPC request per call, answered as the server would.
   const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
   sent.push(body.method);

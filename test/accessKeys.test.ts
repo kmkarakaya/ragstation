@@ -16,7 +16,7 @@ import { waitFor } from "./helpers/waitFor.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import { isOriginAllowed, isSameOrigin } from "../src/http/ragAccess.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
-import type { OperationalLogEvent, OperationalLogStatus } from "../src/observability/logger.js";
+import type { OperationalLogEvent } from "../src/observability/logger.js";
 
 const stubJobRunner = { start: () => {}, abort: async () => {}, drain: async () => {}, shutdown: async () => {} } as unknown as IndexJobRunner;
 const tenantA: RequestContext = { tenantId: "tenant-a", userId: "admin", requestId: "r" };
@@ -688,132 +688,6 @@ describe("the public RAG API with access keys", () => {
     assert.deepEqual(entries.map((event) => event.operation), ["access_key_create", "access_key_update", "access_key_update", "access_key_delete"]);
     assert.ok(entries.every((event) => event.collectionId === collection.id), "every entry belongs to the collection's activity log");
     assert.equal(entries[1]!.details?.accessKeyId, keyId);
-  });
-
-  /** An audit row as the MCP server writes one: operation `retrieve`, the tool in details, the key in its column. */
-  async function mcpRow(reg: CollectionRegistry, event: {
-    tenantId: string;
-    accessKeyId?: string;
-    collectionId?: string;
-    status?: OperationalLogStatus;
-    timestamp?: string;
-    tool?: string;
-    details?: Record<string, unknown>;
-  }) {
-    await reg.appendOperationalLog!({
-      operation: "retrieve",
-      status: event.status ?? "succeeded",
-      timestamp: event.timestamp,
-      tenantId: event.tenantId,
-      accessKeyId: event.accessKeyId,
-      collectionId: event.collectionId,
-      details: { method: "POST", path: "/v1/rag/mcp", statusCode: 200, transport: "mcp", tool: event.tool ?? "ragstation_search", ...event.details },
-    });
-  }
-
-  /** Any other key-authenticated call: the same operation, no transport. */
-  async function plainRow(reg: CollectionRegistry, event: { tenantId: string; accessKeyId?: string; collectionId?: string }) {
-    await reg.appendOperationalLog!({
-      operation: "retrieve",
-      status: "succeeded",
-      tenantId: event.tenantId,
-      accessKeyId: event.accessKeyId,
-      collectionId: event.collectionId,
-      details: { method: "POST", path: "/v1/rag/collections/x/retrieve", statusCode: 200 },
-    });
-  }
-
-  it("counts each access key's MCP calls over the kept rows, scoped by tenant and by collection", async () => {
-    const { registry: reg } = await start();
-    const { own, other, foreign, key } = await seed(reg);
-    const mcp = "/v1/rag/mcp";
-    await mcpRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: own.id, timestamp: "2026-12-01T10:00:00.000Z" });
-    await mcpRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: own.id, timestamp: "2026-12-02T10:00:00.000Z", tool: "ragstation_read_around" });
-    await mcpRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: own.id, status: "failed", timestamp: "2026-12-03T10:00:00.000Z", tool: "ragstation_read_around" });
-    await mcpRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: own.id, status: "rejected", timestamp: "2026-12-04T10:00:00.000Z" });
-    // The same key in another collection of the tenant, and the same key id in another tenant.
-    await mcpRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: other.id, timestamp: "2026-12-05T10:00:00.000Z" });
-    await mcpRow(reg, { tenantId: "tenant-b", accessKeyId: key.id, collectionId: foreign.id, timestamp: "2026-12-06T10:00:00.000Z" });
-    // Not MCP: the key's plain retrieve, and an MCP row of no key at all.
-    await plainRow(reg, { tenantId: "tenant-a", accessKeyId: key.id, collectionId: own.id });
-    await mcpRow(reg, { tenantId: "tenant-a", collectionId: own.id });
-    // A key that no longer exists keeps its last logged name (details.accessKeyName, as the server writes it).
-    await mcpRow(reg, {
-      tenantId: "tenant-a", accessKeyId: "ak_gone", collectionId: own.id,
-      timestamp: "2026-11-30T10:00:00.000Z", details: { accessKeyName: "Old bot" },
-    });
-
-    const response = await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { "x-tenant-id": "tenant-a" } });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.equal(response.body.logRetentionDays, config.logRetentionDays ?? null);
-    // Newest last used first. A key whose only rows are not MCP calls is absent; the plain row above is the
-    // listed key's own, so it adds nothing here (and no second entry).
-    assert.deepEqual(response.body.mcpUsage.map((entry: any) => [entry.accessKeyId, entry.calls, entry.succeeded, entry.failed, entry.refused]), [
-      [key.id, 5, 3, 1, 1],
-      ["ak_gone", 1, 1, 0, 0],
-    ]);
-    assert.deepEqual(response.body.mcpUsage[0], {
-      accessKeyId: key.id,
-      name: "Shop",
-      deleted: false,
-      calls: 5,
-      succeeded: 3,
-      failed: 1,
-      refused: 1,
-      firstKeptAt: "2026-12-01T10:00:00.000Z",
-      lastUsedAt: "2026-12-05T10:00:00.000Z",
-    }, "the plain retrieve and the other tenant's rows are not counted");
-    assert.deepEqual([response.body.mcpUsage[1].name, response.body.mcpUsage[1].deleted], ["Old bot", true]);
-
-    // One collection: only its rows.
-    const one = await call("GET", `/v1/admin/audit-log/mcp-usage?collectionId=${encodeURIComponent(own.id)}`, { headers: { "x-tenant-id": "tenant-a" } });
-    assert.deepEqual(one.body.mcpUsage.map((entry: any) => [entry.accessKeyId, entry.calls]), [[key.id, 4], ["ak_gone", 1]]);
-    assert.equal(one.body.mcpUsage[0].lastUsedAt, "2026-12-04T10:00:00.000Z");
-
-    // Another tenant's own view: its key id and collection, nothing of tenant-a's.
-    const other_tenant = await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { "x-tenant-id": "tenant-b" } });
-    assert.deepEqual(other_tenant.body.mcpUsage.map((entry: any) => [entry.accessKeyId, entry.calls, entry.name, entry.deleted]), [[key.id, 1, null, true]]);
-
-    // The collection filter is checked like the audit log's.
-    const forbidden = await call("GET", `/v1/admin/audit-log/mcp-usage?collectionId=${encodeURIComponent(foreign.id)}`, { headers: { "x-tenant-id": "tenant-a" } });
-    assert.equal(forbidden.status, 403);
-    assert.equal(forbidden.body.code, "COLLECTION_FORBIDDEN");
-    const missing = await call("GET", "/v1/admin/audit-log/mcp-usage?collectionId=col_missing", { headers: { "x-tenant-id": "tenant-a" } });
-    assert.equal(missing.status, 404);
-    assert.equal(missing.body.code, "COLLECTION_NOT_FOUND");
-  });
-
-  it("the MCP usage answer says how long a row is kept, and every signed-in role may read it", async () => {
-    await start({ adminAuth: true, overrides: { logRetentionDays: 7 } });
-    await registry!.appendOperationalLog!({
-      operation: "retrieve", status: "succeeded", tenantId: "tenant-a", accessKeyId: "ak_1",
-      details: { transport: "mcp" },
-    });
-    const login = async (username: string) => {
-      const response = await call("POST", "/v1/admin/auth/login", { body: { username, password: TEST_PASSWORD } });
-      return (response.headers.get("set-cookie") ?? "").split(";")[0]!;
-    };
-    const admin = await login("admin");
-    const read = await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { cookie: admin } });
-    assert.equal(read.status, 200);
-    assert.equal(read.body.logRetentionDays, 7, "the window the count covers is stated");
-    // A read like the other audit routes: no action token, and every role that may read the audit log may read this.
-    for (const role of ["viewer", "operator", "admin"]) {
-      assert.equal((await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { cookie: await login(role) } })).status, 200, role);
-    }
-    assert.equal((await call("GET", "/v1/admin/audit-log/mcp-usage")).status, 401, "no session, no numbers");
-  });
-
-  it("an empty log answers an empty list with the setting's window", async () => {
-    const { registry: reg } = await start({ overrides: { logRetentionDays: null } });
-    const response = await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { "x-tenant-id": "tenant-a" } });
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body.mcpUsage, []);
-    assert.equal(response.body.logRetentionDays, null, "kept for ever: the setting says so");
-    await reg.appendOperationalLog!({ operation: "retrieve", status: "succeeded", tenantId: "tenant-a", accessKeyId: "ak_1" });
-    assert.deepEqual((await call("GET", "/v1/admin/audit-log/mcp-usage", { headers: { "x-tenant-id": "tenant-a" } })).body.mcpUsage, [],
-      "a row without details.transport is not an MCP call");
   });
 
 });

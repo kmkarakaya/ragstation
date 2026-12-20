@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 /**
- * What the admin panel draws for the collection's keys and their MCP use, with the real modules and a stub DOM:
- * the panel is a set of browser ES modules with no build step (as in admin.documentsTab.test.ts), so state.js is a
- * plain object, `elements` is filled once by a stub `document.getElementById`, and every request the tab makes goes
- * to a stub `fetch`. What is checked is what the user gets on the screen: the text of the key list and of the
- * AI assistants tab's MCP use section, for each of the states the two answers can be in.
+ * What the admin panel draws for the collection's keys and its two tabs that work from them, with the real modules
+ * and a stub DOM: the panel is a set of browser ES modules with no build step (as in admin.documentsTab.test.ts),
+ * so state.js is a plain object, `elements` is filled once by a stub `document.getElementById`, and every request
+ * the tab makes goes to a stub `fetch`. What is checked is what the user gets on the screen: the key list, the one
+ * access key the AI assistants tab works with and the samples of that key, for each state the answers can be in.
  */
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -147,10 +147,6 @@ const MCP_SAMPLES = {
   ],
   warnings: [],
 };
-const USAGE = {
-  accessKeyId: "key_1", name: "Assistant", deleted: false, calls: 3, succeeded: 2, failed: 0, refused: 1,
-  firstKeptAt: "2026-12-19T11:00:00.000Z", lastUsedAt: "2026-12-19T11:30:00.000Z",
-};
 
 /**
  * Every request the tab sent, and the answers it gets: an answer is a body, a status for a failure, or a function of
@@ -214,64 +210,38 @@ async function openWith(
   capabilities: string[] = ["read", "manageAccessKeys"],
   openedTab: "use" | "assistants" = "assistants",
   collectionKeys: Array<typeof KEY> = [KEY],
-): Promise<{ keys: string; usage: string; note: string }> {
+): Promise<{ keys: string }> {
   requests.length = 0;
   current = collectionKeys;
   answers = {
     "/access-keys": { accessKeys: current, warnings: [] },
-    "mcp-usage": { mcpUsage: [USAGE], logRetentionDays: 30 },
     "/snippets": MCP_SAMPLES,
     ...answersFor,
   };
   panel.state.auth = { authenticated: true, capabilities };
   panel.state.selectedCollection = { id: "col_1", displayName: "Docs" };
   panel.state.activeTab = openedTab;
-  panel.state.useInApp = { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "", mcpSnippets: null, mcpKeyId: "", mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null };
+  panel.state.useInApp = { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "", mcpSnippets: null, mcpKeyId: "" };
   byId.get("useKeysList")?.children.splice(0);
-  byId.get("useMcpUsageList")?.children.splice(0);
   if (openedTab === "assistants") await tab.loadAssistantsTab();
   else await tab.loadUseInAppTab();
-  return {
-    keys: text(panel.elements.useKeysList),
-    usage: text(panel.elements.useMcpUsageList),
-    note: text(panel.elements.useMcpUsageNote),
-  };
+  return { keys: text(panel.elements.useKeysList) };
 }
 
 describe("the Use in your app and AI assistants tabs", () => {
-  it("shows a key's MCP use in the AI assistants tab, and asks the API for the counts", async () => {
+  it("draws the key cards in the Use in your app tab, and no MCP use of them anywhere", async () => {
     const shown = await openWith({});
-    assert.ok(requests.includes("/v1/admin/audit-log/mcp-usage?collectionId=col_1"), "the counts are read for the open collection");
-    assert.match(shown.usage, /Assistant/);
-    assert.match(shown.usage, /3 MCP calls/);
-    assert.match(shown.usage, /2 worked/);
-    assert.match(shown.usage, /1 refused/);
-    assert.match(shown.note, /30 days/);
-    // The key's own card is about the key, not about MCP.
+    assert.match(shown.keys, /Assistant/);
     assert.doesNotMatch(shown.keys, /MCP call/);
+    // The tab asks the two APIs it draws from, and no route that counted a key's use over the audit rows.
+    assert.ok(requests.some((url) => url.includes("/access-keys")));
+    assert.ok(requests.some((url) => url.includes("/snippets")));
+    assert.ok(!requests.some((url) => url.includes("audit-log")), "the panel reads no audit route from this tab");
   });
 
-  it("reads the counts for every role, not only for the one that manages access keys", async () => {
+  it("shows no key card to a role that manages no key", async () => {
     const shown = await openWith({}, ["read"]);
-    assert.ok(requests.includes("/v1/admin/audit-log/mcp-usage?collectionId=col_1"), "GET /v1/admin/audit-log/mcp-usage needs the capability read");
-    assert.match(shown.usage, /Assistant/, "the answer names the key, so the operator sees it without the keys");
     assert.doesNotMatch(shown.keys, /Assistant/, "a role that manages no key sees no key card");
-  });
-
-  it("says so in the tab when the counts cannot be read, instead of showing nothing", async () => {
-    const shown = await openWith({ "mcp-usage": { status: 500 } });
-    assert.match(shown.usage, /Could not load the MCP use/, "a failed read is on the screen, not only in a toast");
-    assert.doesNotMatch(shown.usage, /No counted MCP call/);
-  });
-
-  it("does not claim a key had no call when the kept rows hold none of it", async () => {
-    // The two listing tools and the protocol's own requests write no audit row, so a key an assistant has used can
-    // still have nothing counted; the line says what the numbers cover, not that nothing happened.
-    const shown = await openWith({ "mcp-usage": { mcpUsage: [], logRetentionDays: null } });
-    assert.match(shown.usage, /No counted MCP call/);
-    assert.doesNotMatch(shown.usage, /No MCP call yet/);
-    assert.match(shown.usage, /Assistant/, "an admin sees every key, counted or not");
-    assert.doesNotMatch(shown.note, /days/, "no window to state when the log is kept for ever");
   });
 });
 
