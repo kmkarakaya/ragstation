@@ -21,12 +21,31 @@ export interface KeywordIndex {
   dropTable(physicalCollection: string): void;
   /** Physical collection names that have a table. */
   listTables(): string[];
-  /** `ftsQuery` is the output of `buildKeywordQuery`. Empty when there is no table. */
-  search(physicalCollection: string, ftsQuery: string, limit: number): KeywordHit[];
+  /**
+   * `ftsQuery` is the output of `buildKeywordQuery`. Empty when there is no table.
+   *
+   * `sourcePaths` limits the search to those files (the chunk rows' `source_path`, the same stored value the vector
+   * store filters on): the condition is part of the SQL `WHERE`, before the ranking and the `LIMIT`, so the hits are
+   * the ranked ones of the named files alone and the limit still fills up. An empty list has no hits at all (never
+   * every file); undefined searches the whole collection.
+   */
+  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[]): KeywordHit[];
   close(): void;
 }
 
 type SqliteDatabase = InstanceType<typeof Database>;
+
+/** The rows of a keyword search as ranked hits: the best match is rank 1, a chunk that came back twice counts once. */
+function hitsOf(rows: { chunk_id: string }[]): KeywordHit[] {
+  const seen = new Set<string>();
+  const hits: KeywordHit[] = [];
+  for (const row of rows) {
+    if (seen.has(row.chunk_id)) continue;
+    seen.add(row.chunk_id);
+    hits.push({ id: row.chunk_id, rank: hits.length + 1 });
+  }
+  return hits;
+}
 
 /** Where the keyword index lives: next to the registry. */
 export function keywordIndexPath(registryPath: string): string {
@@ -107,20 +126,23 @@ export class SqliteKeywordIndex implements KeywordIndex {
     return rows.map((row) => row.physical_collection);
   }
 
-  search(physicalCollection: string, ftsQuery: string, limit: number): KeywordHit[] {
+  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[]): KeywordHit[] {
     const table = this.findTable(physicalCollection);
     if (!table) return [];
+    // A file-limited search: the files are a condition on the unindexed `source_path` column, applied to the rows
+    // the FTS index matched, before the ranking and the LIMIT (one bound parameter per file, as everywhere here).
+    if (sourcePaths !== undefined) {
+      if (sourcePaths.length === 0) return [];
+      const placeholders = sourcePaths.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT chunk_id FROM ${table} WHERE ${table} MATCH ? AND source_path IN (${placeholders}) ORDER BY bm25(${table}) LIMIT ?`)
+        .all(ftsQuery, ...sourcePaths, limit) as { chunk_id: string }[];
+      return hitsOf(rows);
+    }
     const rows = this.db
       .prepare(`SELECT chunk_id FROM ${table} WHERE ${table} MATCH ? ORDER BY bm25(${table}) LIMIT ?`)
       .all(ftsQuery, limit) as { chunk_id: string }[];
-    const seen = new Set<string>();
-    const hits: KeywordHit[] = [];
-    for (const row of rows) {
-      if (seen.has(row.chunk_id)) continue;
-      seen.add(row.chunk_id);
-      hits.push({ id: row.chunk_id, rank: hits.length + 1 });
-    }
-    return hits;
+    return hitsOf(rows);
   }
 
   close(): void {

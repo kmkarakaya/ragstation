@@ -143,6 +143,39 @@ describe("SqliteKeywordIndex", () => {
     index.close();
   });
 
+  it("searches within given files, and the limit still fills up", () => {
+    const index = new SqliteKeywordIndex(":memory:");
+    index.addChunks("c1", [
+      chunk("a1", "alpha overview of the contract", { sourcePath: "/data/a.txt" }),
+      chunk("a2", "alpha again in the contract", { sourcePath: "/data/a.txt" }),
+      chunk("b1", "alpha of the other contract", { sourcePath: "/data/b.txt" }),
+      chunk("hr1", "alpha of the leave policy", { sourcePath: "hr/policies/leave.txt" }),
+      chunk("tr1", "alpha of the çalışan raporu", { sourcePath: "/data/çalışan raporu 2026.txt" }),
+    ]);
+    // One file: its chunks in rank order, nothing of the others.
+    assert.deepEqual(
+      index.search("c1", '"alpha"', 10, ["/data/a.txt"]).map((hit) => hit.id),
+      ["a1", "a2"],
+    );
+    // Several files at once: every one of them present, no other file.
+    assert.deepEqual(
+      index.search("c1", '"alpha"', 10, ["/data/a.txt", "hr/policies/leave.txt"]).map((hit) => hit.id).sort(),
+      ["a1", "a2", "hr1"],
+    );
+    // The limit is applied after the file condition, so the named files' rows fill it (b.txt has a match too).
+    assert.equal(index.search("c1", '"alpha"', 2, ["/data/a.txt"]).length, 2);
+    // A file with no rows next to files that have some, and names with spaces and Turkish letters.
+    assert.deepEqual(index.search("c1", '"alpha"', 10, ["/data/none.txt", "/data/a.txt"]).map((hit) => hit.id), ["a1", "a2"]);
+    assert.deepEqual(
+      index.search("c1", '"alpha"', 10, ["/data/çalışan raporu 2026.txt"]).map((hit) => hit.id),
+      ["tr1"],
+    );
+    // "No files" is no hits, not every file; and no file list at all is the whole collection.
+    assert.deepEqual(index.search("c1", '"alpha"', 10, []), []);
+    assert.equal(index.search("c1", '"alpha"', 10).length, 5);
+    index.close();
+  });
+
   it("keeps physical collections apart", () => {
     const index = new SqliteKeywordIndex(":memory:");
     index.addChunks("c1", [chunk("a", "alpha")]);

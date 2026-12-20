@@ -41,6 +41,12 @@ export type SqliteKeywordRetrieverOptions = {
   index: KeywordIndex;
   physicalCollection: string;
   limit: number;
+  /**
+   * The stored `sourcePath` values this search reads; absent = the whole collection. The index applies it in its
+   * own SQL, before the ranking, so a hybrid search within given documents fuses the vector hits and the keyword
+   * hits of the same files.
+   */
+  sourcePaths?: readonly string[];
   /** Loads the chunks with these ids (any order; ids that do not exist are left out). */
   fetchByIds: (ids: string[]) => Promise<Document[]>;
 };
@@ -65,7 +71,7 @@ export class SqliteKeywordRetriever extends BaseRetriever {
   }
 
   async _getRelevantDocuments(question: string, _runManager?: CallbackManagerForRetrieverRun): Promise<Document[]> {
-    const { index, physicalCollection, limit, fetchByIds } = this.options;
+    const { index, physicalCollection, limit, sourcePaths, fetchByIds } = this.options;
     this.lastDocs = [];
     // A missing index is reported before a question without words: it is the state the admin can fix.
     if (!index.hasTable(physicalCollection)) {
@@ -77,7 +83,7 @@ export class SqliteKeywordRetriever extends BaseRetriever {
       this.outcome = { applied: false, reason: "no_terms", matches: 0 };
       return [];
     }
-    const hits = index.search(physicalCollection, ftsQuery, limit);
+    const hits = index.search(physicalCollection, ftsQuery, limit, sourcePaths);
     const fetched = hits.length > 0 ? await fetchByIds(hits.map((hit) => hit.id)) : [];
     const byId = new Map<string, Document>();
     for (const doc of fetched) byId.set(chunkKey(doc), doc);

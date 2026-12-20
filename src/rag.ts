@@ -1205,6 +1205,8 @@ export async function retrieveSources(
           physicalCollection: options.collectionName,
           // The same number of candidates the vector search fetched.
           limit: overFetchCount(rerankCount),
+          // The same files the vector search was limited to (the keyword rows carry the same stored sourcePath).
+          sourcePaths: options.sourcePaths,
           fetchByIds: async (ids) => {
             const known: Document[] = [];
             const missing: string[] = [];
