@@ -229,6 +229,11 @@ export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolea
  * The whole read runs under one deadline (`timeoutMs`, default `SOURCE_PATH_READ_TIMEOUT_MS`), which the caller's
  * `signal` is folded into: an index too large to read in time stops the check, and the caller answers the search as
  * it would have without it rather than failing.
+ *
+ * The deadline is a timer of this file's own, not `AbortSignal.timeout`: that one's timer is **unref'd**, so it does
+ * not keep the process running, and a wait whose only pending work is that deadline never ends — the process ends
+ * with the read still pending (what cancelled these unit tests on Linux CI) or, in a long-lived process, the read
+ * hangs on with no deadline at all. A timer of our own holds the wait until it fires and is cleared when it ends.
  */
 export async function filesStoredUnderAnotherRoot(input: {
   adapter: VectorStoreAdapter;
@@ -238,13 +243,21 @@ export async function filesStoredUnderAnotherRoot(input: {
   signal?: AbortSignal;
 }): Promise<SearchFile[]> {
   const timeoutMs = input.timeoutMs ?? SOURCE_PATH_READ_TIMEOUT_MS;
-  const deadline = AbortSignal.timeout(timeoutMs);
+  const deadlineController = new AbortController();
+  const deadlineTimer = setTimeout(() => {
+    deadlineController.abort(new DOMException(`Reading the stored paths took longer than ${timeoutMs}ms.`, "TimeoutError"));
+  }, timeoutMs);
+  const deadline = deadlineController.signal;
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
-  const stored = await input.adapter.distinctSourcePaths({
-    collectionName: input.collectionName,
-    timeoutMs,
-    signal,
-  });
-  if (stored.length === 0) return [];
-  return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));
+  try {
+    const stored = await input.adapter.distinctSourcePaths({
+      collectionName: input.collectionName,
+      timeoutMs,
+      signal,
+    });
+    if (stored.length === 0) return [];
+    return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
 }

@@ -138,11 +138,17 @@ describe("filesStoredUnderAnotherRoot", () => {
       },
     } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
     // A read that never answers is stopped by the deadline the helper gives it, and stops with the caller's abort.
+    // The deadline has to be a timer that keeps the process running while the read is pending: this wait is its
+    // only pending work, so an unref'd one (`AbortSignal.timeout`) ends the run with the read still pending, which
+    // is what cancelled the rest of this file on Linux CI.
+    const startedAt = Date.now();
     const stopped = filesStoredUnderAnotherRoot({ adapter: slow, collectionName: "rag_default_c1", scope, timeoutMs: 20 });
     const aborted = filesStoredUnderAnotherRoot({ adapter: slow, collectionName: "rag_default_c1", scope, signal: signal.signal });
     signal.abort(new Error("the request was cut short"));
     const results = await Promise.allSettled([stopped, aborted]);
     assert.equal(results[0]!.status, "rejected", "the deadline stops a read that never answers");
+    assert.equal((results[0] as PromiseRejectedResult).reason.name, "TimeoutError", "the deadline stops it, not another failure");
+    assert.ok(Date.now() - startedAt >= 15, `the deadline is the timeout asked for, not sooner (${Date.now() - startedAt} ms of 20 ms)`);
     assert.equal(results[1]!.status, "rejected");
     assert.equal((results[1] as PromiseRejectedResult).reason.message, "the request was cut short", "the caller's abort wins");
   });
