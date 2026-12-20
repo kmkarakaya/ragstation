@@ -56,6 +56,8 @@ export async function searchCollection(
     embedding: EmbeddingTarget;
     /** How many passages the caller asked for; the collection's retrievalK when it did not say. */
     k?: number;
+    /** The stored `sourcePath` values this search reads (the caller resolved the request's `files`); absent = all. */
+    sourcePaths?: readonly string[];
     runtimeConfig: ResolvedConfig;
     context: RequestContext;
     abortSignal?: AbortSignal;
@@ -77,6 +79,7 @@ export async function searchCollection(
     collectionId: collection.id,
     collectionName: collection.activePhysicalCollection!,
     k,
+    ...(input.sourcePaths ? { sourcePaths: input.sourcePaths } : {}),
     runtimeConfig: input.runtimeConfig,
     embeddingProvider: embedding.provider,
     embeddingModel: embedding.model,

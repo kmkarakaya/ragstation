@@ -1398,6 +1398,8 @@ export async function answerQuestion(question: string, options: {
   collectionName: string;
   runtimeConfig: ResolvedConfig;
   retrievalK?: number;
+  /** See retrieveSources: the stored `sourcePath` values the answer is grounded in; absent = the whole collection. */
+  sourcePaths?: readonly string[];
   embeddingProvider: EmbeddingProvider;
   embeddingModel: string;
   embeddingTarget?: EmbeddingTarget;
@@ -1483,6 +1485,7 @@ export async function answerQuestion(question: string, options: {
       collectionName: options.collectionName,
       collectionId: options.collectionId,
       k,
+      sourcePaths: options.sourcePaths,
       runtimeConfig,
       embeddingProvider: settings.embeddingProvider,
       embeddingModel: settings.embeddingModel,

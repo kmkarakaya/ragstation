@@ -3068,6 +3068,8 @@ components:
             - TOO_MANY_FILES
             - UNSUPPORTED_FILE
             - DOCUMENT_NOT_FOUND
+            - SEARCH_FILES_TOO_MANY
+            - SEARCH_FILES_NOT_FOUND
             - PASSAGE_NOT_FOUND
             - EMBEDDING_SERVICE_NOT_FOUND
             - EMBEDDING_SERVICE_IN_USE
@@ -4335,6 +4337,21 @@ components:
           minimum: 0
           maximum: 100
           description: Tesseract's mean confidence (0-100) when reported. On a merged context passage, the lowest confidence it carries.
+    SearchFiles:
+      type: array
+      minItems: 1
+      description: >-
+        The documents a search reads: names as the collection's document list gives them, the name relative to the
+        collection's own folder with "/" separators (a file in a folder collection's sub-folder is
+        "hr/policies/leave.pdf"). At most the setting `maxSearchFiles` (Apps & websites; default 20, at most 200):
+        more is 400 SEARCH_FILES_TOO_MANY. A name that is not a document of the collection is 400
+        SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
+        suggestions. The limit is applied inside the vector database before the top-k (and in the keyword index of
+        hybrid search), so `k`, the distance threshold, the neighbouring passages, the reranker and hybrid search
+        behave as they do over the whole collection.
+      items:
+        type: string
+        minLength: 1
     RetrieveRequest:
       type: object
       required: [question]
@@ -4347,6 +4364,8 @@ components:
           type: integer
           minimum: 1
           maximum: 50
+        files:
+          $ref: "#/components/schemas/SearchFiles"
     RetrieveResponse:
       type: object
       description: >-
@@ -4368,6 +4387,13 @@ components:
           type: string
         k:
           type: integer
+        files:
+          type: array
+          description: >-
+            Only when the request named documents: the names it asked for, in the order it gave them. Absent: the
+            whole collection was searched.
+          items:
+            type: string
         sourceCount:
           type: integer
         distanceScoreThreshold:
@@ -4794,6 +4820,8 @@ components:
         question:
           type: string
           minLength: 1
+        files:
+          $ref: "#/components/schemas/SearchFiles"
     QueryResponse:
       type: object
       description: >-
@@ -4811,6 +4839,13 @@ components:
       properties:
         answer:
           type: string
+        files:
+          type: array
+          description: >-
+            Only when the request named documents: the names it asked for. Absent: the whole collection was
+            searched.
+          items:
+            type: string
         embeddingProvider:
           $ref: "#/components/schemas/EmbeddingProvider"
         embeddingModel:

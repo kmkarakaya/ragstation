@@ -538,6 +538,7 @@ Notes:
 - **OCR provenance.** A passage read by OCR carries `ocr: true` and, when Tesseract reported it, `ocrConfidence` (0-100). In neighbouring-passage context a merged passage has them when any of its chunks came from OCR; the confidence is the lowest it carries.
 - `sources[].sourcePath` of a collection that reads a server folder is relative to the server folders root (for example `hr/policies/leave.pdf`) and never an absolute path of the server; for uploaded documents it is the path under `data/collections/<id>`.
 - `retrieve.embeddingProvider` / `retrieve.embeddingModel` are the effective embedding used for the retrieval request: always the pair the collection's active index was built with, never a default of the server.
+- **Only some documents?** Send `files`: see [Retrieve within given documents](#retrieve-within-given-documents). The response then echoes the names it searched.
 
 ### `POST /v1/rag/collections/:collectionId/query`
 
@@ -590,8 +591,63 @@ Notes:
 - **Hybrid search.** When the collection has hybrid search, see [Hybrid search](#hybrid-search): each source may carry `keywordRank` and the response carries `keyword`. The chat model never sees them; it only gets the passages.
 - **Neighbouring passages.** When the collection has them on, see [Neighbouring passages](#neighbouring-passages): the response carries `context` (what the chat model got: each passage found with the passages around it) and `neighbours`.
 - `query.chatModel` / `query.chatServiceId` are the chat LLM that generated the answer.
+- **Only some documents?** Send `files`: see [Retrieve within given documents](#retrieve-within-given-documents). The response then echoes the names the answer was grounded in.
 - The answer is grounded only in the retrieved context. Its character (tone, length, format, language; by default the language of the question) follows the collection's **system prompt**, set by admins (collection default, else the tenant's default, else the built-in prompt). This API neither shows nor changes it, and there is no per-request prompt. A custom prompt that drops the no-answer signal makes a "no answer" undetectable: the model then answers in its own words instead of the `422` below. See [The system prompt of answers](./admin_api_endpoints.md#the-system-prompt-of-answers).
 - The backend may return `422` even when the request is syntactically valid, because the model could not produce a grounded answer.
+
+### Retrieve within given documents
+
+`POST /v1/rag/collections/:collectionId/retrieve` and `.../query` both take an optional `files` list: the search
+reads only those documents. Without it the whole collection is searched, as before.
+
+```json
+{
+  "question": "How many days of paid leave does the policy give?",
+  "k": 5,
+  "files": ["hr/policies/leave.pdf", "contract.pdf"]
+}
+```
+
+The answer echoes the names it searched (`"files": ["hr/policies/leave.pdf", "contract.pdf"]`); the field is
+absent when the request named none. The audit log's row of the request records them too (`details.files`), so an
+operator can tell a search of two documents from a search of the whole collection.
+
+- **A name is the one the collection's document list gives**: the name relative to the collection's own folder with
+  `/` separators — just the file's name for an uploaded document, `hr/policies/leave.pdf` for a file in a sub-folder
+  of a server folder. Admins read it from the collection's documents (`GET /v1/admin/collections/:id/files`, the
+  panel's Documents tab); an AI assistant reads it from the `ragstation_list_documents` tool. The name of an
+  uploaded document is also the last part of a search result's `sources[].sourcePath`.
+- **`k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do over
+  the whole collection.** The limit is applied inside the vector database before the closest passages are taken
+  (and in the keyword index of hybrid search), so `k` passages of the named documents come back, not `k` of the
+  collection of which a few happen to be from the named documents.
+- **At most `maxSearchFiles` names** (admin panel: Apps & websites; default 20, at most 200). More is
+  `400 SEARCH_FILES_TOO_MANY` with `details: { maxSearchFiles, given }`. An empty list is
+  `400 INVALID_REQUEST_BODY`: "these documents, none of them" is not "every document".
+- **A name that is not in the collection is `400 SEARCH_FILES_NOT_FOUND`**, before the search runs, in JSON and
+  streamed answers alike. `details.files` lists every unknown name with up to 3 similar names of the collection:
+
+  ```json
+  {
+    "code": "SEARCH_FILES_NOT_FOUND",
+    "message": "2 of the documents named in this request are not documents of this collection. The closest names of the collection are in details.files.",
+    "status": 400,
+    "details": {
+      "files": [
+        { "name": "contarct.pdf", "suggestions": ["contract.pdf"] },
+        { "name": "leave.pdf", "suggestions": ["hr/policies/leave.pdf"] }
+      ]
+    }
+  }
+  ```
+
+  A suggestion is a small spelling difference, the same name in another letter case or with Turkish letters, or a
+  name whose sub-folder or extension was left out. When nothing in the collection is close, that name's
+  `suggestions` is an empty list and the message points at the document list.
+- **Chunks indexed under another root are not found.** The name is turned into a path of the collection's folder on
+  this server; an index built on another machine or under another root and copied over keeps its old paths, so a
+  `files` search of it returns nothing for those chunks. The remedy is to re-index the collection (a full rebuild
+  rewrites the paths). The same limitation already applies to deleting a document of such an index.
 
 ### Reranking
 
@@ -757,6 +813,8 @@ With [neighbouring passages](#neighbouring-passages) on, the passages are the `c
 | `COLLECTION_INDEXING` | `503` | Collection is still indexing and has no active indexed version yet. `details`: `collectionId`, `jobStatus` (`queued` = waiting for a free index slot, or `running`) and `queuePosition` (`1` = next to start; `null` unless queued) |
 | `NO_RELEVANT_CONTEXT` | `422` | Retrieval did not find acceptable chunks. `details` includes `thresholdLeftOut` and, when it is above 0, `nearestLeftOutDistance`; the message then names the nearest distance ("... The nearest passage was 1.34 away."), so a threshold that is too strict can be told from an empty topic |
 | `ANSWER_NOT_IN_RETRIEVED_CONTEXT` | `422` | Chunks were retrieved but cannot support a grounded answer. `details` also carries `thresholdLeftOut` (and `nearestLeftOutDistance` when above 0) |
+| `SEARCH_FILES_TOO_MANY` | `400` | `/retrieve` and `/query` only: the request's `files` list is longer than the setting `maxSearchFiles` (Apps & websites; default 20, at most 200). `details`: `maxSearchFiles`, `given` |
+| `SEARCH_FILES_NOT_FOUND` | `400` | `/retrieve` and `/query` only: a name in `files` is not a document of this collection. `details.files` names each unknown one and lists up to 3 similar names of the collection (`[]` when nothing is close); the message then points at the document list |
 | `PASSAGE_NOT_FOUND` | `404` | The MCP tool `ragstation_read_around` only: its `passageId` names no passage of the key's collection's active index — a re-index changed the chunks, the id is from another collection, it was never issued, or it names a range wider than a search can issue. The model is told to search again; no other collection, index or file is reachable with the id, and a forged one costs the server no more than an unknown one |
 | `EMPTY_MODEL_RESPONSE` | `502` | Model returned an empty answer |
 | `MODEL_BACKPRESSURE` | `503` | Timeout, overload, or the vector store cannot be reached (its database is not running, refused the connection, or its address does not resolve). After a queue timeout (a request waited longer than *Longest wait in a queue*, Settings > Load, default 30 s) it has a `Retry-After` header (seconds) and `details: { stage, waitedMs, retryAfterSeconds }` (`stage` is `queued` or `generation_queued`; `Retry-After` and `retryAfterSeconds` are the same value, 3 with the default 30 s). When a step stopped before it finished, `details.cause` says why: `step_timeout` (longer than Settings > Load > *Step timeout*) or `provider_timeout` (the model's service stopped it: its own timeout, or it closed the connection). A vector store that could not be reached carries neither: nothing waited in a queue and no step was cut off, so there is no `Retry-After` and no `details`, and the message names the store rather than the database's own error |

@@ -3561,4 +3561,199 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(typeof ready.dependencies.vectorStore.type, "string");
     assert.ok(ready.dependencies.vectorStore.type.length > 0);
   });
+
+  it("search within given documents: files reach the search, are echoed and are audited", async () => {
+    const send = (method: string, route: string, body: unknown, headers: Record<string, string> = {}) => request(route, {
+      method,
+      headers: { "content-type": "application/json", "x-tenant-id": "default", "x-user-id": "local-dev", ...headers },
+      body: JSON.stringify(body),
+    });
+    const created = await (await send("POST", "/v1/admin/collections", { displayName: "Files Search Collection", embeddingProvider: "builtin" })).json() as any;
+    const id = created.collection.id as string;
+    const ctx = { tenantId: "default", userId: "local-dev", requestId: "files-search" };
+    const physical = "rag_default_files_search_v1";
+    await registry.updateCollection(ctx, id, {
+      status: "ready",
+      activePhysicalCollection: physical,
+      activeVersion: "v1",
+      activeEmbeddingProvider: "builtin",
+      activeEmbeddingModel: builtinEmbeddingModelIds()[0],
+    });
+    readablePhysicalCollections.set(physical, 3);
+    // The documents on disk, as an upload and a sub-folder of a server folder would leave them.
+    const folder = path.join(config.uploadsDir, id);
+    await fs.mkdir(path.join(folder, "hr", "policies"), { recursive: true });
+    await fs.writeFile(path.join(folder, "contract.pdf"), "contract");
+    await fs.writeFile(path.join(folder, "hr", "policies", "leave.pdf"), "leave");
+    await fs.writeFile(path.join(folder, "çalışan raporu 2026.md"), "rapor");
+    resolveReadableCollectionOverride = async (req, deps) => {
+      const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
+      assert.ok(collection);
+      return collection;
+    };
+
+    try {
+      // /retrieve: the names become the stored paths, and the answer echoes them.
+      retrieveCalls.length = 0;
+      const retrieved = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q", files: ["contract.pdf", "hr/policies/leave.pdf", "ÇALIŞAN RAPORU 2026.MD"],
+      });
+      assert.equal(retrieved.status, 200);
+      const retrievedBody = await retrieved.json() as any;
+      assert.deepEqual(retrievedBody.files, ["contract.pdf", "hr/policies/leave.pdf", "ÇALIŞAN RAPORU 2026.MD"]);
+      assert.deepEqual(retrieveCalls.at(-1)?.sourcePaths, [
+        path.join(folder, "contract.pdf"),
+        path.join(folder, "hr", "policies", "leave.pdf"),
+        path.join(folder, "çalışan raporu 2026.md"),
+      ], "the name on disk is what the chunks store");
+
+      // /query: the same names, and the answer echoes them.
+      answerCalls.length = 0;
+      const answered = await send("POST", `/v1/rag/collections/${id}/query`, { question: "q", files: ["contract.pdf"] });
+      assert.equal(answered.status, 200);
+      assert.deepEqual((await answered.json() as any).files, ["contract.pdf"]);
+      assert.deepEqual(answerCalls.at(-1)?.sourcePaths, [path.join(folder, "contract.pdf")]);
+
+      // Without files: no filter and nothing echoed (the whole collection, as before).
+      retrieveCalls.length = 0;
+      const whole = await (await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q" })).json() as any;
+      assert.equal(retrieveCalls.at(-1)?.sourcePaths, undefined);
+      assert.equal("files" in whole, false);
+
+      // A streamed search: the result event carries the files it searched.
+      const streamed = await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", files: ["contract.pdf"] }, { accept: "text/event-stream" });
+      assert.match(streamed.headers.get("content-type") ?? "", /text\/event-stream/);
+      const events = (await streamed.text()).split("\n\n").map((block) => block.trim()).filter((block) => block && !block.startsWith(":"))
+        .map((block) => ({ event: /^event: (.*)$/m.exec(block)?.[1] ?? "message", data: JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "null") }));
+      assert.equal(events.at(-1)!.event, "result");
+      assert.deepEqual(events.at(-1)!.data.files, ["contract.pdf"]);
+    } finally {
+      resolveReadableCollectionOverride = undefined;
+    }
+  });
+
+  it("search within given documents: the refusals are 400 with the closest names, in both modes", async () => {
+    const send = (method: string, route: string, body: unknown, headers: Record<string, string> = {}) => request(route, {
+      method,
+      headers: { "content-type": "application/json", "x-tenant-id": "default", "x-user-id": "local-dev", ...headers },
+      body: JSON.stringify(body),
+    });
+    const created = await (await send("POST", "/v1/admin/collections", { displayName: "Files Search Refusals", embeddingProvider: "builtin" })).json() as any;
+    const id = created.collection.id as string;
+    const ctx = { tenantId: "default", userId: "local-dev", requestId: "files-search-refusals" };
+    const physical = "rag_default_files_search_refusals_v1";
+    await registry.updateCollection(ctx, id, {
+      status: "ready",
+      activePhysicalCollection: physical,
+      activeVersion: "v1",
+      activeEmbeddingProvider: "builtin",
+      activeEmbeddingModel: builtinEmbeddingModelIds()[0],
+    });
+    readablePhysicalCollections.set(physical, 1);
+    const folder = path.join(config.uploadsDir, id);
+    await fs.mkdir(path.join(folder, "hr"), { recursive: true });
+    await fs.writeFile(path.join(folder, "contract.pdf"), "contract");
+    await fs.writeFile(path.join(folder, "hr", "leave.pdf"), "leave");
+    await fs.writeFile(path.join(folder, "çalışan raporu 2026.md"), "rapor");
+    resolveReadableCollectionOverride = async (req, deps) => {
+      const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
+      assert.ok(collection);
+      return collection;
+    };
+
+    const route = `/v1/rag/collections/${id}/retrieve`;
+    try {
+      // A typo, a forgotten sub-folder: each unknown name comes with the collection's closest names.
+      const typo = await send("POST", route, { question: "q", files: ["contarct.pdf", "leave.pdf", "zzzzqqqq.txt"] });
+      assert.equal(typo.status, 400);
+      const typoBody = await typo.json() as any;
+      assert.equal(typoBody.code, "SEARCH_FILES_NOT_FOUND");
+      assert.deepEqual(typoBody.details.files, [
+        { name: "contarct.pdf", suggestions: ["contract.pdf"] },
+        { name: "leave.pdf", suggestions: ["hr/leave.pdf"] },
+        // Nothing in the collection is close to this one: an empty list, and the message points to the list.
+        { name: "zzzzqqqq.txt", suggestions: [] },
+      ]);
+      assert.match(typoBody.message, /not a document|are not documents/);
+      assert.match(typoBody.message, /details\.files/);
+      // When nothing in the collection is close, the message points at the document list instead.
+      const nothing = await send("POST", route, { question: "q", files: ["zzzzqqqq.txt"] });
+      assert.equal(nothing.status, 400);
+      const nothingBody = await nothing.json() as any;
+      assert.deepEqual(nothingBody.details.files, [{ name: "zzzzqqqq.txt", suggestions: [] }]);
+      assert.match(nothingBody.message, /document list/);
+      // A stream client gets the same 400: the name is checked before the stream starts.
+      const streamed = await send("POST", route, { question: "q", files: ["contarct.pdf"] }, { accept: "text/event-stream" });
+      assert.equal(streamed.status, 400);
+      assert.equal((await streamed.json() as any).code, "SEARCH_FILES_NOT_FOUND");
+      // /query refuses the same way.
+      const queried = await send("POST", `/v1/rag/collections/${id}/query`, { question: "q", files: ["nope.pdf"] });
+      assert.equal(queried.status, 400);
+      assert.equal((await queried.json() as any).code, "SEARCH_FILES_NOT_FOUND");
+      // An empty list is not "every file".
+      const empty = await send("POST", route, { question: "q", files: [] });
+      assert.equal(empty.status, 400);
+      assert.equal((await empty.json() as any).code, "INVALID_REQUEST_BODY");
+
+      // More names than the setting allows: the setting is the server's, and it applies at once.
+      const two = await send("PUT", "/v1/admin/settings", { values: { maxSearchFiles: 2 } });
+      assert.equal(two.status, 200);
+      assert.equal(testRuntimeConfig.maxSearchFiles, 2);
+      try {
+        const many = await send("POST", route, { question: "q", files: ["contract.pdf", "leave.pdf", "hr/leave.pdf"] });
+        assert.equal(many.status, 400);
+        const manyBody = await many.json() as any;
+        assert.equal(manyBody.code, "SEARCH_FILES_TOO_MANY");
+        assert.deepEqual(manyBody.details, { maxSearchFiles: 2, given: 3 });
+      } finally {
+        await send("PUT", "/v1/admin/settings", { values: { maxSearchFiles: null } });
+      }
+      assert.equal(testRuntimeConfig.maxSearchFiles, 20);
+    } finally {
+      resolveReadableCollectionOverride = undefined;
+    }
+  });
+
+  it("the audit row of a search within given documents records the files it searched", async () => {
+    const send = (method: string, route: string, body: unknown) => request(route, {
+      method,
+      headers: { "content-type": "application/json", "x-tenant-id": "default", "x-user-id": "local-dev", "x-request-id": "files-audit" },
+      body: JSON.stringify(body),
+    });
+    const created = await (await send("POST", "/v1/admin/collections", { displayName: "Files Audit Collection", embeddingProvider: "builtin" })).json() as any;
+    const id = created.collection.id as string;
+    const ctx = { tenantId: "default", userId: "local-dev", requestId: "files-audit" };
+    const physical = "rag_default_files_audit_v1";
+    await registry.updateCollection(ctx, id, {
+      status: "ready",
+      activePhysicalCollection: physical,
+      activeVersion: "v1",
+      activeEmbeddingProvider: "builtin",
+      activeEmbeddingModel: builtinEmbeddingModelIds()[0],
+    });
+    readablePhysicalCollections.set(physical, 1);
+    await fs.mkdir(path.join(config.uploadsDir, id), { recursive: true });
+    await fs.writeFile(path.join(config.uploadsDir, id, "contract.pdf"), "contract");
+    resolveReadableCollectionOverride = async (req, deps) => {
+      const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
+      assert.ok(collection);
+      return collection;
+    };
+
+    try {
+      operationalLogs.length = 0;
+      const response = await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", files: ["contract.pdf"] });
+      assert.equal(response.status, 200);
+      const row = operationalLogs.find((event) => event.requestId === "files-audit");
+      assert.ok(row, "the request wrote its audit row");
+      assert.deepEqual((row.details as any).files, ["contract.pdf"]);
+      // A search without files records no file list at all.
+      operationalLogs.length = 0;
+      await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q" });
+      const plain = operationalLogs.find((event) => event.operation === "retrieve");
+      assert.equal("files" in ((plain?.details ?? {}) as any), false);
+    } finally {
+      resolveReadableCollectionOverride = undefined;
+    }
+  });
 });

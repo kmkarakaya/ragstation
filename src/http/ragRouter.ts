@@ -7,6 +7,8 @@ import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
 import { listVisibleRagCollections, requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
 import { collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
+import { resolveSearchFiles } from "../documents/searchFiles.js";
+import { auditSafeText } from "../observability/auditThrottle.js";
 import { answerQuestion } from "../rag.js";
 import { activeEmbeddingTarget } from "../embeddings/index.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
@@ -136,9 +138,13 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
+  // `files` is bounded by the setting maxSearchFiles, which a running server can change, so the count is checked
+  // in the handler (SEARCH_FILES_TOO_MANY) and not here.
+  const searchFiles = z.array(z.string().trim().min(1)).min(1).optional();
   const retrieveSchema = z.strictObject({
     question: z.string().trim().min(1),
     k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
+    files: searchFiles,
   });
 
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
@@ -172,16 +178,26 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       });
       res.locals.collectionId = collection.id;
       res.locals.physicalCollection = collection.activePhysicalCollection;
+
+      // The documents this search reads: the request's names, checked against the collection's document list and
+      // turned into the paths the chunks store. Before the stream opens, so a name that is not there is a 400 in
+      // both modes, not an error event of a stream that already started.
+      const searched = parsed.data.files
+        ? await resolveSearchFiles({ runtimeConfig, collection, files: parsed.data.files })
+        : undefined;
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       // What the search learns goes into this request's one audit row (written by the request log, also on failure).
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
+      // Which documents were searched, so an operator can tell a filtered search from a whole-collection one.
+      if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
       res.locals.auditDetails = audit;
       // resolveCollection already checked that the active physical collection is readable in the vector store.
       const { k, result } = await searchCollection(parsed.data.question, {
         collection,
         embedding,
         k: parsed.data.k,
+        sourcePaths: searched?.sourcePaths,
         runtimeConfig,
         context,
         abortSignal,
@@ -196,6 +212,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       sendResult(res, stream, forCaller(context, {
         question: parsed.data.question,
         k,
+        ...(searched ? { files: searched.files } : {}),
         sourceCount: result.sources.length,
         ...result,
         collectionId: collection.id,
@@ -213,6 +230,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
 
   const querySchema = z.strictObject({
     question: z.string().trim().min(1),
+    files: searchFiles,
   });
 
   router.post("/collections/:collectionId/query", requireRegistry, async (req, res, next) => {
@@ -251,12 +269,19 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       });
       // The collection's character: its own prompt, else the tenant's default, else the built-in one.
       const systemPrompt = await loadCollectionSystemPrompt(deps.registry, context, collection);
+      // As /retrieve: the documents this answer is grounded in, checked before the stream opens (a name that is
+      // not there is a 400 in both modes).
+      const searched = parsed.data.files
+        ? await resolveSearchFiles({ runtimeConfig, collection, files: parsed.data.files })
+        : undefined;
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
+      if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
       res.locals.auditDetails = audit;
       const result = await answer(parsed.data.question, {
         collectionId: collection.id,
+        sourcePaths: searched?.sourcePaths,
         collectionName: collection.activePhysicalCollection!,
         retrievalK: collection.retrievalK,
         runtimeConfig,
@@ -281,6 +306,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
 
       sendResult(res, stream, forCaller(context, {
         ...publicResult,
+        ...(searched ? { files: searched.files } : {}),
         collectionId: collection.id,
         collectionDisplayName: collection.displayName,
         activeVersion: collection.activeVersion,
