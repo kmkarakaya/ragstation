@@ -245,7 +245,7 @@ export type VectorStoreAdapter = {
    *
    * One caller needs it, and only when a search has already come back empty: a search limited to files that found
    * no chunk reads a few stored paths to tell "this index was built under another root, so its chunks carry paths
-   * this server does not have" from "there is nothing here" (see `assertSearchFilesIndexed` in
+   * this server does not have" from "there is nothing here" (see `filesStoredUnderAnotherRoot` in
    * src/documents/searchFiles.ts). A read of at most `limit` metadata values on that one path, so a search that
    * finds chunks never pays for it.
    */
