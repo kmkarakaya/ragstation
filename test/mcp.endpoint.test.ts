@@ -145,7 +145,6 @@ describe("the MCP endpoint", () => {
     return ((await answer.json()) as { auditLog: any[] }).auditLog;
   }
 
-
   async function seed(reg: SqliteRegistry, options: { maxRequestsPerMinute?: number; allowedOrigins?: string[] } = {}) {
     const own = await reg.createCollection(tenantA, builtinCollection("Handbook", "The staff handbook."));
     await reg.updateCollection(tenantA, own.id, {
