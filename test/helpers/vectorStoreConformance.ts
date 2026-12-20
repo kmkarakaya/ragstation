@@ -325,8 +325,9 @@ export function runVectorStoreConformance(
       const adapter = await makeAdapter();
       const name = collectionName("files");
       await adapter.createCollection({ name, distanceMetric: "cosine" });
-      // Five files, the first of them in two chunks, so a file's chunks all come back together.
-      const vectors = [[1, 0, 0], [0.9, 0.1, 0], [0, 1, 0], [0, 0, 1], [0.2, 0.8, 0]];
+      // Five files, the first of them in two chunks, so a file's chunks all come back together. The five vectors
+      // are five different distances from the query below, so the closest ones of any set of them are unambiguous.
+      const vectors = [[1, 0, 0], [0.9, 0.1, 0], [0.5, 0.866, 0], [0, 0, 1], [0.2, 0.8, 0]];
       const files = ["/data/a.txt", "/data/a.txt", "/data/b.txt", "hr/policies/leave.txt", "/data/ünitled 1.txt"];
       const store = adapter.vectorStore(name, dummyEmbeddings);
       await store.addVectors(
@@ -357,15 +358,28 @@ export function runVectorStoreConformance(
       // Names with spaces, Turkish letters and a sub-folder are matched as they are stored.
       const awkward = await search(["/data/ünitled 1.txt", "hr/policies/leave.txt"], 10);
       assert.deepEqual(awkward.map(([document]) => document.id).sort(), ["files-3", "files-4"]);
-      // k and the order by distance are kept: the two closest of the named files, ascending.
-      const limited = await search(files, 2);
-      assert.equal(limited.length, 2);
-      assert.ok(limited[0]![1] <= limited[1]![1], "results are not ascending by distance");
-      for (const [document, distance] of limited) {
+      // k and the order by distance are kept: the k closest of the *named* files, ascending — the chunks that
+      // really are the closest ones of those files, not the closest ones of the collection and not the last k.
+      const distanceOf = (index: number) => canonicalDistance("cosine", query, vectors[index]!);
+      /** The chunk indexes of these files, closest first (a tie is broken by the index, so the order is defined). */
+      const closestOf = (indexes: readonly number[]) =>
+        [...indexes].sort((left, right) => distanceOf(left) - distanceOf(right) || left - right);
+      const closestIds = (indexes: readonly number[], k: number) => closestOf(indexes).slice(0, k).map((index) => `files-${index}`);
+      // The closest two of the whole collection are chunks 4 and 1. Naming the three files that hold neither of
+      // them (chunks 2 and 3) with k = 2 asks for two chunks the collection's own closest two do not contain: a
+      // database that ranked the collection first and filtered afterwards would answer nothing here.
+      const farther = await search(["/data/b.txt", "hr/policies/leave.txt"], 2);
+      assert.deepEqual(farther.map(([document]) => document.id), closestIds([2, 3], 2));
+      // The named files hold chunks 0, 1, 2 and 3, and the collection's closest chunk (4) is in no named file: the
+      // two that come back are the two closest of *these*, 1 then 0, in that order — not 4 and 1, and not 2.
+      const limited = await search(["/data/a.txt", "/data/b.txt", "hr/policies/leave.txt"], 2);
+      assert.deepEqual(limited.map(([document]) => document.id), closestIds([0, 1, 2, 3], 2));
+      for (const [document, distance] of [...farther, ...limited]) {
         const index = Number(document.id!.replace("files-", ""));
-        const expected = canonicalDistance("cosine", query, vectors[index]!);
+        const expected = distanceOf(index);
         assert.ok(Math.abs(distance - expected) <= 1e-5, `${document.id}: ${distance} != ${expected}`);
       }
+      assert.ok(farther[0]![1] <= farther[1]![1] && limited[0]![1] <= limited[1]![1], "results are not ascending by distance");
       await adapter.deleteCollection({ name });
     });
 
