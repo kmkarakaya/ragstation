@@ -5,7 +5,7 @@ import { confirmDialog } from "../dialog.js";
 import { clearNode, copyToClipboard, createBadge, createButton, createEl, formatDateTime, getStatusColor, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
 import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
-import { renderMcpTest, setupMcpTest } from "./mcpTest.js";
+import { renderMcpTest, resetMcpConnection, setupMcpTest } from "./mcpTest.js";
 
 // ---- The two tabs that read the access keys and the generated code: "Use in your app" (the app and website code)
 // and "AI assistants" (everything about the collection's MCP server). Both are a client of the same two APIs: the
@@ -22,8 +22,17 @@ function emptyUseInAppState(collectionId = null) {
     // mode "": the server's default (a written answer when a chat LLM is ready, else the passages).
     return {
         collectionId, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: state.useInApp?.kind || "chat-widget", mode: "",
+        mcpSnippets: null, mcpKeyId: "",
         mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null,
     };
+}
+
+/**
+ * The key a tab works with once the collection's keys are known: the picked one while it still exists, else the
+ * newest. A collection with one key picks it by itself, and one with none leaves the picker empty.
+ */
+function pickedKeyId(keys, current) {
+    return keys.some((key) => key.id === current) ? current : (keys.at(-1)?.id || "");
 }
 
 /** The key with its middle hidden, so a screen share does not show it whole. */
@@ -42,26 +51,41 @@ function renderList(listElement, items) {
     listElement.classList.toggle("hidden", items.length === 0);
 }
 
-/**
- * Loads what both tabs show for the open collection: its keys (admins), how each key is used over MCP (everyone
- * signed in, like the Audit log view), then the code samples.
- */
-export async function loadUseInAppTab() {
+/** Starts the two tabs on the open collection: an empty state for another one, and the key form closed. */
+function openCollection() {
     const collection = state.selectedCollection;
-    if (!collection) return;
+    if (!collection) return false;
     if (state.useInApp.collectionId !== collection.id) {
         state.useInApp = emptyUseInAppState(collection.id);
         hideKeyForm();
     }
+    return true;
+}
+
+/** "Use in your app": the collection's keys and the code an app or a website runs. Nothing of the AI assistants tab. */
+export async function loadUseInAppTab() {
+    if (!openCollection()) return;
     const manage = canManageKeys();
     // Only admins see keys; the code's warnings tell everyone else what to do (from the API).
     elements.useKeysSection?.classList.toggle("hidden", !manage);
     elements.btnUseKeyNew?.classList.toggle("hidden", !manage);
     if (manage) await loadAccessKeys();
     else renderKeysAndMcp();
-    // The MCP use of each key comes from the audit log (GET /audit-log/mcp-usage), in the AI assistants tab.
-    await loadMcpUsage();
     await loadSnippets();
+}
+
+/**
+ * "AI assistants": the same keys, for the one picker at the top of the tab, then the two MCP samples of the picked
+ * one. It loads nothing the Use in your app tab shows, and vice versa: switching tabs loads what that tab shows.
+ */
+export async function loadAssistantsTab() {
+    if (!openCollection()) return;
+    const manage = canManageKeys();
+    if (manage) await loadAccessKeys();
+    else renderKeysAndMcp();
+    // The MCP use of each key comes from the audit log (GET /audit-log/mcp-usage), for every role signed in.
+    await loadMcpUsage();
+    await loadMcpSnippets();
 }
 
 async function loadAccessKeys() {
@@ -71,9 +95,13 @@ async function loadAccessKeys() {
         if (state.useInApp.collectionId !== collectionId) return;
         state.useInApp.keys = Array.isArray(data?.accessKeys) ? data.accessKeys : [];
         state.useInApp.keysWarnings = Array.isArray(data?.warnings) ? data.warnings : [];
-        // Keep the chosen key if it still exists; otherwise the newest one goes into the code.
-        if (!state.useInApp.keys.some((key) => key.id === state.useInApp.keyId)) {
-            state.useInApp.keyId = state.useInApp.keys.at(-1)?.id || "";
+        // Both tabs keep their own picked key, by the same rule; a deleted one falls back to the newest.
+        state.useInApp.keyId = pickedKeyId(state.useInApp.keys, state.useInApp.keyId);
+        const picked = state.useInApp.mcpKeyId;
+        state.useInApp.mcpKeyId = pickedKeyId(state.useInApp.keys, picked);
+        if (picked !== state.useInApp.mcpKeyId) {
+            // The AI assistants tab works with another key now: the tools it listed were the old key's.
+            resetMcpConnection();
         }
     } catch (error) {
         if (state.useInApp.collectionId !== collectionId) return;
@@ -261,8 +289,7 @@ export async function saveAccessKey(event) {
         hideKeyForm();
         const keyWarnings = Array.isArray(data?.accessKey?.warnings) ? data.accessKey.warnings : [];
         showToast(keyId ? "Access key saved." : "Access key created. The code below now uses it.", "success", keyWarnings.length ? { issues: keyWarnings } : {});
-        await loadAccessKeys();
-        await loadSnippets();
+        await reloadAfterKeyChange();
     } catch (error) {
         showErrorToast(error, "Could not save the access key");
     } finally {
@@ -282,11 +309,19 @@ async function deleteAccessKey(key) {
         await adminMutationRequest(adminAccessKeyUrl(key.id), { method: "DELETE" });
         if (state.useInApp.keyId === key.id) state.useInApp.keyId = "";
         showToast("Access key deleted.", "success");
-        await loadAccessKeys();
-        await loadSnippets();
+        await reloadAfterKeyChange();
     } catch (error) {
         showErrorToast(error, "Could not delete the access key");
     }
+}
+
+/**
+ * After a key was created, renamed or deleted: the keys again, and then the tab that is on the screen — its own
+ * samples are for a key that may be new or gone. The other tab reloads when it is opened (it loads what it shows).
+ */
+async function reloadAfterKeyChange() {
+    if (state.activeTab === "assistants") await loadAssistantsTab();
+    else await loadUseInAppTab();
 }
 
 function renderKeyChoice() {
@@ -321,6 +356,23 @@ async function loadSnippets() {
     renderSnippets();
 }
 
+/** The AI assistants tab's own answer: the two samples of the key its picker holds (no mode: they are not a search). */
+async function loadMcpSnippets() {
+    const { collectionId, mcpKeyId } = state.useInApp;
+    if (!collectionId) return;
+    const current = () => state.useInApp.collectionId === collectionId && state.useInApp.mcpKeyId === mcpKeyId;
+    try {
+        const data = await apiRequest(adminCollectionSnippetsUrl(collectionId, mcpKeyId || undefined));
+        if (!current()) return;
+        state.useInApp.mcpSnippets = data;
+    } catch (error) {
+        if (!current()) return;
+        state.useInApp.mcpSnippets = null;
+        showErrorToast(error, "Could not load the MCP setup");
+    }
+    renderMcpSetup(canManageKeys());
+}
+
 /** The samples an app or a website runs: the AI assistant's samples belong to the AI assistants tab, not to this picker. */
 function appSnippets(data) {
     return (data?.snippets || []).filter((snippet) => snippet.audience === "app");
@@ -351,9 +403,6 @@ function renderSnippets() {
     elements.btnUseCodeCopy.disabled = !snippet;
     elements.btnUseCodeDownload.classList.toggle("hidden", !snippet?.fileName);
     if (snippet?.fileName) elements.btnUseCodeDownload.textContent = `Download ${snippet.fileName}`;
-    // The MCP connection details and the setup prompt are the same answer's samples of the other audience: they are
-    // drawn once, in the AI assistants tab.
-    renderMcpSetup(canManageKeys());
 }
 
 /** Written answer (query) or passages only (retrieve); a written answer needs the tenant's chat LLM. */
@@ -404,6 +453,12 @@ export function setupUseInAppTab() {
     elements.useCodeKind?.addEventListener("change", () => {
         state.useInApp.kind = elements.useCodeKind.value;
         renderSnippets();
+    });
+    // The AI assistants tab's picker: the two setup samples carry this key and the test signs in with it.
+    elements.useMcpKey?.addEventListener("change", () => {
+        state.useInApp.mcpKeyId = elements.useMcpKey.value;
+        resetMcpConnection();
+        loadMcpSnippets();
     });
     elements.btnUseCodeCopy?.addEventListener("click", () => {
         const snippet = selectedSnippet();

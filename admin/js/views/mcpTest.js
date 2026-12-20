@@ -10,11 +10,13 @@ import { API, elements, state } from "../state.js";
 const mcpUrl = () => `${API.rag}/mcp`;
 const PROTOCOL_VERSION = "2025-06-18";
 
-// `connected` is what the two steps hang on: the call block is on the screen only while it is true.
-const mcp = { collectionId: null, keyId: "", tools: [], passages: [], nextId: 1, connected: false };
+// `connected` is what the two steps hang on: the call block is on the screen only while it is true. The key it
+// connects with is not kept here: the AI assistants tab's one picker (useMcpKey) holds it in `state.useInApp.mcpKeyId`,
+// like the code picker holds the Use in your app tab's.
+const mcp = { collectionId: null, tools: [], passages: [], nextId: 1, connected: false };
 
 function selectedKey() {
-    return state.useInApp.keys.find((key) => key.id === mcp.keyId) || null;
+    return state.useInApp.keys.find((key) => key.id === state.useInApp.mcpKeyId) || null;
 }
 
 function log(title, value) {
@@ -61,17 +63,16 @@ async function rpc(method, params) {
     return message?.result;
 }
 
-function renderKeys() {
+/**
+ * The tab's one key picker, at the top of the tab. Which key it holds is the loader's (`pickedKeyId` in
+ * useInApp.js), so this only draws it and keeps the connection to what it can still do: with no key, no connection.
+ */
+function renderKeyChoice() {
     const select = elements.useMcpKey;
     clearNode(select);
     const keys = state.useInApp.keys;
-    if (!keys.some((key) => key.id === mcp.keyId)) {
-        // The chosen key is gone: the tools listed with it are not the next key's, so connect again first.
-        mcp.keyId = keys.at(-1)?.id || "";
-        disconnect();
-    }
     if (keys.length === 0) {
-        const option = createEl("option", "", "No access key: create one above");
+        const option = createEl("option", "", "No access key");
         option.value = "";
         select.appendChild(option);
     }
@@ -80,7 +81,7 @@ function renderKeys() {
         option.value = key.id;
         select.appendChild(option);
     });
-    select.value = mcp.keyId;
+    select.value = state.useInApp.mcpKeyId;
     select.disabled = keys.length === 0;
     elements.btnUseMcpConnect.disabled = keys.length === 0;
 }
@@ -171,17 +172,18 @@ function renderPassageNote() {
     note.textContent = text;
 }
 
-/** Called after the keys are (re)loaded: shows the section to admins and keeps it on the open collection. */
+/** Called after the keys are (re)loaded: shows the picker and the test to admins and keeps both on the open collection. */
 export function renderMcpTest(manage) {
     if (!elements.useMcpSection) return;
     elements.useMcpSection.classList.toggle("hidden", !manage);
+    elements.useMcpKeySection?.classList.toggle("hidden", !manage);
     if (mcp.collectionId !== state.useInApp.collectionId) {
         mcp.collectionId = state.useInApp.collectionId;
         elements.useMcpLog.textContent = "";
         setStatus("");
         disconnect();
     }
-    renderKeys();
+    renderKeyChoice();
     renderCallStep();
 }
 
@@ -234,13 +236,16 @@ function toolErrorText(result) {
     return typeof text === "string" ? text : "";
 }
 
+/**
+ * Called when the tab's key picker changes (the handler is in useInApp.js, which owns the samples this connection
+ * is for): the tools were listed with the old key, so the connection and the call step go with it.
+ */
+export function resetMcpConnection() {
+    disconnect();
+    setStatus("");
+}
+
 export function setupMcpTest() {
-    elements.useMcpKey?.addEventListener("change", () => {
-        mcp.keyId = elements.useMcpKey.value;
-        // Another key is another connection: the tools listed with the old one do not belong to it.
-        disconnect();
-        setStatus("");
-    });
     elements.btnUseMcpConnect?.addEventListener("click", connect);
     elements.btnUseMcpCall?.addEventListener("click", callTool);
     // The picker writes the passage id into the field; the field is read back on every change, so a pasted id is

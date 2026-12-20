@@ -910,6 +910,14 @@
             <div id="tab-assistants" role="tabpanel" aria-label="AI assistants" class="tab-content hidden space-y-8">
                 <p class="text-sm text-slate-600">Connect an AI assistant (a coding agent, an editor's chat, a command-line one) to this collection over MCP: it lists the collection's documents and searches them, and writes nothing.</p>
 
+                <!-- The one access key this tab works with: the two setup samples carry it and the MCP test signs in
+                     with it. One picker at the top of the tab, not a block per key (admin/js/views/mcpTest.js fills it). -->
+                <section id="useMcpKeySection" class="hidden space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpKey">Access key</label>
+                    <select id="useMcpKey" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
+                    <p class="text-xs text-slate-500">One key per assistant or person: deleting one leaves the others working.</p>
+                </section>
+
                 <!-- What each key does over MCP, counted from the audit rows the server still keeps
                      (GET /audit-log/mcp-usage). Everyone signed in reads it, like the Audit log view does. -->
                 <section id="useMcpUsageSection" class="space-y-3">
@@ -923,6 +931,7 @@
                      to begin with: they are long texts to copy once, not the working part of the tab. -->
                 <details id="useMcpConnectionSection" class="hidden space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <summary id="useMcpConnectionTitle" class="cursor-pointer text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP connection details</summary>
+                    <p id="useMcpConnectionKeyName" class="hidden text-xs font-bold text-slate-700"></p>
                     <p id="useMcpConnectionDescription" class="text-xs text-slate-600"></p>
                     <pre id="useMcpConnectionBlock" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
                     <button type="button" id="btnUseMcpConnectionCopy" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Copy details</button>
@@ -930,6 +939,7 @@
 
                 <details id="useMcpPromptSection" class="hidden space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <summary id="useMcpPromptTitle" class="cursor-pointer text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP setup prompt</summary>
+                    <p id="useMcpPromptKeyName" class="hidden text-xs font-bold text-slate-700"></p>
                     <p id="useMcpPromptDescription" class="text-xs text-slate-600"></p>
                     <pre id="useMcpPromptBlock" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
                     <div class="flex flex-wrap items-center gap-3">
@@ -940,16 +950,11 @@
 
                 <!-- MCP test: the panel is an MCP client of POST /v1/rag/mcp with one of the collection's keys (admins only, like the keys).
                      The two steps are in order: the connect button is always there, and the call block below it stays out of the way until
-                     the connection worked (admin/js/views/mcpTest.js, renderCallStep). -->
+                     the connection worked (admin/js/views/mcpTest.js, renderCallStep). The key it connects with is the tab's one picker,
+                     useMcpKey, at the top. -->
                 <section id="useMcpSection" class="hidden space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP test</h4>
-                    <p class="text-xs text-slate-600">Connect to this collection's MCP server as an AI assistant would, list its tools and call one. The requests and answers are shown below.</p>
-                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <div>
-                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpKey">Access key</label>
-                            <select id="useMcpKey" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
-                        </div>
-                    </div>
+                    <p class="text-xs text-slate-600">Connect to this collection's MCP server as an AI assistant would, list its tools and call one, with the access key picked above. The requests and answers are shown below.</p>
                     <div class="flex flex-wrap items-center gap-3">
                         <button type="button" id="btnUseMcpConnect" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Connect and list tools</button>
                         <p id="useMcpStatus" class="text-xs text-slate-500"></p>

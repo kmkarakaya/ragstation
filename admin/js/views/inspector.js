@@ -14,7 +14,7 @@ import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
-import { loadUseInAppTab } from "./useInApp.js";
+import { loadAssistantsTab, loadUseInAppTab } from "./useInApp.js";
 
 export const VALIDATION_DEPENDENCY_BLOCKERS = new Set([
     "VECTOR_STORE_UNREACHABLE",
@@ -444,7 +444,7 @@ export function activateTab(tabName) {
     if (tabName === "files" && state.selectedCollection) loadCollectionFiles();
     if (tabName === "playground") updatePlaygroundCapabilityState();
     if (tabName === "use" && state.selectedCollection) loadUseInAppTab();
-    if (tabName === "assistants" && state.selectedCollection) loadUseInAppTab();
+    if (tabName === "assistants" && state.selectedCollection) loadAssistantsTab();
     if (tabName === "chatbot" && state.selectedCollection) loadChatbotTab();
 }
 

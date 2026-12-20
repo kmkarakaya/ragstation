@@ -103,50 +103,66 @@ const test_ = (await import(new URL("../admin/js/views/mcpTest.js", import.meta.
   renderMcpTest(manage: boolean): void;
   setupMcpTest(): void;
 };
+const useInApp = (await import(new URL("../admin/js/views/useInApp.js", import.meta.url).href)) as {
+  setupUseInAppTab(): void;
+  loadAssistantsTab(): Promise<void>;
+};
 
 const KEY_A = { id: "key_a", name: "Help site", key: "rsk_aaaaaaaaaaaaaaaa", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
 const KEY_B = { id: "key_b", name: "Notebook", key: "rsk_bbbbbbbbbbbbbbbb", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
 const TOOLS = { tools: [{ name: "ragstation_search", inputSchema: { properties: { question: {}, k: {} } } }] };
 
-/** Answers every JSON-RPC call with what the server would; `fail` makes the connection fail instead. */
+/** The collection's keys the stub answers `GET .../access-keys` with; `fail` makes the MCP connection fail instead. */
+let keys: unknown[] = [KEY_A];
 let fail = false;
 const sent: string[] = [];
 
-globals.fetch = async (_url: string, init?: { body?: string }) => {
+const json = (body: unknown, status = 200) => ({
+  ok: status < 400, status, statusText: status < 400 ? "OK" : "Error",
+  headers: { get: () => "application/json" }, text: async () => JSON.stringify(body),
+});
+
+globals.fetch = async (url: string, init?: { body?: string }) => {
+  const address = String(url);
+  if (address.includes("/access-keys")) return json({ accessKeys: keys, warnings: [] });
+  if (address.includes("/snippets")) return json({ snippets: [], warnings: [] });
+  if (address.includes("/audit-log/")) return json({ mcpUsage: [], logRetentionDays: null });
+  // The MCP endpoint: one JSON-RPC request per call, answered as the server would.
   const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
   sent.push(body.method);
-  if (fail) {
-    return { ok: false, status: 401, statusText: "Unauthorized", headers: { get: () => "application/json" }, text: async () => JSON.stringify({ error: { message: "unauthorised" } }) };
-  }
-  const answer = body.method === "initialize"
-    ? { jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "ragstation", version: "1" } } }
-    : body.method === "tools/list" ? { jsonrpc: "2.0", id: 2, result: TOOLS } : { jsonrpc: "2.0", id: 3, result: {} };
-  return { ok: true, status: 200, statusText: "OK", headers: { get: () => "application/json" }, text: async () => JSON.stringify(answer) };
+  if (fail) return json({ error: { message: "unauthorised" } }, 401);
+  if (body.method === "initialize") return json({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "ragstation", version: "1" } } });
+  if (body.method === "tools/list") return json({ jsonrpc: "2.0", id: 2, result: TOOLS });
+  return json({ jsonrpc: "2.0", id: 3, result: {} });
 };
 
-// The panel wires its handlers once, when it boots (setupUseInAppTab in main.js); the stub nodes are the same
-// objects for the whole file, so wiring them again would stack a second handler on every click.
-test_.setupMcpTest();
+// The panel wires its handlers once, when it boots (setupUseInAppTab in main.js, which sets up the MCP test too);
+// the stub nodes are the same objects for the whole file, so wiring them again would stack a handler on every click.
+useInApp.setupUseInAppTab();
 
-/** The tab as the loader leaves it: the collection's keys known, the test shown to an admin, nothing connected. */
-function openCollection(collectionId: string, keys: unknown[] = [KEY_A]) {
+/**
+ * Opens a collection through the real loader, as the inspector does when the AI assistants tab is chosen: the keys
+ * are read, the picker is filled and nothing is connected yet.
+ */
+async function openCollection(collectionId: string, collectionKeys: unknown[] = [KEY_A]) {
   sent.length = 0;
   fail = false;
+  keys = collectionKeys;
   panel.state.auth = { authenticated: true, capabilities: ["read", "manageAccessKeys"] };
   panel.state.selectedCollection = { id: collectionId, displayName: "Docs" };
-  panel.state.useInApp = { collectionId, keys, keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "" };
-  test_.renderMcpTest(true);
+  panel.state.activeTab = "assistants";
+  await useInApp.loadAssistantsTab();
 }
 
 /** Lets the module's awaits finish (the stub answers are already resolved promises). */
-const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+const settle = async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); };
 
 const callBlockHidden = () => panel.elements.useMcpCallSection.classList.contains("hidden");
 const fire = (id: string, name: string) => (panel.elements[id] as unknown as { fire(name: string): void }).fire(name);
 
 describe("the MCP test's two steps", () => {
   it("shows the connect step first, and the call block only after the connection worked", async () => {
-    openCollection("col_1");
+    await openCollection("col_1");
     assert.equal(callBlockHidden(), true, "nothing to call before a connection: the block is out of the way");
     assert.equal(panel.elements.btnUseMcpConnect.disabled, false);
 
@@ -159,7 +175,7 @@ describe("the MCP test's two steps", () => {
   });
 
   it("takes the call block away again when the key changes, because the tools were listed with the old one", async () => {
-    openCollection("col_2");
+    await openCollection("col_2");
     await fire("btnUseMcpConnect", "click");
     await settle();
     assert.equal(callBlockHidden(), false);
@@ -172,7 +188,7 @@ describe("the MCP test's two steps", () => {
   });
 
   it("takes the call block away again when the connection fails", async () => {
-    openCollection("col_3");
+    await openCollection("col_3");
     fail = true;
     await fire("btnUseMcpConnect", "click");
     await settle();
@@ -181,15 +197,15 @@ describe("the MCP test's two steps", () => {
   });
 
   it("takes the call block away again when the picked key is deleted while the tab is open", async () => {
-    openCollection("col_4");
+    await openCollection("col_4");
     await fire("btnUseMcpConnect", "click");
     await settle();
     assert.equal(callBlockHidden(), false);
 
-    // The keys are reloaded after the delete: the picked one is gone, so the next one takes its place.
-    panel.state.useInApp.keys = [];
-    test_.renderMcpTest(true);
-    assert.equal(callBlockHidden(), true);
+    // The keys are read again after the delete, as the loader does: the collection has none left.
+    keys = [];
+    await useInApp.loadAssistantsTab();
+    assert.equal(callBlockHidden(), true, "no key, no connection, and nothing to call");
     assert.equal(panel.elements.btnUseMcpConnect.disabled, true, "with no key the connection cannot be made");
   });
 });

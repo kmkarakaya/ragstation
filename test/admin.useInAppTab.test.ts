@@ -17,10 +17,13 @@ type StubNode = {
   children: StubNode[];
   firstChild: StubNode | null;
   textContent: string;
+  value: string;
+  disabled: boolean;
 };
 
 function stubElement(id = ""): StubNode {
   const classes = new Set<string>();
+  const listeners = new Map<string, Array<() => void>>();
   const node = {
     id,
     children: [] as StubNode[],
@@ -59,7 +62,13 @@ function stubElement(id = ""): StubNode {
   extra.remove = () => {};
   extra.setAttribute = () => {};
   extra.removeAttribute = () => {};
-  extra.addEventListener = () => {};
+  extra.addEventListener = (name: string, handler: () => void) => {
+    const list = (listeners.get(name) || []);
+    list.push(handler);
+    listeners.set(name, list);
+  };
+  /** What a click or a change on this element does. */
+  extra.fire = (name: string) => (listeners.get(name) || []).forEach((handler) => handler());
   extra.focus = () => {};
   extra.contains = () => false;
   extra.closest = () => null;
@@ -98,12 +107,28 @@ type Panel = {
   elements: Record<string, StubNode>;
   state: Record<string, any>;
 };
-type UseInAppTab = { loadUseInAppTab(): Promise<void> };
+type UseInAppTab = {
+  loadUseInAppTab(): Promise<void>;
+  loadAssistantsTab(): Promise<void>;
+  setupUseInAppTab(): void;
+};
 
 const panel = (await import(new URL("../admin/js/state.js", import.meta.url).href)) as Panel;
 const tab = (await import(new URL("../admin/js/views/useInApp.js", import.meta.url).href)) as UseInAppTab;
 
+// The panel wires its pickers once, when it boots; the stub nodes are the same objects for the whole file.
+tab.setupUseInAppTab();
+
 const KEY = { id: "key_1", name: "Assistant", key: "rsk_1234567890abcdef", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
+const KEY_2 = { id: "key_2", name: "Notebook", key: "rsk_fedcba6543210", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
+/** The two samples the AI assistants tab draws, as the snippets API answers them. */
+const MCP_SAMPLES = {
+  snippets: [
+    { id: "mcp-connection", audience: "mcp", title: "MCP connection details", description: "Point an assistant at it.", code: "http://localhost:3010/v1/rag/mcp" },
+    { id: "mcp-setup-prompt", audience: "mcp", title: "MCP setup prompt", description: "Paste into your assistant.", code: "Add this MCP server…" },
+  ],
+  warnings: [],
+};
 const USAGE = {
   accessKeyId: "key_1", name: "Assistant", deleted: false, calls: 3, succeeded: 2, failed: 0, refused: 1,
   firstKeptAt: "2026-12-19T11:00:00.000Z", lastUsedAt: "2026-12-19T11:30:00.000Z",
@@ -133,21 +158,24 @@ globals.fetch = async (url: string) => {
 const text = (node: StubNode | undefined): string => !node ? ""
   : (typeof node.textContent === "string" ? node.textContent : "") + (node.children ?? []).map(text).join("");
 
-/** Opens the collection the way the inspector does, and returns what the two tabs drew. */
+/** Lets the loader's awaits finish (the stub answers are already resolved promises). */
+const settle = async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); };
+
+/** Opens the collection the way the inspector does on the AI assistants tab, and returns what the tabs drew. */
 async function openWith(answersFor: typeof answers, capabilities: string[] = ["read", "manageAccessKeys"]): Promise<{ keys: string; usage: string; note: string }> {
   requests.length = 0;
   answers = {
     "/access-keys": { accessKeys: [KEY], warnings: [] },
     "mcp-usage": { mcpUsage: [USAGE], logRetentionDays: 30 },
-    "/snippets": { snippets: [], warnings: [] },
+    "/snippets": MCP_SAMPLES,
     ...answersFor,
   };
   panel.state.auth = { authenticated: true, capabilities };
   panel.state.selectedCollection = { id: "col_1", displayName: "Docs" };
-  panel.state.useInApp = { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "", mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null };
+  panel.state.useInApp = { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "", mcpSnippets: null, mcpKeyId: "", mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null };
   byId.get("useKeysList")?.children.splice(0);
   byId.get("useMcpUsageList")?.children.splice(0);
-  await tab.loadUseInAppTab();
+  await tab.loadAssistantsTab();
   return {
     keys: text(panel.elements.useKeysList),
     usage: text(panel.elements.useMcpUsageList),
@@ -189,5 +217,45 @@ describe("the Use in your app and AI assistants tabs", () => {
     assert.doesNotMatch(shown.usage, /No MCP call yet/);
     assert.match(shown.usage, /Assistant/, "an admin sees every key, counted or not");
     assert.doesNotMatch(shown.note, /days/, "no window to state when the log is kept for ever");
+  });
+});
+
+describe("the AI assistants tab's one key picker", () => {
+  /** The snippets the tab asked for last: one request per key it was asked to work with. */
+  const snippetsRequest = () => requests.filter((url) => url.includes("/snippets")).at(-1) || "";
+
+  it("picks the collection's only key by itself and shows its name with both samples", async () => {
+    await openWith({});
+    assert.equal(panel.elements.useMcpKey.value, KEY.id, "one key is picked by itself");
+    assert.match(snippetsRequest(), /accessKeyId=key_1/, "the samples are the picked key's");
+    assert.equal(panel.elements.useMcpConnectionSection.classList.contains("hidden"), false);
+    assert.equal(panel.elements.useMcpPromptSection.classList.contains("hidden"), false);
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Assistant");
+    assert.equal(panel.elements.useMcpPromptKeyName.textContent, "Access key: Assistant");
+  });
+
+  it("picks the newest of several keys, and every part of the tab works from that one", async () => {
+    await openWith({ "/access-keys": { accessKeys: [KEY, KEY_2], warnings: [] } });
+    assert.equal(panel.elements.useMcpKey.value, KEY_2.id, "the newest key, as the panel's other pickers do");
+    assert.match(snippetsRequest(), /accessKeyId=key_2/);
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Notebook");
+    assert.equal(panel.elements.useMcpPromptKeyName.textContent, "Access key: Notebook");
+    assert.equal(panel.elements.useMcpSection.classList.contains("hidden"), false, "the MCP test works from the same picker");
+    assert.equal(panel.elements.btnUseMcpConnect.disabled, false);
+  });
+
+  it("reads the samples of the key the user picks, and takes the old key's connection away", async () => {
+    await openWith({ "/access-keys": { accessKeys: [KEY, KEY_2], warnings: [] } });
+    assert.match(snippetsRequest(), /accessKeyId=key_2/);
+
+    const picker = panel.elements.useMcpKey as unknown as { fire(name: string): void; value: string };
+    picker.value = KEY.id;
+    picker.fire("change");
+    await settle();
+
+    assert.match(snippetsRequest(), /accessKeyId=key_1$/, "the new key's samples replace the old key's");
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Assistant");
+    assert.equal(panel.elements.useMcpPromptKeyName.textContent, "Access key: Assistant");
+    assert.equal(panel.state.useInApp.mcpKeyId, KEY.id);
   });
 });
