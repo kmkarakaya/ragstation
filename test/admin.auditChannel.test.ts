@@ -62,11 +62,12 @@ globals.document = {
 globals.setTimeout = () => 0;
 globals.clearTimeout = () => {};
 
-const panel = (await import(new URL("../admin/js/state.js", import.meta.url).href)) as { state: Record<string, any> };
+const panel = (await import(new URL("../admin/js/state.js", import.meta.url).href)) as { state: Record<string, any>; elements: Record<string, StubNode | undefined> };
 const api = (await import(new URL("../admin/js/api.js", import.meta.url).href)) as { adminAuditLogUrl(options: unknown): string };
 const audit = (await import(new URL("../admin/js/views/audit.js", import.meta.url).href)) as {
   formatAuditSource(record: unknown): { title: string | null; lines: string[]; channel: string | null };
   createAuditLogRow(record: unknown): StubNode;
+  renderAuditChannelPickerList(): void;
 };
 
 /** Every text under a node, in order: the stub keeps a text node as a child, not as its parent's textContent. */
@@ -193,5 +194,17 @@ describe("where a public request came from, in the Audit log view", () => {
     assert.equal(new URL(api.adminAuditLogUrl({ channels: [] }), "http://localhost").searchParams.getAll("channel").length, 0);
     panel.state.auditLogChannelFilter = ["nope", "app"];
     assert.deepEqual(new URL(api.adminAuditLogUrl({ channels: panel.state.auditLogChannelFilter }), "http://localhost").searchParams.getAll("channel"), ["app"]);
+  });
+
+  it("renders the channel picker's explanatory line into its meta element", () => {
+    // The picker writes its hint into `elements.auditChannelMeta`, so state.js must look that id up like it looks
+    // up the other pickers' meta elements; without the lookup the element is undefined and the line never shows.
+    assert.ok(panel.elements.auditChannelMeta, "state.js looks up #auditChannelMeta like the other pickers' meta elements");
+    audit.renderAuditChannelPickerList();
+    assert.match(
+      panel.elements.auditChannelMeta!.textContent,
+      /Only the rows of a public request have a channel/,
+      "the hint says which rows have a channel",
+    );
   });
 });

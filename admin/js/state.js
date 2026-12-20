@@ -280,6 +280,7 @@ export const elements = {
     auditChannelAll: document.getElementById("auditChannelAll"),
     auditChannelClear: document.getElementById("auditChannelClear"),
     auditChannelList: document.getElementById("auditChannelList"),
+    auditChannelMeta: document.getElementById("auditChannelMeta"),
     auditClearFilters: document.getElementById("auditClearFilters"),
     auditRefreshList: document.getElementById("auditRefreshList"),
     auditPrevPage: document.getElementById("auditPrevPage"),
