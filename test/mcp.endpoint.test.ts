@@ -358,6 +358,48 @@ describe("the MCP endpoint", () => {
     });
   });
 
+  it("names the file of a read-around as the document list does, from the absolute path the index stores", async () => {
+    // The chunks the indexer writes carry the absolute path they were read from (metadata.sourcePath), not the
+    // relative name the tools answer: the tool must name the file as the document list and the search do.
+    const projectRoot = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-read-around-"));
+    const uploadsDir = path.join(projectRoot, "data", "collections");
+    const chunks: FakeChunk[] = [];
+    try {
+      const store = fakeVectorStoreAdapter({ count: 3, chunks });
+      const { registry: reg } = await start({ projectRoot, uploadsDir }, store);
+      const { own, bearer } = await seed(reg);
+      const stored = path.join(uploadsDir, own.id, "handbook.pdf");
+      chunks.push(
+        { chunkIndex: 3, sourcePath: stored, content: "The year before.", metadata: { pageNumber: 2 } },
+        { chunkIndex: 4, sourcePath: stored, content: "Employees get 30 days of leave.", metadata: { pageNumber: 3 } },
+        { chunkIndex: 5, sourcePath: stored, content: "The year after." },
+      );
+
+      const search = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 2);
+      const passage = search.message.result.structuredContent.passages[0];
+      assert.equal(passage.file, "handbook.pdf", "the search names it as the document list does");
+
+      const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId: passage.passageId, before: 1, after: 1 } }, bearer, 3);
+      assert.deepEqual(called.message.result.structuredContent, {
+        collectionId: own.id,
+        file: "handbook.pdf",
+        before: [{ location: "page 2", content: "The year before." }],
+        after: [{ content: "The year after." }],
+      });
+      assert.ok(!called.message.result.content[0].text.includes(projectRoot), "no part of this machine's path reaches the model");
+
+      // The audit row stays what it was: no path in it either.
+      const read = searchRows().find((row) => row.details?.tool === READ_AROUND);
+      assert.ok(read);
+      assert.deepEqual({ ...read!.details }, {
+        method: "POST", path: "/v1/rag/mcp", statusCode: 200, transport: "mcp", tool: READ_AROUND, accessKeyName: "Assistant",
+      });
+      assert.ok(!JSON.stringify(read).includes(projectRoot), "and the row itself carries no path");
+    } finally {
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
   it("validates the read-around arguments: an id, bounded counts, at least one side", async () => {
     const { registry: reg } = await start();
     const { bearer } = await seed(reg);
