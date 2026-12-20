@@ -600,6 +600,18 @@ function formatAuditDuration(ms) {
     return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
 }
 
+/**
+ * The MCP tool a row came from, or null: the tool's own name as the server writes it in `details.tool` of its call
+ * to POST /v1/rag/mcp, and only on such a row (`details.transport: "mcp"`). Every MCP call is a retrieval in the
+ * log's operation column, so this is what tells the tools apart there; the panel keeps no list of tool names and
+ * shows the name it is given.
+ */
+export function auditMcpTool(record) {
+    const details = isRecord(record?.details) ? record.details : {};
+    if (details.transport !== "mcp") return null;
+    return typeof details.tool === "string" && details.tool.trim() !== "" ? details.tool : null;
+}
+
 /** One line for a query/retrieve row: the sources, whether it was answered, the time and the tokens. */
 export function createAuditSummary(record) {
     const details = isRecord(record?.details) ? record.details : {};
@@ -660,6 +672,9 @@ export function createAuditLogRow(record) {
     const operationBadge = createBadge(auditOperationLabel(operationName), "bg-slate-100 text-slate-700");
     operationBadge.title = operationName;
     operationCell.appendChild(operationBadge);
+    // An MCP call is a retrieval like any other; the tool it was makes the difference, and the server names it.
+    const mcpTool = auditMcpTool(record);
+    if (mcpTool) operationCell.appendChild(createEl("div", "mt-1 break-all font-mono text-xs text-slate-500", mcpTool));
     cells.push(operationCell);
 
     const source = formatAuditSource(record);

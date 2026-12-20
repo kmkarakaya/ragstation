@@ -577,6 +577,14 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("(unknown)"));
     // The operation badge reads the label and keeps the raw name in the tooltip; header-claimed users are marked.
     assert.ok(js.includes("createBadge(auditOperationLabel(operationName)") && js.includes("operationBadge.title = operationName;"));
+    // An MCP call is a retrieval in the operation column, so the tool the server names in details.tool is what
+    // tells the tools apart in the table — shown as it comes, with no list of tool names in the panel.
+    assert.ok(auditJs.includes("export function auditMcpTool(record)"));
+    assert.ok(auditJs.includes('if (details.transport !== "mcp") return null;'));
+    assert.ok(auditJs.includes("typeof details.tool === \"string\""));
+    assert.ok(auditJs.includes("const mcpTool = auditMcpTool(record);"), "the Operation cell shows it");
+    assert.ok(auditJs.includes('operationCell.appendChild(createEl("div", "mt-1 break-all font-mono text-xs text-slate-500", mcpTool))'));
+    assert.ok(!/ragstation_(search|read_around|list_collections|list_documents)/.test(auditJs), "and names no tool of its own");
     assert.ok(js.includes("details.userFromHeader === true") && js.includes('createBadge("unverified"'));
     assert.ok(js.includes('params.append("accessKeyId", accessKeyId);'));
     assert.ok(js.includes('params.append("status", status);'));

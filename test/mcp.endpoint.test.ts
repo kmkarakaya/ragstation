@@ -139,6 +139,13 @@ describe("the MCP endpoint", () => {
     }, "the audit rows are stored");
   }
 
+  /** What `GET /v1/admin/audit-log` answers for this tenant: the rows of the panel's Audit log table, newest first. */
+  async function auditLog(): Promise<any[]> {
+    const answer = await fetch(`${baseUrl}/v1/admin/audit-log?limit=100`, { headers: { "x-tenant-id": "tenant-a" } });
+    assert.equal(answer.status, 200);
+    return ((await answer.json()) as { auditLog: any[] }).auditLog;
+  }
+
   /** What `GET /v1/admin/audit-log/mcp-usage` answers for this tenant: the numbers the panel shows. */
   async function mcpUsage(collectionId?: string): Promise<any[]> {
     const answer = await fetch(`${baseUrl}/v1/admin/audit-log/mcp-usage${collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : ""}`, {
@@ -997,6 +1004,72 @@ describe("the MCP endpoint", () => {
     );
     assert.equal(first!.details?.question, undefined, "the question only with the setting auditQuestionText");
     assert.equal(second!.details?.question, "second question");
+  });
+
+  /**
+   * What the Audit log answers, per tool, so an admin can tell the tools apart there. Every MCP call is a
+   * retrieval in the log's operation column; `details.tool` is the only thing that names the tool, so the four
+   * tools have one test each: what the endpoint's answer holds for that call and nothing else.
+   */
+  it("answers one row for the search tool's call, naming the tool", async () => {
+    const { registry: reg, settle } = await start();
+    const { own, key, bearer } = await seed(reg);
+    const called = await legacy("tools/call", { name: SEARCH, arguments: { question: "leave" } }, bearer);
+    assert.equal(called.message.result.isError, undefined);
+    await settle();
+
+    const [row] = await auditLog();
+    assert.deepEqual(
+      { operation: row.operation, status: row.status, collectionId: row.collectionId, accessKeyId: row.accessKeyId, transport: row.details.transport, tool: row.details.tool },
+      { operation: "retrieve", status: "succeeded", collectionId: own.id, accessKeyId: key.id, transport: "mcp", tool: SEARCH },
+    );
+  });
+
+  it("answers one row for the read-around tool's call, naming the tool", async () => {
+    const chunks: FakeChunk[] = [];
+    const store = fakeVectorStoreAdapter({ count: 3, chunks });
+    const { registry: reg, settle } = await start({}, store);
+    const { own, key, bearer } = await seed(reg);
+    chunks.push({ chunkIndex: 4, sourcePath: `data/collections/${own.id}/handbook.pdf`, content: "Employees get 30 days of leave." });
+    // The id is the one the search's own answer gives, as a client would take it.
+    const searched = await legacy("tools/call", { name: SEARCH, arguments: { question: "leave" } }, bearer);
+    const passageId = searched.message.result.structuredContent.passages[0].passageId;
+    assert.ok(passageId, "the search issued a passage id");
+
+    const called = await legacy("tools/call", { name: READ_AROUND, arguments: { passageId, before: 1, after: 1 } }, bearer);
+    assert.equal(called.message.result.isError, undefined);
+    await settle();
+
+    const rows = await auditLog();
+    // The search's row is there too; this test is about the read's, so both rows are the endpoint's own.
+    const [read] = rows.filter((row) => row.details.tool === READ_AROUND);
+    assert.equal(rows.length, 2, "the search's row and the read's, and nothing else");
+    const row = read;
+    assert.deepEqual(
+      { operation: row.operation, status: row.status, collectionId: row.collectionId, accessKeyId: row.accessKeyId, transport: row.details.transport, tool: row.details.tool },
+      { operation: "retrieve", status: "succeeded", collectionId: own.id, accessKeyId: key.id, transport: "mcp", tool: READ_AROUND },
+    );
+  });
+
+  it("answers no row for the collection list's call", async () => {
+    const { registry: reg, settle } = await start();
+    const { bearer } = await seed(reg);
+    const called = await legacy("tools/call", { name: LIST, arguments: {} }, bearer);
+    assert.equal(called.message.result.isError, undefined);
+    await settle();
+
+    // Nothing to read around and nothing to count: the tool lists, and listing is not recorded.
+    assert.deepEqual(await auditLog(), []);
+  });
+
+  it("answers no row for the document list's call", async () => {
+    const { registry: reg, settle } = await start();
+    const { bearer } = await seed(reg);
+    const called = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer);
+    assert.equal(called.message.result.isError, undefined);
+    await settle();
+
+    assert.deepEqual(await auditLog(), []);
   });
 
   it("needs an access key: no key, a wrong key, an admin session or headers alone are refused", async () => {

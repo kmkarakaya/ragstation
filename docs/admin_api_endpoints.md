@@ -818,6 +818,8 @@ Notes:
 - A client that disconnects before the end gives a row with status `failed`, `499`, `errorCode: CLIENT_CLOSED_REQUEST` and `cause: client_closed`.
 - `question`: only with the setting `auditQuestionText` (off by default: personal data), the first 500 characters. Answers are never kept.
 
+**Rows of the MCP server.** A tool call of `POST /v1/rag/mcp` writes its own row (the request log has no operation for that path), with `operation: "retrieve"`, the key's `collectionId` and `accessKeyId`, and `details.transport: "mcp"` plus `details.tool` — the tool's name (`ragstation_search`, `ragstation_read_around`) — so the row says which tool was called. Only the two tools that search write a row: `ragstation_list_collections` and `ragstation_list_documents` write none, and the protocol's own requests (`initialize`, `tools/list`) write none either. The request the key's rate limit turned away is written by the rate limiter, with no transport and `details.path: "/v1/rag/mcp"`; it is counted as MCP use ([#get-v1adminaudit-logmcp-usage](#get-v1adminaudit-logmcp-usage)). The admin panel shows `details.tool` under the operation's name in its Audit log table, as the server writes it.
+
 **Rate-limit rows.** A `429` is one row with status `rejected` and `errorCode: RATE_LIMIT_EXCEEDED`, with `details.rateLimitKey`, `limit`, `resetAt` and `retryAfterMs`. At most one row a minute per rate-limit bucket; `details.suppressed` says how many were left out since the last row (limits: [operations.md](./operations.md#logs-and-timings)).
 
 **Security events.**

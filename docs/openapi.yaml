@@ -7223,3 +7223,9 @@ components:
         details:
           type: [object, "null"]
           additionalProperties: true
+          description: >-
+            Safe JSON metadata for the operator. On a row of the MCP server (a tool call of POST /v1/rag/mcp)
+            details.transport is "mcp" and details.tool names the tool (ragstation_search, ragstation_read_around),
+            which is what tells the tools apart: their rows all carry operation "retrieve". The two listing tools
+            and the protocol's own requests write no row. A request the key's rate limit turned away is written by
+            the rate limiter with no transport and details.path "/v1/rag/mcp".
