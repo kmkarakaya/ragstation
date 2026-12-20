@@ -962,7 +962,12 @@
                     </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageId">Passage id (for the read-around tool)</label>
-                        <input type="text" id="useMcpPassageId" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-mono" placeholder="the passageId a search returned">
+                        <input type="text" id="useMcpPassageId" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-mono" placeholder="the passageId a search returned" autocomplete="off">
+                        <p id="useMcpPassageNote" class="mt-1 text-xs text-slate-500"></p>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageChoice">A passage of the last search (fills the field above)</label>
+                        <select id="useMcpPassageChoice" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white" disabled></select>
                     </div>
                     <div class="flex flex-wrap items-center gap-3">
                         <button type="button" id="btnUseMcpConnect" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Connect and list tools</button>

@@ -1,5 +1,5 @@
 import { clearNode, createEl, setButtonLoading } from "../dom.js";
-import { mcpToolArguments, parseMcpResponse } from "../mcpProtocol.js";
+import { isPassageOfLastSearch, mcpToolArguments, parseMcpResponse, passageChoiceLabel, readablePassages } from "../mcpProtocol.js";
 import { API, elements, state } from "../state.js";
 
 // ---- "MCP test" in the "AI assistants" tab: the panel as an MCP client of POST /v1/rag/mcp ----
@@ -10,7 +10,7 @@ import { API, elements, state } from "../state.js";
 const mcpUrl = () => `${API.rag}/mcp`;
 const PROTOCOL_VERSION = "2025-06-18";
 
-const mcp = { collectionId: null, keyId: "", tools: [], nextId: 1 };
+const mcp = { collectionId: null, keyId: "", tools: [], passages: [], nextId: 1 };
 
 function selectedKey() {
     return state.useInApp.keys.find((key) => key.id === mcp.keyId) || null;
@@ -94,6 +94,58 @@ function renderTools() {
 function resetTools() {
     mcp.tools = [];
     renderTools();
+    mcp.passages = [];
+    renderPassageChoice();
+}
+
+/** The passages of the last search, offered to the read-around: its passageId is what that tool takes, and nothing else. */
+function rememberPassages(result) {
+    mcp.passages = readablePassages(result?.structuredContent?.passages);
+    renderPassageChoice();
+}
+
+/**
+ * The picker of the last search's passages, each with its file and its location. Choosing one writes its
+ * passageId into the field; the field itself still takes an id pasted from anywhere, and says so when the value is
+ * not one of the search's (the read-around answers PASSAGE_NOT_FOUND for anything else).
+ */
+function renderPassageChoice() {
+    const select = elements.useMcpPassageChoice;
+    if (!select) return;
+    clearNode(select);
+    const placeholder = createEl("option", "", mcp.passages.length === 0
+        ? "No search yet: run the search tool first"
+        : "Choose a passage…");
+    placeholder.value = "";
+    select.appendChild(placeholder);
+    mcp.passages.forEach((passage, index) => {
+        const option = createEl("option", "", `${index + 1}. ${passageChoiceLabel(passage)}`);
+        option.value = passage.passageId;
+        select.appendChild(option);
+    });
+    select.value = "";
+    select.disabled = mcp.passages.length === 0;
+    renderPassageNote();
+}
+
+/** One line under the passage id field: what it is for, and whether this value is one the last search returned. */
+function renderPassageNote() {
+    const note = elements.useMcpPassageNote;
+    if (!note) return;
+    const value = elements.useMcpPassageId?.value || "";
+    let text;
+    if (value.trim() === "") {
+        text = mcp.passages.length === 0
+            ? "Only the read-around tool takes it: run the search tool first, then pick one of its passages."
+            : `Not set. ${mcp.passages.length} passage${mcp.passages.length === 1 ? "" : "s"} of the last search can be picked below.`;
+    } else if (isPassageOfLastSearch(mcp.passages, value)) {
+        text = "One of the passages of the last search.";
+    } else if (mcp.passages.length === 0) {
+        text = "Not checked: run the search tool to see whether this is a passage of this collection.";
+    } else {
+        text = "Not one of the passages of the last search: the server answers PASSAGE_NOT_FOUND unless it is an id this collection's search issued.";
+    }
+    note.textContent = text;
 }
 
 /** Called after the keys are (re)loaded: shows the section to admins and keeps it on the open collection. */
@@ -135,14 +187,23 @@ async function callTool() {
         setButtonLoading(elements.btnUseMcpCall, true, "Calling...");
         const result = await rpc("tools/call", { name: tool.name, arguments: mcpToolArguments(tool, { question: elements.useMcpQuestion.value, k: elements.useMcpK.value, passageId: elements.useMcpPassageId.value }) });
         const passages = result?.structuredContent?.passages;
+        // A search's passages are what the read-around can be pointed at, so they are kept from its answer alone.
+        if (!result?.isError) rememberPassages(result);
         setStatus(result?.isError
-            ? "The tool returned an error (see below)."
+            ? `The tool returned an error: ${toolErrorText(result) || "see the answer below"}`
             : Array.isArray(passages) ? `${tool.name}: ${passages.length} passage(s).` : `${tool.name}: done.`);
     } catch (error) {
         setStatus(`Failed: ${error.message}`);
     } finally {
         setButtonLoading(elements.btnUseMcpCall, false);
     }
+}
+
+/** The tool's own answer for a failed call (PASSAGE_NOT_FOUND and its sentence), shown as it comes. */
+function toolErrorText(result) {
+    const content = Array.isArray(result?.content) ? result.content : [];
+    const text = content.find((item) => item?.type === "text")?.text;
+    return typeof text === "string" ? text : "";
 }
 
 export function setupMcpTest() {
@@ -153,4 +214,11 @@ export function setupMcpTest() {
     });
     elements.btnUseMcpConnect?.addEventListener("click", connect);
     elements.btnUseMcpCall?.addEventListener("click", callTool);
+    // The picker writes the passage id into the field; the field is read back on every change, so a pasted id is
+    // checked against the last search too.
+    elements.useMcpPassageChoice?.addEventListener("change", () => {
+        elements.useMcpPassageId.value = elements.useMcpPassageChoice.value;
+        renderPassageNote();
+    });
+    elements.useMcpPassageId?.addEventListener("input", renderPassageNote);
 }

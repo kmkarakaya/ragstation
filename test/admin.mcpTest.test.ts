@@ -11,9 +11,14 @@ import path from "node:path";
 
 type McpTool = { name: string; inputSchema?: { properties?: Record<string, unknown> } };
 
+type Passage = { passageId?: string; file?: string; location?: string; content?: string };
+
 type McpProtocol = {
   parseMcpResponse(text: string): unknown;
   mcpToolArguments(tool: McpTool | undefined, form?: { question?: string; k?: string; passageId?: string }): Record<string, unknown>;
+  readablePassages(passages: unknown): Passage[];
+  passageChoiceLabel(passage: Passage): string;
+  isPassageOfLastSearch(passages: unknown, value: unknown): boolean;
 };
 
 let protocol: McpProtocol;
@@ -89,6 +94,53 @@ describe("admin panel MCP test", () => {
     const [router, help] = await Promise.all([readAdminFile("js/router.js"), readAdminFile("js/helpTopics.js")]);
     assert.ok(router.includes('assistants: "ai-assistants"'), "the tab has its own route");
     assert.ok(help.includes('assistants: { label: "AI assistants"'), "and its own help topic");
+  });
+
+  it("offers the passages of the last search to pick from, and says which value is not one of them", () => {
+    const search = { structuredContent: { passages: [
+      { passageId: "id-1", file: "handbook.pdf", location: "page 3", content: "Employees get 30 days of leave, and more\n   if they ask." },
+      { passageId: "id-2", file: "policies/leave.md", location: "Planning" },
+      { file: "notes.md", content: "A passage the index could not locate has no id." },
+    ] } };
+
+    // Only the passages that carry an id can be read around, in the search's own order.
+    assert.deepEqual(protocol.readablePassages(search.structuredContent.passages).map((passage) => passage.passageId), ["id-1", "id-2"]);
+    assert.deepEqual(protocol.readablePassages(undefined), [], "an answer that is not a search");
+    assert.deepEqual(protocol.readablePassages("nonsense"), [], "nor a broken one");
+
+    // Each option says where the passage is, so two of them can be told apart; the text is cut and one line.
+    assert.equal(protocol.passageChoiceLabel(search.structuredContent.passages[0]), 'handbook.pdf, page 3 — "Employees get 30 days of leave, and more if they ask."');
+    assert.equal(protocol.passageChoiceLabel(search.structuredContent.passages[1]), "policies/leave.md, Planning");
+    assert.equal(protocol.passageChoiceLabel({ content: "x".repeat(200) }), 'a passage — "' + "x".repeat(60) + '…"');
+    assert.equal(protocol.passageChoiceLabel({}), "a passage", "a passage with nothing to say still gets an option");
+
+    // The field's value is checked against those ids, and nothing else is: a pasted id is not refused here.
+    assert.equal(protocol.isPassageOfLastSearch(search.structuredContent.passages, " id-1 "), true);
+    assert.equal(protocol.isPassageOfLastSearch(search.structuredContent.passages, "4"), false);
+    assert.equal(protocol.isPassageOfLastSearch(search.structuredContent.passages, ""), false);
+    assert.equal(protocol.isPassageOfLastSearch(undefined, "4"), false);
+  });
+
+  it("fills the passage field from the picker and warns on a value that is not one of the search's, without blocking the call", async () => {
+    const [view, html] = await Promise.all([
+      readAdminFile("js/views/mcpTest.js"),
+      readAdminFile("index.html"),
+    ]);
+    // The picker is built from the answer of a tool call alone, so it cannot hold a passage the search did not return.
+    assert.ok(view.includes("mcp.passages = readablePassages(result?.structuredContent?.passages)"));
+    assert.ok(view.includes("if (!result?.isError) rememberPassages(result);"), "a failed call leaves the last search's passages alone");
+    assert.ok(view.includes("elements.useMcpPassageChoice?.addEventListener(\"change\""), "choosing a passage writes it into the field");
+    assert.ok(view.includes("elements.useMcpPassageId.value = elements.useMcpPassageChoice.value;"));
+    assert.ok(view.includes("elements.useMcpPassageId?.addEventListener(\"input\", renderPassageNote)"), "and a pasted id is checked the same way");
+    // The field is never taken away: a hand-typed id still reaches the call.
+    assert.ok(view.includes("passageId: elements.useMcpPassageId.value"), "the call takes what is in the field");
+    assert.ok(!view.includes("alert(") && !/useMcpCall\.disabled\s*=/.test(view), "nothing stops the call");
+    // The warning names what the server does with such a value, in the panel's own words.
+    assert.ok(view.includes("Not one of the passages of the last search"));
+    assert.ok(view.includes("No search yet: run the search tool first"), "with no search yet the picker says what to do");
+    assert.ok(html.includes('id="useMcpPassageChoice"') && html.includes('id="useMcpPassageNote"'), "both are in the AI assistants tab's MCP test");
+    // The tool's own sentence for the value is shown, not hidden behind "see below".
+    assert.ok(view.includes("The tool returned an error: ${toolErrorText(result)"), "the status carries the answer");
   });
 
   it("shows the server's MCP connection details and setup prompt above the MCP test, with no text of its own", async () => {

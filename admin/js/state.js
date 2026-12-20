@@ -420,6 +420,8 @@ export const elements = {
     useMcpK: document.getElementById("useMcpK"),
     useMcpQuestion: document.getElementById("useMcpQuestion"),
     useMcpPassageId: document.getElementById("useMcpPassageId"),
+    useMcpPassageNote: document.getElementById("useMcpPassageNote"),
+    useMcpPassageChoice: document.getElementById("useMcpPassageChoice"),
     btnUseMcpConnect: document.getElementById("btnUseMcpConnect"),
     btnUseMcpCall: document.getElementById("btnUseMcpCall"),
     useMcpStatus: document.getElementById("useMcpStatus"),
