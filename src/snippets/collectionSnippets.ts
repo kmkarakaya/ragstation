@@ -17,6 +17,12 @@ export type SnippetMode = "query" | "retrieve";
 
 export type CollectionSnippet = {
   id: "chat-widget" | "javascript" | "curl" | "powershell" | "python" | "mcp-connection" | "mcp-setup-prompt";
+  /**
+   * Which client the sample is for: `app` is code an app or a website runs against /v1/rag, `mcp` is the setup of
+   * an AI assistant for the collection's MCP server. A client shows the two in different places (the admin panel
+   * has a tab of its own for the assistants), so it groups them by this and keeps no list of its own.
+   */
+  audience: "app" | "mcp";
   title: string;
   /** The language the text is written in; `text` for the two MCP samples, which are prose and not code. */
   language: "html" | "javascript" | "bash" | "powershell" | "python" | "text";
@@ -690,6 +696,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
   return [
     {
       id: "chat-widget",
+      audience: "app",
       title: "Chat widget",
       language: "html",
       fileName: "chat-widget.html",
@@ -705,6 +712,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "javascript",
+      audience: "app",
       title: "JavaScript",
       language: "javascript",
       description: sentence(
@@ -719,6 +727,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "curl",
+      audience: "app",
       title: "curl",
       language: "bash",
       description: sentence(
@@ -730,6 +739,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "powershell",
+      audience: "app",
       title: "PowerShell (Windows)",
       language: "powershell",
       description: sentence(
@@ -743,6 +753,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "python",
+      audience: "app",
       title: "Python",
       language: "python",
       fileName: "ask_collection.py",
@@ -757,6 +768,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "mcp-connection",
+      audience: "mcp",
       title: "MCP connection details",
       language: "text",
       description: sentence(
@@ -769,6 +781,7 @@ export function buildCollectionSnippets(input: CollectionSnippetInput): Collecti
     },
     {
       id: "mcp-setup-prompt",
+      audience: "mcp",
       title: "MCP setup prompt",
       language: "text",
       description: sentence(

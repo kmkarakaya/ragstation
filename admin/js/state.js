@@ -302,6 +302,7 @@ export const elements = {
     playgroundTabBtn: document.querySelector('.tab-btn[data-tab="playground"]'),
     filesTabBtn: document.querySelector('.tab-btn[data-tab="files"]'),
     useTabBtn: document.querySelector('.tab-btn[data-tab="use"]'),
+    assistantsTabBtn: document.querySelector('.tab-btn[data-tab="assistants"]'),
     chatbotTabBtn: document.querySelector('.tab-btn[data-tab="chatbot"]'),
 
     readinessStatusGrid: document.getElementById("readinessStatusGrid"),
@@ -401,6 +402,8 @@ export const elements = {
     useCodeBlock: document.getElementById("useCodeBlock"),
     btnUseCodeCopy: document.getElementById("btnUseCodeCopy"),
     btnUseCodeDownload: document.getElementById("btnUseCodeDownload"),
+    useMcpUsageSection: document.getElementById("useMcpUsageSection"),
+    useMcpUsageList: document.getElementById("useMcpUsageList"),
     useMcpConnectionSection: document.getElementById("useMcpConnectionSection"),
     useMcpConnectionTitle: document.getElementById("useMcpConnectionTitle"),
     useMcpConnectionDescription: document.getElementById("useMcpConnectionDescription"),

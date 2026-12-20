@@ -6136,8 +6136,16 @@ components:
           type: array
           items:
             type: object
-            required: [id, title, language, description, warnings, code]
+            required: [id, audience, title, language, description, warnings, code]
             properties:
+              audience:
+                type: string
+                description: >-
+                  Which client the sample is for: `app` is code an app or a website runs against /v1/rag (chat-widget,
+                  javascript, curl, powershell, python), `mcp` is the setup of an AI assistant for the collection's MCP
+                  server (mcp-connection, mcp-setup-prompt). A client shows the two in different places and groups them
+                  by this field, so it keeps no list of ids of its own.
+                enum: [app, mcp]
               id:
                 type: string
                 description: >-

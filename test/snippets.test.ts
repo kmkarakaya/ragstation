@@ -59,6 +59,14 @@ const builtinCollection = (displayName: string) => ({
 describe("generated code samples", () => {
   const input = { baseUrl: "https://rag.example.com", collectionId: "docs-1a2b3c4d5e", displayName: HOSTILE_NAME, accessKey: "rsk_abc'\"</script>", allowedOrigins: ["https://shop.example.com"] };
 
+  it("says which client each sample is for, so a client can show the two apart", () => {
+    for (const mode of ["query", "retrieve"] as const) {
+      const snippets = buildCollectionSnippets({ ...input, mode });
+      assert.deepEqual(snippets.filter((s) => s.audience === "app").map((s) => s.id), ["chat-widget", "javascript", "curl", "powershell", "python"]);
+      assert.deepEqual(snippets.filter((s) => s.audience === "mcp").map((s) => s.id), ["mcp-connection", "mcp-setup-prompt"]);
+    }
+  });
+
   it("keeps a hostile collection name and key inside their strings in every language", () => {
     for (const mode of ["query", "retrieve"] as const) {
       const snippets = buildCollectionSnippets({ ...input, mode });

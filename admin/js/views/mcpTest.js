@@ -2,7 +2,7 @@ import { clearNode, createEl, setButtonLoading } from "../dom.js";
 import { mcpToolArguments, parseMcpResponse } from "../mcpProtocol.js";
 import { API, elements, state } from "../state.js";
 
-// ---- "MCP test" in the "Use in your app" tab: the panel as an MCP client of POST /v1/rag/mcp ----
+// ---- "MCP test" in the "AI assistants" tab: the panel as an MCP client of POST /v1/rag/mcp ----
 // The server is stateless (no MCP session), so every call is one JSON-RPC request with the chosen access key.
 
 // Read when a call is made, not when this module loads: state.js imports the views that import this one, so

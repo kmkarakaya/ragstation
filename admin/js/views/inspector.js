@@ -444,6 +444,7 @@ export function activateTab(tabName) {
     if (tabName === "files" && state.selectedCollection) loadCollectionFiles();
     if (tabName === "playground") updatePlaygroundCapabilityState();
     if (tabName === "use" && state.selectedCollection) loadUseInAppTab();
+    if (tabName === "assistants" && state.selectedCollection) loadUseInAppTab();
     if (tabName === "chatbot" && state.selectedCollection) loadChatbotTab();
 }
 
@@ -468,7 +469,7 @@ export function switchTab(tabName) {
 }
 
 export function setCollectionTabsEnabled(enabled) {
-    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.useTabBtn, elements.chatbotTabBtn].forEach((button) => {
+    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn].forEach((button) => {
         if (!button) return;
         button.classList.toggle("hidden", !enabled);
         button.disabled = !enabled;

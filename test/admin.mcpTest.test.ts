@@ -4,8 +4,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * The MCP test of the admin panel's Use in your app tab. Its protocol helpers (admin/js/mcpProtocol.js) are a
- * plain ES module with no imports and no DOM, loaded here as in the browser; the view is checked statically.
+ * The AI assistants tab of the admin panel: the MCP setup, the MCP test and the MCP use per key. Its protocol
+ * helpers (admin/js/mcpProtocol.js) are a plain ES module with no imports and no DOM, loaded here as in the
+ * browser; the tab is checked statically.
  */
 
 type McpTool = { name: string; inputSchema?: { properties?: Record<string, unknown> } };
@@ -24,6 +25,14 @@ const readAroundTool: McpTool = { name: "ragstation_read_around", inputSchema: {
 
 function readAdminFile(file: string): Promise<string> {
   return readFile(path.resolve(process.cwd(), "admin", file), "utf8");
+}
+
+/** The markup of one collection tab, from its panel up to the next one. */
+function tabOf(html: string, id: string, until: string): string {
+  const from = html.indexOf(`id="tab-${id}"`);
+  const to = html.indexOf(`id="tab-${until}"`, from + 1);
+  assert.ok(from >= 0 && to > from, `the ${id} tab is in the page, before the ${until} tab`);
+  return html.slice(from, to);
 }
 
 describe("admin panel MCP test", () => {
@@ -63,16 +72,35 @@ describe("admin panel MCP test", () => {
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
+  it("gives the MCP content a tab of its own, after Use in your app, and shows nothing MCP in that tab", async () => {
+    const html = await readAdminFile("index.html");
+    const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(tabs, ["ready", "files", "playground", "use", "assistants", "chatbot", "editor"],
+      "the AI assistants tab sits between Use in your app and Chatbot");
+    assert.ok(html.includes('id="tab-assistants" role="tabpanel"'));
+    // Every MCP item is in the new tab and in no other place of the page: once, not twice.
+    const use = tabOf(html, "use", "assistants");
+    assert.ok(!/id="[^"]*mcp/i.test(use), "the Use in your app tab holds no MCP element of its own");
+    const assistants = tabOf(html, "assistants", "chatbot");
+    for (const id of ["useMcpUsageSection", "useMcpUsageList", "useMcpUsageNote", "useMcpConnectionSection", "useMcpPromptSection", "useMcpSection"]) {
+      assert.equal(assistants.split(`id="${id}"`).length - 1, 1, `${id} appears once in the AI assistants tab`);
+    }
+    // The tab has its own route and its own help topic, like its siblings.
+    const [router, help] = await Promise.all([readAdminFile("js/router.js"), readAdminFile("js/helpTopics.js")]);
+    assert.ok(router.includes('assistants: "ai-assistants"'), "the tab has its own route");
+    assert.ok(help.includes('assistants: { label: "AI assistants"'), "and its own help topic");
+  });
+
   it("shows the server's MCP connection details and setup prompt above the MCP test, with no text of its own", async () => {
     const [html, setup, useInApp] = await Promise.all([
       readAdminFile("index.html"),
       readAdminFile("js/views/mcpSetup.js"),
       readAdminFile("js/views/useInApp.js"),
     ]);
-    const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
+    const tab = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpConnectionSection", "useMcpConnectionTitle", "useMcpConnectionDescription", "useMcpConnectionBlock",
       "btnUseMcpConnectionCopy", "useMcpPromptSection", "useMcpPromptTitle", "useMcpPromptDescription", "useMcpPromptBlock", "btnUseMcpPromptCopy"]) {
-      assert.ok(tab.includes(`id="${id}"`), `${id} is in the Use in your app tab`);
+      assert.ok(tab.includes(`id="${id}"`), `${id} is in the AI assistants tab`);
     }
     // The order the setup follows: the details, then the prompt to paste, then the test of the connection.
     const at = (needle: string) => tab.indexOf(needle);
@@ -89,13 +117,13 @@ describe("admin panel MCP test", () => {
     assert.doesNotMatch(setup, /claude|cursor|\bvs ?code\b|Bearer|rsk_|\/v1\/rag\/mcp|Streamable HTTP/i, "no assistant, no key and no address of its own");
   });
 
-  it("shows how each key is used over MCP on its card, every number the audit-log answer gives", async () => {
+  it("shows how each key is used over MCP in the AI assistants tab, every number the audit-log answer gives", async () => {
     const [html, api, view] = await Promise.all([
       readAdminFile("index.html"),
       readAdminFile("js/api.js"),
       readAdminFile("js/views/useInApp.js"),
     ]);
-    const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
+    const tab = tabOf(html, "assistants", "chatbot");
     assert.ok(tab.includes('id="useMcpUsageNote" class="hidden'), "the window note is hidden until there is something to say");
     // The address is built in api.js from the panel's API base and carries the collection, like the keys' address.
     assert.ok(api.includes("return `${API.admin}/audit-log/mcp-usage?collectionId=${encodeURIComponent(collectionId)}`;"));
@@ -112,26 +140,27 @@ describe("admin panel MCP test", () => {
     assert.ok(view.includes("entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? \"\" : \"s\"} are deleted daily."));
     assert.ok(view.includes("this server keeps them for ever"), "logRetentionDays null: kept for ever, said as much");
     // A failed read says so instead of showing "no MCP call" for every key.
-    assert.ok(view.includes("if (state.useInApp.mcpUsageError) return null;"));
+    assert.ok(view.includes("if (state.useInApp.mcpUsageError) return;"));
     assert.ok(view.includes('showErrorToast(error, "Could not load the MCP use")'));
-    // Only those who manage keys see it, with the keys it counts.
-    assert.ok(view.includes("if (manage) await loadMcpUsage();"));
+    // Everyone signed in reads it (the route's capability is `read`, as the Audit log's), so it is not behind the keys.
+    assert.ok(view.includes("await loadMcpUsage();"), "the counts are read for every role, not only for the key managers");
+    assert.ok(!view.includes("if (manage) await loadMcpUsage();"));
     assert.ok(!view.includes(".innerHTML"));
   });
 
-  it("is an admin-only section of the Use in your app tab that calls the public MCP endpoint with the chosen key", async () => {
+  it("is an admin-only section of the AI assistants tab that calls the public MCP endpoint with the chosen key", async () => {
     const [html, view, useInApp] = await Promise.all([
       readAdminFile("index.html"),
       readAdminFile("js/views/mcpTest.js"),
       readAdminFile("js/views/useInApp.js"),
     ]);
-    const tab = html.slice(html.indexOf('id="tab-use"'), html.indexOf('id="tab-chatbot"'));
+    const tab = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpQuestion", "useMcpK", "useMcpPassageId", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
-      assert.ok(tab.includes(`id="${id}"`), `${id} is in the Use in your app tab`);
+      assert.ok(tab.includes(`id="${id}"`), `${id} is in the AI assistants tab`);
     }
     assert.ok(view.includes("elements.useMcpPassageId.value"), "the form's passage id reaches the call, so the read-around tool can be tested");
     assert.ok(tab.includes('id="useMcpSection" class="hidden'), "hidden until the keys are known to be manageable");
-    assert.ok(useInApp.includes("renderMcpTest(manage)"), "shown only to those who manage access keys");
+    assert.ok(useInApp.includes("renderMcpTest(canManageKeys())"), "shown only to those who manage access keys");
     assert.ok(view.includes("const mcpUrl = () => `${API.rag}/mcp`;"), "the address comes from the panel's API base, not a copy of the path");
     assert.ok(view.includes("await fetch(mcpUrl(), {"), "and is read when a call is made");
     // state.js imports the views that import this one, so a module-level value read from it is still undefined here.

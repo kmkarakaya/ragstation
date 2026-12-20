@@ -1,10 +1,11 @@
 import { copyToClipboard, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
 
-// ---- The MCP setup in the "Use in your app" tab: the two agent-neutral samples of the snippets API ----
-// Both texts, their titles and their descriptions come from GET .../collections/:id/snippets: the panel writes none
-// of them and names no assistant, so every client shows the server's text (the snippets are generated there for
-// that reason). Shown only to those who manage access keys, like the keys and the MCP test below.
+// ---- The MCP setup in the "AI assistants" tab: the two agent-neutral samples of the snippets API ----
+// Both texts, their titles and their descriptions come from GET .../collections/:id/snippets (the samples whose
+// `audience` is "mcp"): the panel writes none of them and names no assistant, so every client shows the server's
+// text (the snippets are generated there for that reason). Shown only to those who manage access keys, like the
+// MCP test below: a setup carries a key, and only an admin may read one.
 
 const MCP_SAMPLES = [
     { id: "mcp-connection", section: "useMcpConnectionSection", title: "useMcpConnectionTitle", description: "useMcpConnectionDescription", block: "useMcpConnectionBlock" },

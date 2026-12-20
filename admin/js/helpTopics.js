@@ -35,6 +35,7 @@ export const HELP_TOPICS = {
         files: { label: "Documents", path: "README.md#level-2--search-your-own-documents" },
         playground: { label: "Playground", path: "docs/user_api_endpoints.md#post-v1ragcollectionscollectionidretrieve" },
         use: { label: "Use in your app", path: "README.md#put-a-collection-into-an-app-or-a-website" },
+        assistants: { label: "AI assistants", path: "docs/user_api_endpoints.md#mcp-server-post-v1ragmcp" },
         chatbot: { label: "Chatbot prompt", path: "docs/admin_api_endpoints.md#the-system-prompt-of-answers" },
         editor: { label: "Collection settings", path: "docs/admin_api_endpoints.md#immediate-vs-reindex-bound-fields" },
     },
