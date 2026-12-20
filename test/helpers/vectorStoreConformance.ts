@@ -94,7 +94,7 @@ export function runVectorStoreConformance(
       };
       await assert.rejects(() => adapter.distancesByIds({ collectionName: name, queryVector: [0], ids: ["x"] }), notFound);
       await assert.rejects(() => adapter.chunksByIndexes({ collectionName: name, chunkIndexes: [0] }), notFound);
-      await assert.rejects(() => adapter.sampleSourcePaths({ collectionName: name, limit: 10 }), notFound);
+      await assert.rejects(() => adapter.distinctSourcePaths({ collectionName: name }), notFound);
       await assert.rejects(() => adapter.deleteSourceChunks({ collectionName: name, sourcePath: "/data/a.txt" }), notFound);
 
       const reader = adapter.openIndexReader(name);
@@ -141,10 +141,7 @@ export function runVectorStoreConformance(
         unreachable,
       );
       await assert.rejects(() => adapter.chunksByIndexes({ collectionName: collectionName("unreachable"), chunkIndexes: [0] }), unreachable);
-      await assert.rejects(
-        () => adapter.sampleSourcePaths({ collectionName: collectionName("unreachable"), limit: 10 }),
-        unreachable,
-      );
+      await assert.rejects(() => adapter.distinctSourcePaths({ collectionName: collectionName("unreachable") }), unreachable);
       await assert.rejects(
         () => adapter.deleteSourceChunks({ collectionName: collectionName("unreachable"), sourcePath: "/data/a.txt" }),
         unreachable,
@@ -441,23 +438,53 @@ export function runVectorStoreConformance(
       );
     });
 
-    it("gives a bounded sample of the stored paths, and nothing from an empty collection", async () => {
-      // What the check of a search that found no chunk reads: the collection's own stored paths, at most `limit`.
+    it("gives every stored path once, whatever the number of chunks, and nothing from an empty collection", async () => {
+      // What the check of a search that found no chunk reads: the collection's own stored paths, each once, and
+      // every one of them — the named document's chunks may be the last ones the database holds.
       const adapter = await makeAdapter();
-      const name = collectionName("sample-paths");
+      const name = collectionName("distinct-paths");
       await adapter.createCollection({ name, distanceMetric: "l2" });
-      assert.deepEqual(await adapter.sampleSourcePaths({ collectionName: name, limit: 10 }), []);
+      assert.deepEqual(await adapter.distinctSourcePaths({ collectionName: name }), []);
       const store = adapter.vectorStore(name, dummyEmbeddings);
       await store.addVectors([[1, 0], [0, 1]], [
-        new Document({ id: "sample-0", pageContent: "a", metadata: { sourcePath: "/data/a.txt", chunkIndex: 0 } }),
-        new Document({ id: "sample-1", pageContent: "b", metadata: { sourcePath: "/data/hr/b.txt", chunkIndex: 1 } }),
-      ], { ids: ["sample-0", "sample-1"] });
+        new Document({ id: "distinct-0", pageContent: "a", metadata: { sourcePath: "/data/a.txt", chunkIndex: 0 } }),
+        new Document({ id: "distinct-1", pageContent: "b", metadata: { sourcePath: "/data/hr/b.txt", chunkIndex: 1 } }),
+      ], { ids: ["distinct-0", "distinct-1"] });
 
-      const all = await adapter.sampleSourcePaths({ collectionName: name, limit: 10 });
-      assert.deepEqual([...all].sort(), ["/data/a.txt", "/data/hr/b.txt"]);
-      const bounded = await adapter.sampleSourcePaths({ collectionName: name, limit: 1 });
-      assert.equal(bounded.length, 1);
-      assert.ok(all.includes(bounded[0]!), "the bounded read gives one of the collection's own paths");
+      const paths = await adapter.distinctSourcePaths({ collectionName: name });
+      assert.deepEqual([...paths].sort(), ["/data/a.txt", "/data/hr/b.txt"], "every stored path, once");
+      await adapter.deleteCollection({ name });
+    });
+
+    it("gives every stored path when the collection holds more chunks than one page", async () => {
+      // The other-root check answers "re-index, not nothing" only when it has seen every chunk's path: this
+      // collection holds more chunks of the *other* files than any read of one page, and the last chunk written is
+      // the one that belongs to the document the search names, under another root.
+      const adapter = await makeAdapter();
+      const name = collectionName("distinct-paths-many");
+      await adapter.createCollection({ name, distanceMetric: "l2" });
+      // 2_500 chunks: more than the 1_000 objects one read takes on every database here.
+      const count = 2_500;
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      for (let start = 0; start < count; start += 100) {
+        const documents = Array.from({ length: 100 }, (_, offset) => new Document({
+          id: `many-${start + offset}`,
+          pageContent: `chunk ${start + offset}`,
+          metadata: { sourcePath: `/data/other-${start + offset}.txt`, chunkIndex: start + offset },
+        }));
+        await store.addVectors(documents.map(() => [1, 0]), documents, { ids: documents.map((document) => document.id!) });
+      }
+      // The named document's chunks come last, after every other chunk of the collection.
+      const last = count;
+      const documents = [
+        new Document({ id: `many-${last}`, pageContent: "named one", metadata: { sourcePath: "/data/leave.pdf", chunkIndex: last } }),
+        new Document({ id: `many-${last + 1}`, pageContent: "named two", metadata: { sourcePath: "/data/leave.pdf", chunkIndex: last + 1 } }),
+      ];
+      await store.addVectors(documents.map(() => [1, 0]), documents, { ids: documents.map((document) => document.id!) });
+
+      const paths = await adapter.distinctSourcePaths({ collectionName: name });
+      assert.equal(paths.length, count + 1, "one path per document, and none of the chunks left out");
+      assert.ok(paths.includes("/data/leave.pdf"), "the last-written document's path is there, whatever the index holds");
       await adapter.deleteCollection({ name });
     });
 

@@ -4,8 +4,8 @@ import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { Document } from "@langchain/core/documents";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
-import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
-import { SOURCE_PATH_SAMPLE_LIMIT } from "../src/documents/searchFiles.js";
+import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
+import { fakeVectorStore, fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 import { RagQueryError, retrieveSources, type KeywordChunkFetcher } from "../src/rag.js";
 
 /** The three files of the keyword index, by the chunk id prefix the fake fetcher uses. */
@@ -90,7 +90,7 @@ describe("a retrieval limited to given documents", () => {
     });
     assert.deepEqual(vectorStoreAdapter.sourcePathFilterCalls, []);
     assert.equal(vectorStoreAdapter.searchCalls[0]!.filter, undefined);
-    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [], "no read of stored paths without a file limit");
+    assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [], "no read of stored paths without a file limit");
   });
 
   // The three ways a search that named documents can come back with nothing.
@@ -132,7 +132,56 @@ describe("a retrieval limited to given documents", () => {
         return true;
       },
     );
-    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }]);
+    assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [{ collectionName: "rag_default_c1", timeoutMs: config.ragTimeoutMs }]);
+  });
+
+  it("answers the error from an index of thousands of chunks whose named documents come last", async () => {
+    // The check reads every stored path of the collection, not the chunks the database gives first: here a real
+    // adapter (the in-memory one) holds 1_500 chunks of other files, all written before the two of the named
+    // documents, and all of them under another root. A read bounded by any count would stop long before them.
+    const store = createMemoryVectorStoreAdapter();
+    const name = "rag_default_c1";
+    await store.createCollection({ name, distanceMetric: "cosine" });
+    const others = Array.from({ length: 1_500 }, (_, index) => new Document({
+      id: `other:${index}`,
+      pageContent: `another passage ${index}`,
+      metadata: { documentId: `other-${index}`, chunkIndex: index, sourcePath: `/app/data/collections/c1/other-${index}.txt` },
+    }));
+    const last = others.length;
+    const mine = named.documents.map((document, index) => new Document({
+      id: `mine:${index}`,
+      pageContent: `the named passage ${index}`,
+      metadata: {
+        documentId: `mine-${index}`,
+        chunkIndex: last + index,
+        sourcePath: document.sourcePath.replace("/srv/rag/", "/app/"),
+      },
+    }));
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [1, 0]), embedQuery: async () => [1, 0] };
+    await store.vectorStore(name, embeddings as never).addVectors(
+      [...others, ...mine].map(() => [1, 0]),
+      [...others, ...mine],
+      { ids: [...others, ...mine].map((document) => document.id!) },
+    );
+    // The search itself finds nothing (the filter matches none of these paths); only the store's search is faked.
+    const vectorStoreAdapter = { ...store, vectorStore: () => fakeVectorStore([]) } as unknown as Parameters<typeof retrieveSources>[1]["vectorStoreAdapter"];
+
+    await assert.rejects(
+      () => retrieveSources("how many leave days?", {
+        collectionName: name,
+        ...EMBEDDING,
+        runtimeConfig: config,
+        vectorStoreAdapter,
+        sourceFiles: named,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RagQueryError);
+        assert.equal(error.code, "SEARCH_FILES_ROOT_MISMATCH");
+        assert.deepEqual(error.details, { documents: 2, files: ["contract.pdf", "hr/izin raporu.pdf"] });
+        return true;
+      },
+    );
+    await store.deleteCollection({ name });
   });
 
   it("answers the search as before when the chunks are under this server's root", async () => {
@@ -150,7 +199,7 @@ describe("a retrieval limited to given documents", () => {
       sourceFiles: named,
     });
     assert.deepEqual(result.sources, []);
-    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }],
+    assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [{ collectionName: "rag_default_c1", timeoutMs: config.ragTimeoutMs }],
       "the check ran, and found the chunks of this server");
   });
 
@@ -175,6 +224,6 @@ describe("a retrieval limited to given documents", () => {
     });
     assert.deepEqual(result.sources, [], "the threshold still decides");
     assert.equal(result.thresholdLeftOut, 1);
-    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
+    assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
   });
 });

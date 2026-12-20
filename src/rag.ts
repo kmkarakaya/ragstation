@@ -1018,6 +1018,7 @@ const MAX_ROOT_MISMATCH_DOCUMENTS = 20;
  */
 async function documentsStoredUnderAnotherRoot(
   adapter: VectorStoreAdapter,
+  runtimeConfig: ResolvedConfig,
   input: { collectionName: string; scope: SearchFileScope; abortSignal?: AbortSignal; requestId?: string },
 ): Promise<SearchFile[]> {
   try {
@@ -1025,6 +1026,7 @@ async function documentsStoredUnderAnotherRoot(
       adapter,
       collectionName: input.collectionName,
       scope: input.scope,
+      timeoutMs: runtimeConfig.ragTimeoutMs,
       signal: input.abortSignal,
     });
   } catch (error) {
@@ -1223,7 +1225,7 @@ export async function retrieveSources(
     // is answered with the fix instead of an empty result; the read of stored paths happens here and only here, so
     // a search that finds chunks never pays for it.
     if (options.sourceFiles && docsWithScores.length === 0) {
-      const stale = await documentsStoredUnderAnotherRoot(adapter, {
+      const stale = await documentsStoredUnderAnotherRoot(adapter, runtimeConfig, {
         collectionName: options.collectionName,
         scope: options.sourceFiles,
         abortSignal: options.abortSignal,

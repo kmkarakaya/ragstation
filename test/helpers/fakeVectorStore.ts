@@ -52,7 +52,7 @@ export function fakeVectorStoreAdapter(spec: {
   missing?: boolean;
   /** The chunks `chunksByIndexes` reads from: the ones whose `chunkIndex` is asked for, in the order asked. */
   chunks?: FakeChunk[];
-  /** The stored `sourcePath` values `sampleSourcePaths` gives (the root check reads them; empty = none stored). */
+  /** The stored `sourcePath` values the root check reads (empty = none stored); repeats are left out. */
   storedSourcePaths?: string[];
 } = {}): VectorStoreAdapter & {
   vectorStoreCalls: Array<{ collectionName: string }>;
@@ -60,29 +60,29 @@ export function fakeVectorStoreAdapter(spec: {
   chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }>;
   /** The collections a file-limited search asked this adapter for its filter. */
   sourcePathFilterCalls: string[];
-  /** The reads of stored paths the search made (`sampleSourcePaths`): one per call, with its limit. */
-  sampleSourcePathsCalls: Array<{ collectionName: string; limit: number }>;
+  /** The reads of stored paths the search made (`distinctSourcePaths`): one entry per call. */
+  distinctSourcePathsCalls: Array<{ collectionName: string; timeoutMs?: number }>;
   /** The vector store's search calls, each with the filter it was given (`filter` is undefined without a limit). */
   searchCalls: Array<{ query: number[]; k: number; filter: unknown }>;
 } {
   const vectorStoreCalls: Array<{ collectionName: string }> = [];
   const chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }> = [];
   const sourcePathFilterCalls: string[] = [];
-  const sampleSourcePathsCalls: Array<{ collectionName: string; limit: number }> = [];
+  const distinctSourcePathsCalls: Array<{ collectionName: string; timeoutMs?: number }> = [];
   const store = fakeVectorStore(spec.search ?? []);
   const adapter: VectorStoreAdapter & {
     vectorStoreCalls: typeof vectorStoreCalls;
     readableCalls: number;
     chunksByIndexesCalls: typeof chunksByIndexesCalls;
     sourcePathFilterCalls: string[];
-    sampleSourcePathsCalls: typeof sampleSourcePathsCalls;
+    distinctSourcePathsCalls: typeof distinctSourcePathsCalls;
     searchCalls: typeof store.calls;
   } = {
     type: "memory",
     vectorStoreCalls,
     chunksByIndexesCalls,
     sourcePathFilterCalls,
-    sampleSourcePathsCalls,
+    distinctSourcePathsCalls,
     searchCalls: store.calls,
     readableCalls: 0,
     async createCollection() {},
@@ -119,9 +119,10 @@ export function fakeVectorStoreAdapter(spec: {
       return { sourcePath: { $in: [...input.sourcePaths] } };
     },
 
-    async sampleSourcePaths(input) {
-      sampleSourcePathsCalls.push({ collectionName: input.collectionName, limit: input.limit });
-      return (spec.storedSourcePaths ?? []).slice(0, input.limit);
+    async distinctSourcePaths(input) {
+      distinctSourcePathsCalls.push({ collectionName: input.collectionName, timeoutMs: input.timeoutMs });
+      // Every stored path the fake holds, each once: what a database answers however many chunks it has.
+      return [...new Set(spec.storedSourcePaths ?? [])];
     },
 
     async deleteSourceChunks() {

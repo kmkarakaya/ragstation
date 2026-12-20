@@ -239,19 +239,23 @@ export type VectorStoreAdapter = {
    */
   sourcePathFilter(input: { collectionName: string; sourcePaths: readonly string[] }): Promise<SourcePathFilter>;
   /**
-   * Up to `limit` of the collection's stored `sourcePath` values, in the order the database returns them: the
-   * chunks it happens to give first, not the closest ones and not any particular file's. An empty collection gives
-   * an empty list; a collection that does not exist is the typed not-found error, as everywhere else here.
+   * Every distinct `sourcePath` value the collection stores, each one once, in no particular order: what the
+   * collection's chunks say about where they were indexed from, however many chunks there are. Where the database
+   * has no distinct aggregation of its own (Chroma, Qdrant, Weaviate) the adapter reads its rows in pages,
+   * metadata only, and keeps the distinct values; where it has one (PostgreSQL) it lets the database do it.
+   *
+   * An empty collection gives an empty list; a collection that does not exist is the typed not-found error, as
+   * everywhere else here.
    *
    * One caller needs it, and only when a search has already come back empty: a search limited to files that found
-   * no chunk reads a few stored paths to tell "this index was built under another root, so its chunks carry paths
-   * this server does not have" from "there is nothing here" (see `filesStoredUnderAnotherRoot` in
-   * src/documents/searchFiles.ts). A read of at most `limit` metadata values on that one path, so a search that
-   * finds chunks never pays for it.
+   * no chunk reads the collection's stored paths to tell "this index was built under another root, so its chunks
+   * carry paths this server does not have" from "there is nothing here" (see `filesStoredUnderAnotherRoot` in
+   * src/documents/searchFiles.ts). That caller gives the whole read one deadline (`timeoutMs` with a `signal`), so
+   * a huge index stops the read rather than the request; a read that stops answers the search as it would have
+   * without the check. A search that finds chunks never pays for it.
    */
-  sampleSourcePaths(input: {
+  distinctSourcePaths(input: {
     collectionName: string;
-    limit: number;
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<string[]>;

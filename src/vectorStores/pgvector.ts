@@ -491,17 +491,19 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return { sourcePath: { in: [...input.sourcePaths] } };
     },
 
-    async sampleSourcePaths(input) {
+    async distinctSourcePaths(input) {
       const name = input.collectionName;
+      // PostgreSQL does the distinct itself, on the index createCollection makes on this key, so the read is one
+      // query however many chunks the collection holds, and one row per document rather than one per chunk.
       const { rows } = await pgCall(
         name,
-        () => pool.query<{ source_path: string | null }>(
-          `SELECT metadata ->> 'sourcePath' AS source_path FROM ${pgvectorTableName(name)} LIMIT $1`,
-          [input.limit],
+        () => pool.query<{ source_path: string }>(
+          `SELECT DISTINCT metadata ->> 'sourcePath' AS source_path FROM ${pgvectorTableName(name)}
+            WHERE metadata ->> 'sourcePath' IS NOT NULL ORDER BY 1`,
         ),
         { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `pgvector stored paths of ${name}`, abortSignal: input.signal },
       );
-      return rows.map((row) => row.source_path).filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+      return rows.map((row) => row.source_path);
     },
 
     async deleteSourceChunks(input) {

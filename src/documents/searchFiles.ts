@@ -174,11 +174,11 @@ export async function resolveSearchFiles(input: {
 }
 
 /**
- * How many stored paths the other-root check reads (`VectorStoreAdapter.sampleSourcePaths`). A bounded read of
- * metadata values on a search that already found nothing; a large index whose named document's chunks are past
- * this many is not recognised, and the request keeps the answer it would have had.
+ * How long the other-root check may take (`filesStoredUnderAnotherRoot`). The read of the collection's stored
+ * paths looks at every chunk, so it has one deadline of its own, whatever the index holds; when it comes the
+ * request keeps the answer it would have had. The one caller in src/rag.ts passes the search's own budget instead.
  */
-export const SOURCE_PATH_SAMPLE_LIMIT = 500;
+export const SOURCE_PATH_READ_TIMEOUT_MS = 30_000;
 
 /** One document a search reads: the collection's own name for it and the path its chunks carry. */
 export type SearchFile = { name: string; sourcePath: string };
@@ -221,23 +221,29 @@ export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolea
  * What a search limited to documents reads when it found no chunk at all: the documents whose chunks the index
  * stores under another root (`storedUnderAnotherRoot`), so the caller can say so instead of answering nothing.
  *
- * It reads at most `limit` stored paths of the collection (one adapter call, only on this path: a search that
- * finds chunks never comes here) and answers the documents of `scope` whose chunks it finds among them. A document
- * whose chunks are past that many is not recognised and stays out of the answer.
+ * It asks the adapter for **every distinct** stored path of the collection (`VectorStoreAdapter.distinctSourcePaths`,
+ * one call, only on this path: a search that finds chunks never comes here) and answers the documents of `scope`
+ * whose chunks it finds among them. The answer is the collection's own, not a sample of the chunks the database
+ * happens to give first, so a named document is recognised however many chunks the index holds before it.
+ *
+ * The whole read runs under one deadline (`timeoutMs`, default `SOURCE_PATH_READ_TIMEOUT_MS`), which the caller's
+ * `signal` is folded into: an index too large to read in time stops the check, and the caller answers the search as
+ * it would have without it rather than failing.
  */
 export async function filesStoredUnderAnotherRoot(input: {
   adapter: VectorStoreAdapter;
   collectionName: string;
   scope: SearchFileScope;
-  limit?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<SearchFile[]> {
-  const stored = await input.adapter.sampleSourcePaths({
+  const timeoutMs = input.timeoutMs ?? SOURCE_PATH_READ_TIMEOUT_MS;
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+  const stored = await input.adapter.distinctSourcePaths({
     collectionName: input.collectionName,
-    limit: input.limit ?? SOURCE_PATH_SAMPLE_LIMIT,
-    timeoutMs: input.timeoutMs,
-    signal: input.signal,
+    timeoutMs,
+    signal,
   });
   if (stored.length === 0) return [];
   return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));

@@ -19,7 +19,6 @@ import { chooseTestChat } from "../helpers/chatChoice.js";
 import { makeTestRuntimeConfig } from "../helpers/collections.js";
 import { fakeVectorStoreAdapter } from "../helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
-import { SOURCE_PATH_SAMPLE_LIMIT } from "../../src/documents/searchFiles.js";
 
 // The real retrieveSources / answerQuestion run here; only the edges are stubbed: the vector store, the built-in
 // query embedding and the chat LLM. Nothing touches the network or downloads a model.
@@ -553,7 +552,7 @@ describe("a search within given documents whose chunks are stored under another 
       assert.equal(body.details.documents, 2);
       assert.match(body.message, /re-index/i, "the message names the fix");
       assert.equal(body.message.includes("/app/data"), false, "no server path in the answer");
-      assert.deepEqual(server.adapter.sampleSourcePathsCalls, [{ collectionName: "docs_v1", limit: SOURCE_PATH_SAMPLE_LIMIT }],
+      assert.deepEqual(server.adapter.distinctSourcePathsCalls, [{ collectionName: "docs_v1", timeoutMs: baseConfig.ragTimeoutMs }],
         "the read of stored paths happened, on the search that found nothing");
 
       const stream = await post(server.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "How many leave days?", files: names }, true);
@@ -606,7 +605,7 @@ describe("a search within given documents whose chunks are stored under another 
       const body = await response.json() as any;
       assert.equal(body.sourceCount, 0);
       assert.equal(body.thresholdLeftOut, 1);
-      assert.deepEqual(server.adapter.sampleSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
+      assert.deepEqual(server.adapter.distinctSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
     } finally {
       await server.close();
     }

@@ -6,7 +6,7 @@ import type { ResolvedConfig } from "../src/config.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import {
   MAX_FILE_SUGGESTIONS,
-  SOURCE_PATH_SAMPLE_LIMIT,
+  SOURCE_PATH_READ_TIMEOUT_MS,
   fileNameMatcher,
   filesStoredUnderAnotherRoot,
   resolveSearchFiles,
@@ -82,10 +82,10 @@ describe("filesStoredUnderAnotherRoot", () => {
         file,
       ],
     };
-    const reads: Array<{ collectionName: string; limit: number }> = [];
+    const reads: Array<{ collectionName: string; timeoutMs?: number; signal?: AbortSignal }> = [];
     const adapter = {
-      async sampleSourcePaths(input: { collectionName: string; limit: number }) {
-        reads.push({ collectionName: input.collectionName, limit: input.limit });
+      async distinctSourcePaths(input: { collectionName: string; timeoutMs?: number; signal?: AbortSignal }) {
+        reads.push({ collectionName: input.collectionName, timeoutMs: input.timeoutMs, signal: input.signal });
         // What the collection holds: one chunk of each named document, stored under the Docker root.
         return ["/app/data/collections/c1/contract.pdf", "/app/data/collections/c1/hr/policies/leave.pdf"];
       },
@@ -93,13 +93,58 @@ describe("filesStoredUnderAnotherRoot", () => {
 
     const stale = await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope });
     assert.deepEqual(stale, scope.documents, "both documents are stored under another root");
-    assert.deepEqual(reads, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }], "one bounded read of stored paths");
+    assert.equal(reads.length, 1, "one read of the collection's stored paths");
+    assert.equal(reads[0]!.collectionName, "rag_default_c1");
+    assert.equal(reads[0]!.timeoutMs, SOURCE_PATH_READ_TIMEOUT_MS, "the read has its own deadline");
+    assert.ok(reads[0]!.signal instanceof AbortSignal, "and that deadline reaches the adapter as a signal");
 
     // The same collection with its own paths: nothing to answer, and no read at all when it holds no chunk.
-    const own = { ...adapter, async sampleSourcePaths() { return scope.documents.map((document) => document.sourcePath); } };
+    const own = { ...adapter, async distinctSourcePaths() { return scope.documents.map((document) => document.sourcePath); } };
     assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter: own, collectionName: "rag_default_c1", scope }), []);
-    const empty = { ...adapter, async sampleSourcePaths() { return []; } };
+    const empty = { ...adapter, async distinctSourcePaths() { return []; } };
     assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter: empty, collectionName: "rag_default_c1", scope }), []);
+  });
+
+  it("recognises a document whose chunks come after every other chunk of a large index", async () => {
+    // The whole point of reading every stored path: the named document's chunks are the last thing in the index,
+    // so a read of the chunks the database gives first would never see them (the first-500-path sample did not).
+    const scope = {
+      files: ["leave.pdf"],
+      documents: [{ name: "leave.pdf", sourcePath: "/srv/rag/data/collections/c1/leave.pdf" }],
+    };
+    const other = Array.from({ length: 5_000 }, (_, index) => `/app/data/collections/c1/other-${index}.txt`);
+    const adapter = {
+      async distinctSourcePaths() { return [...other, "/app/data/collections/c1/hr/leave.pdf"]; },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+    assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope }), scope.documents);
+  });
+
+  it("lets a failing read of stored paths through, and stops one that will not finish", async () => {
+    const scope = { files: ["leave.pdf"], documents: [{ name: "leave.pdf", sourcePath: "/srv/rag/data/collections/c1/leave.pdf" }] };
+    const failing = {
+      async distinctSourcePaths() { throw new Error("the database went away"); },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+    // A read that fails is the caller's to answer: this helper lets the error through, and src/rag.ts keeps the
+    // answer the search would have had (test/rag.sourceFiles.test.ts and the acceptance test cover that).
+    await assert.rejects(() => filesStoredUnderAnotherRoot({ adapter: failing, collectionName: "rag_default_c1", scope }), /went away/);
+
+    const signal = new AbortController();
+    const slow = {
+      async distinctSourcePaths(input: { signal?: AbortSignal }) {
+        await new Promise((_resolve, reject) => {
+          input.signal?.addEventListener("abort", () => reject(input.signal!.reason), { once: true });
+        });
+        return [];
+      },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+    // A read that never answers is stopped by the deadline the helper gives it, and stops with the caller's abort.
+    const stopped = filesStoredUnderAnotherRoot({ adapter: slow, collectionName: "rag_default_c1", scope, timeoutMs: 20 });
+    const aborted = filesStoredUnderAnotherRoot({ adapter: slow, collectionName: "rag_default_c1", scope, signal: signal.signal });
+    signal.abort(new Error("the request was cut short"));
+    const results = await Promise.allSettled([stopped, aborted]);
+    assert.equal(results[0]!.status, "rejected", "the deadline stops a read that never answers");
+    assert.equal(results[1]!.status, "rejected");
+    assert.equal((results[1] as PromiseRejectedResult).reason.message, "the request was cut short", "the caller's abort wins");
   });
 });
 

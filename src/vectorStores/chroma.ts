@@ -482,26 +482,34 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       return { sourcePath: { $in: [...input.sourcePaths] } };
     },
 
-    async sampleSourcePaths(input) {
+    async distinctSourcePaths(input) {
+      const collectionName = input.collectionName;
       const timeoutMs = input.timeoutMs ?? runtimeConfig.readyTimeoutMs;
       const collection = await chromaCall({
-        collectionName: input.collectionName,
-        promise: client.getCollection({ name: input.collectionName }),
+        collectionName,
+        promise: client.getCollection({ name: collectionName }),
         timeoutMs,
-        label: `Chroma getCollection ${input.collectionName}`,
+        label: `Chroma getCollection ${collectionName}`,
         abortSignal: input.signal,
       });
-      // A bounded read of stored paths, metadata only: what the collection gives first, at most `limit` of them.
-      const result = await chromaCall({
-        collectionName: input.collectionName,
-        promise: collection.get({ limit: input.limit, include: ["metadatas" as any] }),
-        timeoutMs,
-        label: `Chroma stored paths of ${input.collectionName}`,
-        abortSignal: input.signal,
-      });
-      return (result.metadatas ?? [])
-        .map((metadata) => (metadata as Record<string, unknown> | null)?.sourcePath)
-        .filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+      // Chroma has no distinct values of a metadata key, so the collection is read page by page, metadata only,
+      // and the distinct paths are kept here: every chunk is looked at, whichever ones the database gives first.
+      const paths = new Set<string>();
+      for (let offset = 0; ; offset += INDEX_READ_PAGE_SIZE) {
+        const page = await chromaCall({
+          collectionName,
+          promise: collection.get({ include: ["metadatas" as any], limit: INDEX_READ_PAGE_SIZE, offset }),
+          timeoutMs,
+          label: `Chroma stored paths of ${collectionName}`,
+          abortSignal: input.signal,
+        });
+        for (const metadata of page.metadatas ?? []) {
+          const sourcePath = (metadata as Record<string, unknown> | null)?.sourcePath;
+          if (typeof sourcePath === "string") paths.add(sourcePath);
+        }
+        if (page.ids.length < INDEX_READ_PAGE_SIZE) break;
+      }
+      return [...paths];
     },
 
     async deleteSourceChunks(input) {

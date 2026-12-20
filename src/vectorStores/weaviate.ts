@@ -474,19 +474,32 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return filter;
     },
 
-    async sampleSourcePaths(input) {
+    async distinctSourcePaths(input) {
       const name = input.collectionName;
-      return weaviateCall(name, async () => {
-        const handle = await collectionOf(name);
-        // The `sourcePath` property only, and at most `limit` objects: what the collection gives first.
-        const { objects } = await handle.query.fetchObjects({
-          limit: input.limit,
-          returnProperties: ["sourcePath"],
-        });
-        return objects
-          .map((object) => readMetadata(object.properties).sourcePath)
-          .filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+      // Weaviate can group by the property (`aggregate.groupBy`), but it answers at most a fixed number of groups
+      // and a collection with more documents than that would come back looking complete. The objects are read page
+      // by page with the `sourcePath` property only and the distinct paths kept here, so every object is looked
+      // at; the whole read runs under the caller's deadline (see the adapter interface).
+      const paths = await weaviateCall(name, async () => {
+        const found = new Set<string>();
+        let after: string | undefined;
+        for (;;) {
+          const handle = await collectionOf(name);
+          const { objects } = await handle.query.fetchObjects({
+            limit: INDEX_READ_PAGE_SIZE,
+            after,
+            returnProperties: ["sourcePath"],
+          });
+          for (const object of objects) {
+            const sourcePath = readMetadata(object.properties).sourcePath;
+            if (typeof sourcePath === "string") found.add(sourcePath);
+          }
+          if (objects.length < INDEX_READ_PAGE_SIZE) break;
+          after = objects[objects.length - 1]!.uuid;
+        }
+        return found;
       }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Weaviate stored paths of ${name}`, abortSignal: input.signal });
+      return [...paths];
     },
 
     async deleteSourceChunks(input) {
