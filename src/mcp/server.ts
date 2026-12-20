@@ -20,7 +20,7 @@ import { emitOperationalLog, requestSourceFields } from "../observability/logger
 import { vectorStoreErrorToRagQueryError } from "../rag.js";
 import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import { appVersion } from "../version.js";
-import { MCP_TOOL_NAMES } from "./toolNames.js";
+import { MCP_ENDPOINT_PATH, MCP_TOOL_NAMES } from "./toolNames.js";
 import {
   MAX_LISTED_DOCUMENTS, MAX_READ_AROUND_CHUNKS, collectionSummary, documentsResultForModel, parsePassageId,
   quotedAdminText, readAroundForModel, searchResultForModel, toolError,
@@ -34,8 +34,6 @@ import {
  * Everything else is the existing API: the access layer signs the caller in with the key, the rate limiter counts
  * every request against the key's limit, and the search tool runs the same search as /retrieve.
  */
-
-const MCP_FULL_PATH = "/v1/rag/mcp";
 
 /** How much of a collection's name and description goes into the instructions and the tool description. */
 const MAX_NAME_CHARS = 100;
@@ -63,6 +61,12 @@ export function serverInstructions(collection: RagCollection | null): string {
     "An error that says to try again is temporary; any other error needs the collection's owner.",
   ].join(" ");
 }
+
+/** What a tool call's audit row is written from: which tool, the operation it did, when it started. */
+type ToolAuditCall = { tool: string; operation: string; startedAt: number; physicalCollection?: string; details?: Record<string, unknown> };
+
+/** How a tool call ended, as its audit row says it. */
+type ToolAuditOutcome = { statusCode: number; errorCode?: string; message?: string; clientClosed?: boolean };
 
 const passageSchema = z.strictObject({
   file: z.string().nullable().describe("The file the passage is from, as the collection's document list names it."),
@@ -158,6 +162,49 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
   // the tools say what is wrong when they are called.
   const keyCollection = await registry.getVisibleCollection(context, keyCollectionId).catch(() => null);
 
+  /**
+   * The one audit row a tool call leaves, for every tool: `details.tool` names the tool and
+   * `details.transport: "mcp"` says the call came over MCP, so an admin can tell an assistant's calls apart from
+   * the key's own ones in the audit log. The operation says what the call did — `retrieve` for the two tools that
+   * search, `read` for the two that list (a listing finds no passages) — and `details.path` is this endpoint, which
+   * is also what the rate limiter's rows of a request it turned away carry (those have no tool: no call was made).
+   */
+  const writeAuditRow = (call: {
+    tool: string;
+    operation: string;
+    startedAt: number;
+    physicalCollection?: string;
+    details?: Record<string, unknown>;
+  }, outcome: ToolAuditOutcome) => {
+    const source = requestSourceFields(context, MCP_ENDPOINT_PATH, {
+      recordPublicClientDetails: () => runtimeConfig.auditClientDetails === true,
+    });
+    emitOperationalLog(deps.logEvent, {
+      requestId: context.requestId,
+      tenantId: context.tenantId,
+      userId: source.userId,
+      accessKeyId: source.accessKeyId,
+      clientIp: source.clientIp,
+      collectionId: keyCollectionId,
+      physicalCollection: call.physicalCollection,
+      operation: call.operation,
+      status: outcome.statusCode === 429 ? "rejected" : outcome.statusCode >= 400 ? "failed" : "succeeded",
+      latencyMs: Date.now() - call.startedAt,
+      errorCode: outcome.errorCode,
+      ...(outcome.message !== undefined ? { message: auditSafeText(outcome.message, 500) } : {}),
+      details: {
+        method: "POST",
+        path: MCP_ENDPOINT_PATH,
+        statusCode: outcome.statusCode,
+        transport: "mcp",
+        tool: call.tool,
+        ...source.details,
+        ...call.details,
+        ...(outcome.clientClosed ? { cause: "client_closed" } : {}),
+      },
+    });
+  };
+
   const server = new McpServer(
     { name: "ragstation", title: "RAGStation", version: appVersion },
     // No list changes to announce: the tools are the same for every request of a key.
@@ -173,11 +220,15 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
     outputSchema: listOutputSchema,
     annotations: READ_ONLY,
   }, async () => {
+    const call = { tool: MCP_TOOL_NAMES.list, operation: "read", startedAt: Date.now() };
     try {
       const collections = await listVisibleRagCollections(registry, context);
+      writeAuditRow(call, { statusCode: 200 });
       return jsonResult({ collections: collections.map(collectionSummary) });
     } catch (error) {
-      return errorResult(toolError(error, context, "collection list").text);
+      const failure = toolError(error, context, "collection list");
+      writeAuditRow(call, { statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
+      return errorResult(failure.text);
     }
   });
 
@@ -192,6 +243,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
     outputSchema: documentsOutputSchema,
     annotations: READ_ONLY,
   }, async () => {
+    const call = { tool: MCP_TOOL_NAMES.documents, operation: "read", startedAt: Date.now() };
     try {
       // The same reads as the admin route GET /v1/admin/collections/:id/files, minus its admin-only fields.
       if (!keyCollection) throw new HttpError(404, "COLLECTION_NOT_FOUND", "The key's collection cannot be read.");
@@ -199,9 +251,12 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       const listed = await listCollectionFiles(source.folder);
       // Only what the indexer reads: a search can never find an unsupported file, so the listing does not show one.
       const files = withOcrNeeds(listed.filter((file) => file.supported), await registry.listDocumentOcrNeeds(context, keyCollectionId));
+      writeAuditRow(call, { statusCode: 200 });
       return jsonResult(documentsResultForModel({ collectionId: keyCollectionId, files }));
     } catch (error) {
-      return errorResult(toolError(error, context, "document list").text);
+      const failure = toolError(error, context, "document list");
+      writeAuditRow(call, { statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
+      return errorResult(failure.text);
     }
   });
 
@@ -226,37 +281,8 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
   }, async (args, ctx) => {
     const startedAt = Date.now();
     const abortSignal = ctx.mcpReq.signal;
-    const audit = questionAuditDetails(args.question, runtimeConfig);
-    let physicalCollection: string | undefined;
-    const writeAuditRow = (outcome: { statusCode: number; errorCode?: string; message?: string; clientClosed?: boolean }) => {
-      const source = requestSourceFields(context, MCP_FULL_PATH, {
-        recordPublicClientDetails: () => runtimeConfig.auditClientDetails === true,
-      });
-      emitOperationalLog(deps.logEvent, {
-        requestId: context.requestId,
-        tenantId: context.tenantId,
-        userId: source.userId,
-        accessKeyId: source.accessKeyId,
-        clientIp: source.clientIp,
-        collectionId: keyCollectionId,
-        physicalCollection,
-        operation: "retrieve",
-        status: outcome.statusCode === 429 ? "rejected" : outcome.statusCode >= 400 ? "failed" : "succeeded",
-        latencyMs: Date.now() - startedAt,
-        errorCode: outcome.errorCode,
-        ...(outcome.message !== undefined ? { message: auditSafeText(outcome.message, 500) } : {}),
-        details: {
-          method: "POST",
-          path: MCP_FULL_PATH,
-          statusCode: outcome.statusCode,
-          transport: "mcp",
-          tool: MCP_TOOL_NAMES.search,
-          ...source.details,
-          ...audit,
-          ...(outcome.clientClosed ? { cause: "client_closed" } : {}),
-        },
-      });
-    };
+    // The question is part of the row only with the setting auditQuestionText (questionAuditDetails decides).
+    const call: ToolAuditCall = { tool: MCP_TOOL_NAMES.search, operation: "retrieve", startedAt, details: questionAuditDetails(args.question, runtimeConfig) };
 
     try {
       const collection = await resolveReadableCollectionById(keyCollectionId, context, { registry }, runtimeConfig, {
@@ -266,7 +292,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
-      physicalCollection = collection.activePhysicalCollection;
+      call.physicalCollection = collection.activePhysicalCollection;
       // Reads always use the embedding the active index was built with (and its service), never the default.
       const embedding = await resolveEmbeddingTarget({ registry, runtimeConfig, context, target: activeEmbeddingTarget(collection) });
       const { k, result } = await searchCollection(args.question, {
@@ -276,22 +302,22 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
         runtimeConfig,
         context,
         abortSignal,
-        audit,
+        audit: call.details,
         requestStartedAt: startedAt,
         keywordIndex: deps.keywordIndex,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         retrieve: deps.ragHandlers?.retrieveSources,
       });
-      writeAuditRow({ statusCode: 200 });
+      writeAuditRow(call, { statusCode: 200 });
       return jsonResult(searchResultForModel({ collection, k, result, runtimeConfig }));
     } catch (error) {
       if (abortSignal.aborted) {
         // The client went away (or cancelled the call): logged as the request log logs a closed request.
-        writeAuditRow({ statusCode: 499, errorCode: "CLIENT_CLOSED_REQUEST", clientClosed: true });
+        writeAuditRow(call, { statusCode: 499, errorCode: "CLIENT_CLOSED_REQUEST", clientClosed: true });
         return errorResult(`CLIENT_CLOSED_REQUEST: The call was cancelled. (request id ${context.requestId})`);
       }
       const failure = toolError(error, context);
-      writeAuditRow({ statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
+      writeAuditRow(call, { statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
       return errorResult(failure.text);
     }
   });
@@ -319,37 +345,9 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
   }, async (args, ctx) => {
     const startedAt = Date.now();
     const abortSignal = ctx.mcpReq.signal;
-    let physicalCollection: string | undefined;
-    const writeAuditRow = (outcome: { statusCode: number; errorCode?: string; message?: string; clientClosed?: boolean }) => {
-      const source = requestSourceFields(context, MCP_FULL_PATH, {
-        recordPublicClientDetails: () => runtimeConfig.auditClientDetails === true,
-      });
-      emitOperationalLog(deps.logEvent, {
-        requestId: context.requestId,
-        tenantId: context.tenantId,
-        userId: source.userId,
-        accessKeyId: source.accessKeyId,
-        clientIp: source.clientIp,
-        collectionId: keyCollectionId,
-        physicalCollection,
-        // The same operation as the search: it is a retrieval too, and details.tool tells the two apart. No question
-        // detail: the call has none (the passageId is not personal data the *Keep questions* setting covers).
-        operation: "retrieve",
-        status: outcome.statusCode === 429 ? "rejected" : outcome.statusCode >= 400 ? "failed" : "succeeded",
-        latencyMs: Date.now() - startedAt,
-        errorCode: outcome.errorCode,
-        ...(outcome.message !== undefined ? { message: auditSafeText(outcome.message, 500) } : {}),
-        details: {
-          method: "POST",
-          path: MCP_FULL_PATH,
-          statusCode: outcome.statusCode,
-          transport: "mcp",
-          tool: MCP_TOOL_NAMES.readAround,
-          ...source.details,
-          ...(outcome.clientClosed ? { cause: "client_closed" } : {}),
-        },
-      });
-    };
+    // The same operation as the search: it is a retrieval too, and details.tool tells the two apart. No question
+    // detail: the call has none (the passageId is not personal data the *Keep questions* setting covers).
+    const call: ToolAuditCall = { tool: MCP_TOOL_NAMES.readAround, operation: "retrieve", startedAt };
 
     try {
       // The same readability check as the search: the key's collection, its active index, nothing else.
@@ -360,7 +358,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
-      physicalCollection = collection.activePhysicalCollection;
+      call.physicalCollection = collection.activePhysicalCollection;
       const passage = parsePassageId(args.passageId);
       if (!passage) throw new HttpError(404, "PASSAGE_NOT_FOUND", "The passageId is not one the collection's search issued.");
       const before = args.before ?? 1;
@@ -386,15 +384,15 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       const outcome = readAroundForModel({ collection, runtimeConfig, passage, chunks, before, after });
       // The anchor did not verify: the id names no passage of the active index (a re-index, another collection, never issued).
       if (!outcome.ok) throw new HttpError(404, "PASSAGE_NOT_FOUND", "The passageId no longer names its passage in the collection's active index.");
-      writeAuditRow({ statusCode: 200 });
+      writeAuditRow(call, { statusCode: 200 });
       return jsonResult(outcome.result);
     } catch (error) {
       if (abortSignal.aborted) {
-        writeAuditRow({ statusCode: 499, errorCode: "CLIENT_CLOSED_REQUEST", clientClosed: true });
+        writeAuditRow(call, { statusCode: 499, errorCode: "CLIENT_CLOSED_REQUEST", clientClosed: true });
         return errorResult(`CLIENT_CLOSED_REQUEST: The call was cancelled. (request id ${context.requestId})`);
       }
       const failure = toolError(error, context, "passage read");
-      writeAuditRow({ statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
+      writeAuditRow(call, { statusCode: failure.statusCode, errorCode: failure.code, message: failure.auditMessage });
       return errorResult(failure.text);
     }
   });

@@ -496,7 +496,7 @@ describe("the MCP endpoint", () => {
 
   // The documents tool reads the collection's folder, so these tests give it a real one (a temp folder, removed
   // after, as test/snippets.test.ts does with its PowerShell samples).
-  it("lists the key's collection's documents: the shape, sorted, only what the indexer reads, no audit row", async () => {
+  it("lists the key's collection's documents: the shape, sorted, only what the indexer reads", async () => {
     const uploadsDir = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-docs-"));
     try {
       const { registry: reg } = await start({ uploadsDir });
@@ -520,7 +520,8 @@ describe("the MCP endpoint", () => {
       assert.match(shown.documents[0].modifiedAt, /^\d{4}-\d{2}-\d{2}T/);
       assert.equal(shown.documents[0].ocrNeed, null, "nothing read it yet");
       assert.ok(!called.message.result.content[0].text.includes(uploadsDir), "no absolute server path");
-      assert.deepEqual(logs, [], "no audit row, like the list tool");
+      // The row this call leaves is its own: one, naming the tool (its shape is the audit-log tests below).
+      assert.deepEqual(logs.map((event) => [event.operation, (event.details as any).tool]), [["read", DOCUMENTS]]);
     } finally {
       rmSync(uploadsDir, { recursive: true, force: true });
     }
@@ -970,9 +971,14 @@ describe("the MCP endpoint", () => {
 
     await legacy("initialize", { protocolVersion: LEGACY, capabilities: {}, clientInfo: { name: "c", version: "1" } }, bearer);
     await legacy("tools/list", {}, bearer);
+    // The two listings are tool calls, so they leave a row of their own; the protocol's own requests leave none.
     await legacy("tools/call", { name: LIST, arguments: {} }, bearer);
     await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer);
-    assert.deepEqual(logs, [], "no row for the handshake, the tool list, the collection list or the document list");
+    assert.deepEqual(
+      logs.map((event) => [event.operation, (event.details as any).tool]),
+      [["read", LIST], ["read", DOCUMENTS]],
+      "the handshake and the tool list leave no row; the two listings leave one each",
+    );
 
     await legacy("tools/call", { name: SEARCH, arguments: { question: "first question" } }, bearer);
     runtimeConfig.auditQuestionText = true;
@@ -997,9 +1003,10 @@ describe("the MCP endpoint", () => {
   });
 
   /**
-   * What the Audit log answers, per tool, so an admin can tell the tools apart there. Every MCP call is a
-   * retrieval in the log's operation column; `details.tool` is the only thing that names the tool, so the four
-   * tools have one test each: what the endpoint's answer holds for that call and nothing else.
+   * What the Audit log answers, per tool, so an admin can tell the tools apart there. Every tool call leaves one
+   * row: `details.tool` names the tool, `details.transport: "mcp"` says it came over MCP, and the operation is what
+   * the call did (`retrieve` for the two that search, `read` for the two that list). The four tools have one test
+   * each: the rows the endpoint's call leaves and nothing else.
    */
   it("answers one row for the search tool's call, naming the tool", async () => {
     const { registry: reg, settle } = await start();
@@ -1041,25 +1048,33 @@ describe("the MCP endpoint", () => {
     );
   });
 
-  it("answers no row for the collection list's call", async () => {
+  it("answers one row for the collection list's call, naming the tool", async () => {
     const { registry: reg, settle } = await start();
-    const { bearer } = await seed(reg);
+    const { own, key, bearer } = await seed(reg);
     const called = await legacy("tools/call", { name: LIST, arguments: {} }, bearer);
     assert.equal(called.message.result.isError, undefined);
     await settle();
 
-    // Nothing to read around and nothing to count: the tool lists, and listing is not recorded.
-    assert.deepEqual(await auditLog(), []);
+    // A listing finds no passages, so its row is a read, not a retrieval; it names the tool like every MCP row does.
+    const [row] = await auditLog();
+    assert.deepEqual(
+      { operation: row.operation, status: row.status, collectionId: row.collectionId, accessKeyId: row.accessKeyId, transport: row.details.transport, tool: row.details.tool, path: row.details.path },
+      { operation: "read", status: "succeeded", collectionId: own.id, accessKeyId: key.id, transport: "mcp", tool: LIST, path: "/v1/rag/mcp" },
+    );
   });
 
-  it("answers no row for the document list's call", async () => {
+  it("answers one row for the document list's call, naming the tool", async () => {
     const { registry: reg, settle } = await start();
-    const { bearer } = await seed(reg);
+    const { own, key, bearer } = await seed(reg);
     const called = await legacy("tools/call", { name: DOCUMENTS, arguments: {} }, bearer);
     assert.equal(called.message.result.isError, undefined);
     await settle();
 
-    assert.deepEqual(await auditLog(), []);
+    const [row] = await auditLog();
+    assert.deepEqual(
+      { operation: row.operation, status: row.status, collectionId: row.collectionId, accessKeyId: row.accessKeyId, transport: row.details.transport, tool: row.details.tool, path: row.details.path },
+      { operation: "read", status: "succeeded", collectionId: own.id, accessKeyId: key.id, transport: "mcp", tool: DOCUMENTS, path: "/v1/rag/mcp" },
+    );
   });
 
   it("needs an access key: no key, a wrong key, an admin session or headers alone are refused", async () => {
