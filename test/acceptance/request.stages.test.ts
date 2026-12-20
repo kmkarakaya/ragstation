@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { after, afterEach, before, describe, it, mock } from "node:test";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { createApp, type AppDependencies } from "../../src/app.js";
@@ -14,8 +16,10 @@ import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { answerQuestion, retrieveSources } from "../../src/rag.js";
 import { EmbeddingDimensionMismatchError } from "../../src/vectorStores/types.js";
 import { chooseTestChat } from "../helpers/chatChoice.js";
+import { makeTestRuntimeConfig } from "../helpers/collections.js";
 import { fakeVectorStoreAdapter } from "../helpers/fakeVectorStore.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
+import { SOURCE_PATH_SAMPLE_LIMIT } from "../../src/documents/searchFiles.js";
 
 // The real retrieveSources / answerQuestion run here; only the edges are stubbed: the vector store, the built-in
 // query embedding and the chat LLM. Nothing touches the network or downloads a model.
@@ -501,5 +505,110 @@ describe("GET /v1/admin/runtime", () => {
     assert.equal(body.indexJobs.running, 0);
     assert.equal(body.indexJobs.queued, 0);
     assert.ok(Number.isInteger(body.indexJobs.maxConcurrent) && body.indexJobs.maxConcurrent >= 1);
+  });
+});
+
+describe("a search within given documents whose chunks are stored under another root", () => {
+  // The collection's documents on disk (the names the request gives), and one server per test with a vector store
+  // that answers as the test says.
+  const names = ["contract.pdf", "hr/izin raporu.pdf"];
+  /** The paths this server builds for them, as the index of this machine would store them. */
+  const thisRoot = () => names.map((name) => path.join(documents.runtimeConfig.uploadsDir, collection.id, ...name.split("/")));
+  /** The same documents as an index built in Docker stores them. */
+  const otherRoot = () => names.map((name) => path.posix.join("/app/data/collections", collection.id, name));
+  let documents: { runtimeConfig: ResolvedConfig; cleanup: () => Promise<void> };
+
+  before(async () => {
+    documents = await makeTestRuntimeConfig();
+    const folder = path.join(documents.runtimeConfig.uploadsDir, collection.id, "hr");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "izin raporu.pdf"), "bb");
+    await fs.writeFile(path.join(documents.runtimeConfig.uploadsDir, collection.id, "contract.pdf"), "aa");
+  });
+
+  after(async () => {
+    await documents.cleanup();
+  });
+
+  /** A server whose vector store finds `hits` and whose chunks carry `storedSourcePaths`. */
+  async function serverWith(hits: unknown, storedSourcePaths: string[]) {
+    const vectorStoreAdapter = fakeVectorStoreAdapter({ count: 2, search: hits as any, storedSourcePaths });
+    const started = await startApp({ uploadsDir: documents.runtimeConfig.uploadsDir }, { vectorStoreAdapter });
+    return {
+      ...started,
+      adapter: vectorStoreAdapter,
+      close: async () => { await new Promise<void>((resolve) => started.server.close(() => resolve())); },
+    };
+  }
+
+  it("/retrieve answers the error, and a stream ends with it", async () => {
+    const server = await serverWith([], otherRoot());
+    try {
+      const response = await post(server.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "How many leave days?", files: names });
+      assert.equal(response.status, 409);
+      const body = await response.json() as any;
+      assert.equal(body.code, "SEARCH_FILES_ROOT_MISMATCH");
+      assert.equal(body.status, 409);
+      assert.deepEqual(body.details.files, names);
+      assert.equal(body.details.documents, 2);
+      assert.match(body.message, /re-index/i, "the message names the fix");
+      assert.equal(body.message.includes("/app/data"), false, "no server path in the answer");
+      assert.deepEqual(server.adapter.sampleSourcePathsCalls, [{ collectionName: "docs_v1", limit: SOURCE_PATH_SAMPLE_LIMIT }],
+        "the read of stored paths happened, on the search that found nothing");
+
+      const stream = await post(server.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "How many leave days?", files: names }, true);
+      const events = await readEvents(stream);
+      assert.equal(events.at(-1)!.event, "error");
+      assert.equal(events.at(-1)!.data.code, "SEARCH_FILES_ROOT_MISMATCH");
+      assert.equal(events.at(-1)!.data.status, 409);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("/query answers the same error, streamed as well", async () => {
+    const server = await serverWith([], otherRoot());
+    try {
+      const response = await post(server.baseUrl, "/v1/rag/collections/docs/query", { question: "How many leave days?", files: names });
+      assert.equal(response.status, 409);
+      assert.equal(((await response.json() as any).code), "SEARCH_FILES_ROOT_MISMATCH");
+
+      const events = await readEvents(await post(server.baseUrl, "/v1/rag/collections/docs/query", { question: "How many leave days?", files: names }, true));
+      assert.equal(events.at(-1)!.event, "error");
+      assert.equal(events.at(-1)!.data.code, "SEARCH_FILES_ROOT_MISMATCH");
+      assert.equal(events.some((event) => event.data?.answer !== undefined), false, "no answer was generated");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("answers the search as before when the chunks are under this server's root", async () => {
+    // Valid names, the collection holds them under this root, and the search finds nothing: nothing to say.
+    const server = await serverWith([], thisRoot());
+    try {
+      const response = await post(server.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "an unrelated question", files: names });
+      assert.equal(response.status, 200);
+      const body = await response.json() as any;
+      assert.equal(body.sourceCount, 0);
+      assert.deepEqual(body.files, names, "the answer still echoes what it searched");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("leaves a search whose chunks are all above the distance threshold alone", async () => {
+    // The chunks came back (so the filter matched and the index is this server's) and the threshold left them out.
+    const hits = [[{ metadata: { documentId: "a", chunkIndex: 0, sourcePath: thisRoot()[0] }, pageContent: "Alpha." }, 2.5]];
+    const server = await serverWith(hits, otherRoot());
+    try {
+      const response = await post(server.baseUrl, "/v1/rag/collections/docs/retrieve", { question: "an unrelated question", files: names });
+      assert.equal(response.status, 200);
+      const body = await response.json() as any;
+      assert.equal(body.sourceCount, 0);
+      assert.equal(body.thresholdLeftOut, 1);
+      assert.deepEqual(server.adapter.sampleSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
+    } finally {
+      await server.close();
+    }
   });
 });

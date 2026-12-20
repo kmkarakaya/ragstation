@@ -433,6 +433,23 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       return { must: [{ key: "metadata.sourcePath", match: { any: [...input.sourcePaths] } }] };
     },
 
+    async sampleSourcePaths(input) {
+      const name = input.collectionName;
+      // Payload only, no vectors, and at most `limit` points: what the collection gives first.
+      const { points } = await qdrantCall(
+        name,
+        () => client.scroll(qdrantCollectionName(name), {
+          limit: input.limit,
+          with_payload: ["metadata.sourcePath"],
+          with_vector: false,
+        }),
+        { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Qdrant stored paths of ${name}`, abortSignal: input.signal },
+      );
+      return points
+        .map((point) => readMetadata(point.payload).sourcePath)
+        .filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+    },
+
     async deleteSourceChunks(input) {
       const name = input.collectionName;
       const collection = qdrantCollectionName(name);

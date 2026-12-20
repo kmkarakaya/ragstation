@@ -34,6 +34,7 @@ import {
 import { classifyProviderError } from "./providers/openaiCompatible.js";
 import { QueueTimeoutError, Semaphore } from "./http/semaphore.js";
 import { abortError } from "./embeddings/scheduler.js";
+import { filesStoredUnderAnotherRoot, type SearchFile, type SearchFileScope } from "./documents/searchFiles.js";
 import { publicSourcePath } from "./paths.js";
 import { BUILTIN_SYSTEM_PROMPT, NO_ANSWER_SIGNAL } from "./systemPrompts.js";
 import type { RequestContext } from "./http/requestContext.js";
@@ -391,6 +392,7 @@ export type RagQueryErrorCode =
   | "EMBEDDING_PROVIDER_UNREACHABLE"
   | "EMBEDDING_PROVIDER_ERROR"
   | "EMBEDDING_DIMENSION_MISMATCH"
+  | "SEARCH_FILES_ROOT_MISMATCH"
   | "CLIENT_CLOSED_REQUEST";
 
 /**
@@ -1001,6 +1003,49 @@ function timeoutError(label: string, timeoutMs: number): Error {
   return new Error(`${label} timed out after ${timeoutMs}ms.`);
 }
 
+/** The stored paths of a search limited to documents, in the order the request named them. */
+function sourcePathsOf(scope: SearchFileScope): string[] {
+  return scope.documents.map((file) => file.sourcePath);
+}
+
+/** How many of the documents the other-root answer names; `details.documents` carries the count of all of them. */
+const MAX_ROOT_MISMATCH_DOCUMENTS = 20;
+
+/**
+ * The named documents whose chunks this collection's index stores under another root, and so an empty search of
+ * them means "re-index" and not "there is nothing here". A check that cannot run (the read of stored paths fails)
+ * answers nothing: the request then keeps the answer it would have had, never a failure of the check.
+ */
+async function documentsStoredUnderAnotherRoot(
+  adapter: VectorStoreAdapter,
+  input: { collectionName: string; scope: SearchFileScope; abortSignal?: AbortSignal; requestId?: string },
+): Promise<SearchFile[]> {
+  try {
+    return await filesStoredUnderAnotherRoot({
+      adapter,
+      collectionName: input.collectionName,
+      scope: input.scope,
+      signal: input.abortSignal,
+    });
+  } catch (error) {
+    if (input.abortSignal?.aborted) throw error;
+    logStep(`stored-path check failed; collection=${input.collectionName}; reqId=${input.requestId || "-"}; error=${errorMessage(error)}`);
+    return [];
+  }
+}
+
+/** The answer of a search that found no chunk of documents the collection's index stores under another root. */
+function rootMismatchError(documents: readonly SearchFile[]): RagQueryError {
+  const named = documents.slice(0, MAX_ROOT_MISMATCH_DOCUMENTS).map((file) => file.name);
+  const list = named.map((name) => JSON.stringify(name)).join(", ");
+  return new RagQueryError(
+    "SEARCH_FILES_ROOT_MISMATCH",
+    `This collection's index holds the chunks of ${list}${documents.length > named.length ? " and others" : ""} under the paths of the root they were indexed in, which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.`,
+    409,
+    { documents: documents.length, files: named },
+  );
+}
+
 export async function retrieveSources(
   question: string,
   options: {
@@ -1043,12 +1088,13 @@ export async function retrieveSources(
     /** The vector store adapter (collection operations, chunk loads, the search store); defaults to the Chroma one. */
     vectorStoreAdapter?: VectorStoreAdapter;
     /**
-     * The stored `sourcePath` values this search reads, as the API's `files` names them (the caller has already
-     * checked they are documents of the collection). Absent: the whole collection. The limit is built by the vector
-     * store adapter and applied inside the database, before the top-k, so the k passages are the k closest of these
-     * files alone; an empty list is refused by the adapter (a request that names no file is answered earlier).
+     * The documents this search reads, as the API's `files` names them (the caller has already checked they are
+     * documents of the collection): each one's stored `sourcePath` and the name of the collection. Absent: the
+     * whole collection. The limit is built by the vector store adapter and applied inside the database, before the
+     * top-k, so the k passages are the k closest of these files alone; an empty list is refused by the adapter (a
+     * request that names no file is answered earlier).
      */
-    sourcePaths?: readonly string[];
+    sourceFiles?: SearchFileScope;
   },
 ): Promise<RetrievalResult & { timings: RetrievalTimings }> {
   const runtimeConfig = options.runtimeConfig;
@@ -1137,8 +1183,9 @@ export async function retrieveSources(
 
     // A search within given documents: the adapter builds its database's own filter, the store hands it to the
     // database, and the database keeps only those files' rows before it takes the closest ones.
-    const sourcePathFilter = options.sourcePaths
-      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: options.sourcePaths })
+    const scopedSourcePaths = options.sourceFiles ? sourcePathsOf(options.sourceFiles) : undefined;
+    const sourcePathFilter = scopedSourcePaths
+      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths })
       : undefined;
 
     reportStage({ stage: "searching" });
@@ -1169,6 +1216,20 @@ export async function retrieveSources(
       // error the adapter raises for it — no message is read here; the central handler answers it 503
       // MODEL_BACKPRESSURE through `vectorStoreErrorToRagQueryError`), a rate limit, a rejected key.
       throw error;
+    }
+
+    // A search within given documents that found no chunk at all: the collection may hold none of them, or the
+    // index may hold them under the paths of the root it was built in, which this server does not have. The second
+    // is answered with the fix instead of an empty result; the read of stored paths happens here and only here, so
+    // a search that finds chunks never pays for it.
+    if (options.sourceFiles && docsWithScores.length === 0) {
+      const stale = await documentsStoredUnderAnotherRoot(adapter, {
+        collectionName: options.collectionName,
+        scope: options.sourceFiles,
+        abortSignal: options.abortSignal,
+        requestId: options.context?.requestId,
+      });
+      if (stale.length > 0) throw rootMismatchError(stale);
     }
 
     const toSource = (doc: Document, distanceScore: number | undefined, keywordRank?: number): RagSource => chunkToSource(doc, options.runtimeConfig, distanceScore, keywordRank);
@@ -1206,7 +1267,7 @@ export async function retrieveSources(
           // The same number of candidates the vector search fetched.
           limit: overFetchCount(rerankCount),
           // The same files the vector search was limited to (the keyword rows carry the same stored sourcePath).
-          sourcePaths: options.sourcePaths,
+          sourcePaths: scopedSourcePaths,
           fetchByIds: async (ids) => {
             const known: Document[] = [];
             const missing: string[] = [];
@@ -1398,8 +1459,8 @@ export async function answerQuestion(question: string, options: {
   collectionName: string;
   runtimeConfig: ResolvedConfig;
   retrievalK?: number;
-  /** See retrieveSources: the stored `sourcePath` values the answer is grounded in; absent = the whole collection. */
-  sourcePaths?: readonly string[];
+  /** See retrieveSources: the documents the answer is grounded in; absent = the whole collection. */
+  sourceFiles?: SearchFileScope;
   embeddingProvider: EmbeddingProvider;
   embeddingModel: string;
   embeddingTarget?: EmbeddingTarget;
@@ -1485,7 +1546,7 @@ export async function answerQuestion(question: string, options: {
       collectionName: options.collectionName,
       collectionId: options.collectionId,
       k,
-      sourcePaths: options.sourcePaths,
+      sourceFiles: options.sourceFiles,
       runtimeConfig,
       embeddingProvider: settings.embeddingProvider,
       embeddingModel: settings.embeddingModel,

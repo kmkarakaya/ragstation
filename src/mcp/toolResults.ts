@@ -62,7 +62,7 @@ export type McpSearchResult = {
   collectionDisplayName: string;
   k: number;
   /** The files the call named, in the order it named them; absent when the whole collection was searched. */
-  files?: string[];
+  files?: readonly string[];
   passages: McpPassage[];
   /** Lower-ranked passages left out to keep the result small (MAX_RESULT_TEXT_CHARS), only when there were any. */
   omittedPassages?: number;
@@ -266,7 +266,7 @@ export function searchResultForModel(input: {
   result: RetrievalResult;
   runtimeConfig: Pick<ResolvedConfig, "uploadsDir" | "projectRoot" | "sourceFoldersDir">;
   /** The files the call named (the collection's document-list names); absent = the whole collection was searched. */
-  files?: string[];
+  files?: readonly string[];
   maxTextChars?: number;
 }): McpSearchResult {
   const { result } = input;
@@ -556,6 +556,8 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   // A search that named documents: the model can act on this one, so the sentence says what to do next.
   SEARCH_FILES_NOT_FOUND: `One of the files you named is not a document of this collection, so nothing was searched. Call ${MCP_TOOL_NAMES.documents} to read the names the collection holds and search again with one of them.`,
   SEARCH_FILES_TOO_MANY: "You named more files than one search may read. Search again with fewer, or search the whole collection by leaving the files out.",
+  // Not something the model can work around: the index itself carries the paths of the machine it was built on.
+  SEARCH_FILES_ROOT_MISMATCH: "This collection's index holds those files under the paths of the machine it was indexed on, so a search here cannot find them. Its owner must re-index the collection, which writes those paths again.",
 };
 
 /** What a tool is called in the error sentences: the fallback names it as failing, and its own sentences answer the codes it shares with the search. */

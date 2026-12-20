@@ -491,6 +491,19 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return { sourcePath: { in: [...input.sourcePaths] } };
     },
 
+    async sampleSourcePaths(input) {
+      const name = input.collectionName;
+      const { rows } = await pgCall(
+        name,
+        () => pool.query<{ source_path: string | null }>(
+          `SELECT metadata ->> 'sourcePath' AS source_path FROM ${pgvectorTableName(name)} LIMIT $1`,
+          [input.limit],
+        ),
+        { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `pgvector stored paths of ${name}`, abortSignal: input.signal },
+      );
+      return rows.map((row) => row.source_path).filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+    },
+
     async deleteSourceChunks(input) {
       const name = input.collectionName;
       const table = pgvectorTableName(name);

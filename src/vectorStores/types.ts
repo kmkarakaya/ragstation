@@ -239,6 +239,23 @@ export type VectorStoreAdapter = {
    */
   sourcePathFilter(input: { collectionName: string; sourcePaths: readonly string[] }): Promise<SourcePathFilter>;
   /**
+   * Up to `limit` of the collection's stored `sourcePath` values, in the order the database returns them: the
+   * chunks it happens to give first, not the closest ones and not any particular file's. An empty collection gives
+   * an empty list; a collection that does not exist is the typed not-found error, as everywhere else here.
+   *
+   * One caller needs it, and only when a search has already come back empty: a search limited to files that found
+   * no chunk reads a few stored paths to tell "this index was built under another root, so its chunks carry paths
+   * this server does not have" from "there is nothing here" (see `assertSearchFilesIndexed` in
+   * src/documents/searchFiles.ts). A read of at most `limit` metadata values on that one path, so a search that
+   * finds chunks never pays for it.
+   */
+  sampleSourcePaths(input: {
+    collectionName: string;
+    limit: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<string[]>;
+  /**
    * Removes every chunk of one source file (chunks carry the file's path in metadata.sourcePath). Returns how many
    * chunks and loaded documents were removed.
    */

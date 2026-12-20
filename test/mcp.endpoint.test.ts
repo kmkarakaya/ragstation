@@ -1332,13 +1332,13 @@ describe("the MCP endpoint", () => {
       }, bearer);
       assert.equal(searched.message.result.isError, undefined);
       assert.deepEqual(searched.message.result.structuredContent.files, ["policies/leave.md", "ÇALIŞAN RAPORU 2026.MD"]);
-      assert.deepEqual(searches.at(-1)!.options.sourcePaths, [
+      assert.deepEqual(searches.at(-1)!.options.sourceFiles?.documents.map((document) => document.sourcePath), [
         path.join(folder, "policies", "leave.md"),
         path.join(folder, "çalışan raporu 2026.md"),
       ], "the stored path of each named document");
       // A call that names nothing searches the whole collection, as before.
       await legacy("tools/call", { name: SEARCH, arguments: { question: "q" } }, bearer);
-      assert.equal(searches.at(-1)!.options.sourcePaths, undefined);
+      assert.equal(searches.at(-1)!.options.sourceFiles, undefined);
 
       // A name the collection does not hold: the call fails before it searches, and says what to do next.
       searches.length = 0;
@@ -1374,6 +1374,35 @@ describe("the MCP endpoint", () => {
       assert.equal(tooMany.message.result.isError, true);
       assert.match(tooMany.message.result.content[0].text as string, /^SEARCH_FILES_TOO_MANY:/);
       assert.equal(searches.length, 0, "nothing was searched");
+    } finally {
+      await made.cleanup();
+    }
+  });
+
+  it("answers the re-index error of a search whose documents are stored under another root", async () => {
+    // The check itself is the search's (test/rag.sourceFiles.test.ts); what is checked here is the tool's answer:
+    // its own sentence, and no server path in it.
+    const made = await makeTestRuntimeConfig();
+    try {
+      const { registry: reg } = await start(made.runtimeConfig);
+      const { own, bearer } = await seed(reg);
+      mkdirSync(path.join(made.runtimeConfig.uploadsDir, own.id), { recursive: true });
+      writeFileSync(path.join(made.runtimeConfig.uploadsDir, own.id, "handbook.pdf"), "a");
+      retrieveOverride = async () => {
+        throw new RagQueryError(
+          "SEARCH_FILES_ROOT_MISMATCH",
+          `This collection's index holds the chunks of "handbook.pdf" under the paths of the root they were indexed in (/app/data/collections/${own.id}/handbook.pdf), which this server does not have. Re-index the collection.`,
+          409,
+          { documents: 1, files: ["handbook.pdf"] },
+        );
+      };
+      const call = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", files: ["handbook.pdf"] } }, bearer);
+      assert.equal(call.message.result.isError, true);
+      const text = call.message.result.content[0].text as string;
+      assert.match(text, /^SEARCH_FILES_ROOT_MISMATCH:/);
+      assert.match(text, /re-index the collection/i);
+      assert.equal(text.includes("/app/data"), false, "no server path reaches the model");
+      assert.equal(text.includes(own.activePhysicalCollection!), false);
     } finally {
       await made.cleanup();
     }

@@ -54,6 +54,7 @@ export function createSwitchingVectorStoreAdapter(input: {
     distancesByIds: (distancesInput) => storeOf(distancesInput.collectionName).distancesByIds(distancesInput),
     chunksByIndexes: (chunksInput) => storeOf(chunksInput.collectionName).chunksByIndexes(chunksInput),
     sourcePathFilter: (filterInput) => storeOf(filterInput.collectionName).sourcePathFilter(filterInput),
+    sampleSourcePaths: (sampleInput) => storeOf(sampleInput.collectionName).sampleSourcePaths(sampleInput),
     deleteSourceChunks: (deleteInput) => storeOf(deleteInput.collectionName).deleteSourceChunks(deleteInput),
     openIndexReader: (collectionName) => storeOf(collectionName).openIndexReader(collectionName),
     vectorStore: (collectionName, embeddings) => storeOf(collectionName).vectorStore(collectionName, embeddings),

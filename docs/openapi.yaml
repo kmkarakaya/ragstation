@@ -3070,6 +3070,7 @@ components:
             - DOCUMENT_NOT_FOUND
             - SEARCH_FILES_TOO_MANY
             - SEARCH_FILES_NOT_FOUND
+            - SEARCH_FILES_ROOT_MISMATCH
             - PASSAGE_NOT_FOUND
             - EMBEDDING_SERVICE_NOT_FOUND
             - EMBEDDING_SERVICE_IN_USE
@@ -4346,9 +4347,12 @@ components:
         "hr/policies/leave.pdf"). At most the setting `maxSearchFiles` (Apps & websites; default 20, at most 200):
         more is 400 SEARCH_FILES_TOO_MANY. A name that is not a document of the collection is 400
         SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
-        suggestions. The limit is applied inside the vector database before the top-k (and in the keyword index of
-        hybrid search), so `k`, the distance threshold, the neighbouring passages, the reranker and hybrid search
-        behave as they do over the whole collection.
+        suggestions. When the search finds no chunk of the named documents because the collection's index stores
+        them under the paths of the root it was indexed in (an index copied from another machine or root), the
+        request is 409 SEARCH_FILES_ROOT_MISMATCH, whose message says a re-index writes those paths again. The
+        limit is applied inside the vector database before the top-k (and in the keyword index of hybrid search),
+        so `k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do
+        over the whole collection.
       items:
         type: string
         minLength: 1

@@ -197,7 +197,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         collection,
         embedding,
         k: parsed.data.k,
-        sourcePaths: searched?.sourcePaths,
+        sourceFiles: searched,
         runtimeConfig,
         context,
         abortSignal,
@@ -281,7 +281,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       res.locals.auditDetails = audit;
       const result = await answer(parsed.data.question, {
         collectionId: collection.id,
-        sourcePaths: searched?.sourcePaths,
+        sourceFiles: searched,
         collectionName: collection.activePhysicalCollection!,
         retrievalK: collection.retrievalK,
         runtimeConfig,

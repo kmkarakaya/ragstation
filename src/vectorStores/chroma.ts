@@ -482,6 +482,28 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       return { sourcePath: { $in: [...input.sourcePaths] } };
     },
 
+    async sampleSourcePaths(input) {
+      const timeoutMs = input.timeoutMs ?? runtimeConfig.readyTimeoutMs;
+      const collection = await chromaCall({
+        collectionName: input.collectionName,
+        promise: client.getCollection({ name: input.collectionName }),
+        timeoutMs,
+        label: `Chroma getCollection ${input.collectionName}`,
+        abortSignal: input.signal,
+      });
+      // A bounded read of stored paths, metadata only: what the collection gives first, at most `limit` of them.
+      const result = await chromaCall({
+        collectionName: input.collectionName,
+        promise: collection.get({ limit: input.limit, include: ["metadatas" as any] }),
+        timeoutMs,
+        label: `Chroma stored paths of ${input.collectionName}`,
+        abortSignal: input.signal,
+      });
+      return (result.metadatas ?? [])
+        .map((metadata) => (metadata as Record<string, unknown> | null)?.sourcePath)
+        .filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+    },
+
     async deleteSourceChunks(input) {
       const timeoutMs = input.timeoutMs ?? runtimeConfig.readyTimeoutMs;
       const collection = await chromaCall({

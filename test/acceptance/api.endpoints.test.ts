@@ -57,6 +57,9 @@ const readablePhysicalCollections = new Map<string, number>();
 const rerankPrepared: string[] = [];
 const retrieveCalls: Array<Record<string, unknown>> = [];
 const answerCalls: Array<Record<string, unknown>> = [];
+/** The stored paths one recorded search call read (`sourceFiles`), or undefined when it named no document. */
+const storedPathsOf = (call: Record<string, unknown> | undefined) =>
+  (call?.sourceFiles as { documents: Array<{ sourcePath: string }> } | undefined)?.documents.map((document) => document.sourcePath);
 const operationalLogs: OperationalLogEvent[] = [];
 let resolveReadableCollectionOverride: typeof actualResolveReadableCollection | undefined;
 let retrieveOverride: AppRagRetrieveHandler | undefined;
@@ -3601,7 +3604,7 @@ describe("v1 admin and rag api endpoints", () => {
       assert.equal(retrieved.status, 200);
       const retrievedBody = await retrieved.json() as any;
       assert.deepEqual(retrievedBody.files, ["contract.pdf", "hr/policies/leave.pdf", "ÇALIŞAN RAPORU 2026.MD"]);
-      assert.deepEqual(retrieveCalls.at(-1)?.sourcePaths, [
+      assert.deepEqual(storedPathsOf(retrieveCalls.at(-1)), [
         path.join(folder, "contract.pdf"),
         path.join(folder, "hr", "policies", "leave.pdf"),
         path.join(folder, "çalışan raporu 2026.md"),
@@ -3612,12 +3615,12 @@ describe("v1 admin and rag api endpoints", () => {
       const answered = await send("POST", `/v1/rag/collections/${id}/query`, { question: "q", files: ["contract.pdf"] });
       assert.equal(answered.status, 200);
       assert.deepEqual((await answered.json() as any).files, ["contract.pdf"]);
-      assert.deepEqual(answerCalls.at(-1)?.sourcePaths, [path.join(folder, "contract.pdf")]);
+      assert.deepEqual(storedPathsOf(answerCalls.at(-1)), [path.join(folder, "contract.pdf")]);
 
       // Without files: no filter and nothing echoed (the whole collection, as before).
       retrieveCalls.length = 0;
       const whole = await (await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q" })).json() as any;
-      assert.equal(retrieveCalls.at(-1)?.sourcePaths, undefined);
+      assert.equal(retrieveCalls.at(-1)?.sourceFiles, undefined);
       assert.equal("files" in whole, false);
 
       // A streamed search: the result event carries the files it searched.

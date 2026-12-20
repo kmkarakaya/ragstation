@@ -94,6 +94,7 @@ export function runVectorStoreConformance(
       };
       await assert.rejects(() => adapter.distancesByIds({ collectionName: name, queryVector: [0], ids: ["x"] }), notFound);
       await assert.rejects(() => adapter.chunksByIndexes({ collectionName: name, chunkIndexes: [0] }), notFound);
+      await assert.rejects(() => adapter.sampleSourcePaths({ collectionName: name, limit: 10 }), notFound);
       await assert.rejects(() => adapter.deleteSourceChunks({ collectionName: name, sourcePath: "/data/a.txt" }), notFound);
 
       const reader = adapter.openIndexReader(name);
@@ -140,6 +141,10 @@ export function runVectorStoreConformance(
         unreachable,
       );
       await assert.rejects(() => adapter.chunksByIndexes({ collectionName: collectionName("unreachable"), chunkIndexes: [0] }), unreachable);
+      await assert.rejects(
+        () => adapter.sampleSourcePaths({ collectionName: collectionName("unreachable"), limit: 10 }),
+        unreachable,
+      );
       await assert.rejects(
         () => adapter.deleteSourceChunks({ collectionName: collectionName("unreachable"), sourcePath: "/data/a.txt" }),
         unreachable,
@@ -434,6 +439,26 @@ export function runVectorStoreConformance(
         () => adapter.sourcePathFilter({ collectionName: collectionName("files-empty"), sourcePaths: [] }),
         /at least one file/,
       );
+    });
+
+    it("gives a bounded sample of the stored paths, and nothing from an empty collection", async () => {
+      // What the check of a search that found no chunk reads: the collection's own stored paths, at most `limit`.
+      const adapter = await makeAdapter();
+      const name = collectionName("sample-paths");
+      await adapter.createCollection({ name, distanceMetric: "l2" });
+      assert.deepEqual(await adapter.sampleSourcePaths({ collectionName: name, limit: 10 }), []);
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors([[1, 0], [0, 1]], [
+        new Document({ id: "sample-0", pageContent: "a", metadata: { sourcePath: "/data/a.txt", chunkIndex: 0 } }),
+        new Document({ id: "sample-1", pageContent: "b", metadata: { sourcePath: "/data/hr/b.txt", chunkIndex: 1 } }),
+      ], { ids: ["sample-0", "sample-1"] });
+
+      const all = await adapter.sampleSourcePaths({ collectionName: name, limit: 10 });
+      assert.deepEqual([...all].sort(), ["/data/a.txt", "/data/hr/b.txt"]);
+      const bounded = await adapter.sampleSourcePaths({ collectionName: name, limit: 1 });
+      assert.equal(bounded.length, 1);
+      assert.ok(all.includes(bounded[0]!), "the bounded read gives one of the collection's own paths");
+      await adapter.deleteCollection({ name });
     });
 
     it("reads stored texts and vectors with the index reader", async () => {

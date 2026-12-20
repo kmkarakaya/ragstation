@@ -12,6 +12,7 @@ import {
   type RetrievalResult,
   type StageListener,
 } from "../rag.js";
+import type { SearchFileScope } from "../documents/searchFiles.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import type { RagCollection } from "./types.js";
 
@@ -56,8 +57,8 @@ export async function searchCollection(
     embedding: EmbeddingTarget;
     /** How many passages the caller asked for; the collection's retrievalK when it did not say. */
     k?: number;
-    /** The stored `sourcePath` values this search reads (the caller resolved the request's `files`); absent = all. */
-    sourcePaths?: readonly string[];
+    /** The documents this search reads (the caller resolved the request's `files`); absent = all. */
+    sourceFiles?: SearchFileScope;
     runtimeConfig: ResolvedConfig;
     context: RequestContext;
     abortSignal?: AbortSignal;
@@ -79,7 +80,7 @@ export async function searchCollection(
     collectionId: collection.id,
     collectionName: collection.activePhysicalCollection!,
     k,
-    ...(input.sourcePaths ? { sourcePaths: input.sourcePaths } : {}),
+    ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
     runtimeConfig: input.runtimeConfig,
     embeddingProvider: embedding.provider,
     embeddingModel: embedding.model,

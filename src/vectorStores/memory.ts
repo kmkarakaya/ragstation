@@ -237,6 +237,17 @@ export function createMemoryVectorStoreAdapter(input: { unreachable?: boolean } 
       return { sourcePath: { $in: [...input.sourcePaths] } };
     },
 
+    async sampleSourcePaths(input) {
+      refuse();
+      const paths: string[] = [];
+      for (const chunk of collectionOf(input.collectionName).chunks.values()) {
+        if (paths.length >= input.limit) break;
+        const sourcePath = chunk.metadata.sourcePath;
+        if (typeof sourcePath === "string") paths.push(sourcePath);
+      }
+      return paths;
+    },
+
     async deleteSourceChunks(input) {
       const collection = collectionOf(input.collectionName);
       const documentIds = new Set<string>();

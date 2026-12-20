@@ -5,7 +5,8 @@ import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { Document } from "@langchain/core/documents";
 import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
-import { retrieveSources, type KeywordChunkFetcher } from "../src/rag.js";
+import { SOURCE_PATH_SAMPLE_LIMIT } from "../src/documents/searchFiles.js";
+import { RagQueryError, retrieveSources, type KeywordChunkFetcher } from "../src/rag.js";
 
 /** The three files of the keyword index, by the chunk id prefix the fake fetcher uses. */
 const SOURCE_PATHS: Record<string, string> = {
@@ -26,7 +27,13 @@ describe("a retrieval limited to given documents", () => {
       ...EMBEDDING,
       runtimeConfig: config,
       vectorStoreAdapter,
-      sourcePaths: ["/app/data/collections/c1/contract.pdf", "/app/data/collections/c1/hr/izin raporu 2026.pdf"],
+      sourceFiles: {
+        files: ["contract.pdf", "hr/izin raporu 2026.pdf"],
+        documents: [
+          { name: "contract.pdf", sourcePath: "/app/data/collections/c1/contract.pdf" },
+          { name: "hr/izin raporu 2026.pdf", sourcePath: "/app/data/collections/c1/hr/izin raporu 2026.pdf" },
+        ],
+      },
     });
 
     assert.deepEqual(vectorStoreAdapter.sourcePathFilterCalls, ["rag_default_c1"], "the filter came from the adapter");
@@ -59,7 +66,13 @@ describe("a retrieval limited to given documents", () => {
       hybrid: { weight: 5 },
       keywordIndex: index,
       fetchKeywordChunks,
-      sourcePaths: ["/app/data/collections/c1/a.txt", "/app/data/collections/c1/hr/izin raporu.txt"],
+      sourceFiles: {
+        files: ["a.txt", "hr/izin raporu.txt"],
+        documents: [
+          { name: "a.txt", sourcePath: SOURCE_PATHS.a! },
+          { name: "hr/izin raporu.txt", sourcePath: SOURCE_PATHS.c! },
+        ],
+      },
     });
     assert.deepEqual(result.sources.map((source) => source.documentId).sort(), ["a", "c"], "no chunk of the unnamed file");
     assert.equal(result.keyword?.applied, true);
@@ -77,5 +90,91 @@ describe("a retrieval limited to given documents", () => {
     });
     assert.deepEqual(vectorStoreAdapter.sourcePathFilterCalls, []);
     assert.equal(vectorStoreAdapter.searchCalls[0]!.filter, undefined);
+    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [], "no read of stored paths without a file limit");
+  });
+
+  // The three ways a search that named documents can come back with nothing.
+  const named = {
+    files: ["contract.pdf", "hr/izin raporu.pdf"],
+    documents: [
+      { name: "contract.pdf", sourcePath: "/srv/rag/data/collections/c1/contract.pdf" },
+      { name: "hr/izin raporu.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/izin raporu.pdf" },
+    ],
+  };
+
+  it("answers the re-index error when the named documents' chunks are stored under another root", async () => {
+    // The index was built under the Docker root and read from a checkout: the filter matches none of its chunks.
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 2,
+      search: [],
+      storedSourcePaths: [
+        "/app/data/collections/c1/contract.pdf",
+        "/app/data/collections/c1/hr/izin raporu.pdf",
+        "/app/data/collections/c1/other.txt",
+      ],
+    });
+    await assert.rejects(
+      () => retrieveSources("how many leave days?", {
+        collectionName: "rag_default_c1",
+        ...EMBEDDING,
+        runtimeConfig: config,
+        vectorStoreAdapter,
+        sourceFiles: named,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RagQueryError);
+        assert.equal(error.code, "SEARCH_FILES_ROOT_MISMATCH");
+        assert.equal(error.statusCode, 409);
+        assert.deepEqual(error.details, { documents: 2, files: ["contract.pdf", "hr/izin raporu.pdf"] });
+        // The message names the fix and carries no server path.
+        assert.match(error.message, /re-index/i);
+        assert.equal(error.message.includes("/app/data"), false);
+        return true;
+      },
+    );
+    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }]);
+  });
+
+  it("answers the search as before when the chunks are under this server's root", async () => {
+    // Valid names, chunks stored under the current root, and none of them within the threshold: nothing to say.
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 2,
+      search: [],
+      storedSourcePaths: named.documents.map((document) => document.sourcePath),
+    });
+    const result = await retrieveSources("an unrelated question", {
+      collectionName: "rag_default_c1",
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter,
+      sourceFiles: named,
+    });
+    assert.deepEqual(result.sources, []);
+    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }],
+      "the check ran, and found the chunks of this server");
+  });
+
+  it("leaves a search whose chunks are all above the distance threshold alone", async () => {
+    // The chunks came back (so the filter matched) and the threshold left them out: today's answer, no read.
+    const chunk = new Document({
+      id: "a:0",
+      pageContent: "a passage",
+      metadata: { documentId: "a", chunkIndex: 0, sourcePath: named.documents[0]!.sourcePath },
+    });
+    const vectorStoreAdapter = fakeVectorStoreAdapter({
+      count: 1,
+      search: [[chunk, 2.5]],
+      storedSourcePaths: ["/app/data/collections/c1/contract.pdf"],
+    });
+    const result = await retrieveSources("an unrelated question", {
+      collectionName: "rag_default_c1",
+      ...EMBEDDING,
+      runtimeConfig: { ...config, retrievalDistanceThreshold: 1.2 },
+      vectorStoreAdapter,
+      sourceFiles: named,
+    });
+    assert.deepEqual(result.sources, [], "the threshold still decides");
+    assert.equal(result.thresholdLeftOut, 1);
+    assert.deepEqual(vectorStoreAdapter.sampleSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
   });
 });

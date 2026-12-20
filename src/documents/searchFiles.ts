@@ -3,6 +3,7 @@ import type { ResolvedConfig } from "../config.js";
 import { HttpError } from "../http/errors.js";
 import { normalizeForKeywords } from "../keywordIndex/normalize.js";
 import type { RagCollection } from "../collections/types.js";
+import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { listCollectionFiles, resolveCollectionSource } from "./collectionFiles.js";
 
 /**
@@ -116,15 +117,15 @@ export function fileNameMatcher(listed: readonly string[]): (requested: string) 
  * every unknown name with up to `MAX_FILE_SUGGESTIONS` similar names of the collection, and the message points to
  * the document list when nothing is close.
  *
- * The returned `sourcePaths` are in the order the request gave them, with repeats left out. A document the
- * collection holds but has never indexed (an unsupported file type, or a change not indexed yet) is a document of
- * the collection: it is accepted and simply has no chunks to return.
+ * The returned documents are in the order the request gave them, with repeats left out. A document the collection
+ * holds but has never indexed (an unsupported file type, or a change not indexed yet) is a document of the
+ * collection: it is accepted and simply has no chunks to return.
  */
 export async function resolveSearchFiles(input: {
   runtimeConfig: ResolvedConfig;
   collection: Pick<RagCollection, "id" | "sourceFolder">;
   files: readonly string[];
-}): Promise<{ files: string[]; sourcePaths: string[] }> {
+}): Promise<SearchFileScope> {
   const { runtimeConfig, collection } = input;
   const files = input.files.map((name) => name.normalize("NFC").trim()).filter((name) => name !== "");
   if (files.length === 0) {
@@ -142,7 +143,7 @@ export async function resolveSearchFiles(input: {
   const names = listed.map((file) => file.name);
   const matchName = fileNameMatcher(names);
 
-  const sourcePaths: string[] = [];
+  const documents: SearchFile[] = [];
   const unknown: string[] = [];
   const seen = new Set<string>();
   for (const name of files) {
@@ -153,7 +154,7 @@ export async function resolveSearchFiles(input: {
     }
     if (seen.has(listedName)) continue;
     seen.add(listedName);
-    sourcePaths.push(path.join(source.folder, listedName));
+    documents.push({ name: listedName, sourcePath: path.join(source.folder, listedName) });
   }
 
   if (unknown.length > 0) {
@@ -169,5 +170,75 @@ export async function resolveSearchFiles(input: {
     throw new HttpError(400, "SEARCH_FILES_NOT_FOUND", message, { files: suggestions });
   }
 
-  return { files, sourcePaths };
+  return { documents, files };
+}
+
+/**
+ * How many stored paths the other-root check reads (`VectorStoreAdapter.sampleSourcePaths`). A bounded read of
+ * metadata values on a search that already found nothing; a large index whose named document's chunks are past
+ * this many is not recognised, and the request keeps the answer it would have had.
+ */
+export const SOURCE_PATH_SAMPLE_LIMIT = 500;
+
+/** One document a search reads: the collection's own name for it and the path its chunks carry. */
+export type SearchFile = { name: string; sourcePath: string };
+
+/**
+ * The documents a search is limited to: what the client named and what the index stores. `files` is what the
+ * request gave (its order and its repeats, what the answer echoes and the audit row keeps); `documents` are the
+ * documents behind it, without repeats, each with the stored path its chunks carry.
+ */
+export type SearchFileScope = {
+  documents: SearchFile[];
+  files: readonly string[];
+};
+
+/**
+ * A path split into the parts to compare: both separators (a path stored on one machine and read on another
+ * carries the other one's) and lower case (the file system of the machine that indexed it may not mind the case).
+ */
+function pathSegments(value: string): string[] {
+  return value.split(/[/\\]/u).filter((segment) => segment !== "").map((segment) => segment.toLowerCase());
+}
+
+/**
+ * True when `stored` is a chunk of `file` written under **another root**: it ends with the document's own name
+ * (so it is that document, and no other document of one collection has that name), and it is not the path this
+ * server builds for it — the index was built elsewhere (an index copied from another machine or root, or chunks
+ * an incremental re-index copied from such a build), so no filter on this server's path can find those chunks.
+ */
+export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolean {
+  const tail = pathSegments(file.name);
+  const segments = pathSegments(stored);
+  if (tail.length === 0 || segments.length < tail.length) return false;
+  for (let index = 0; index < tail.length; index += 1) {
+    if (tail[index] !== segments[segments.length - tail.length + index]) return false;
+  }
+  return stored !== file.sourcePath;
+}
+
+/**
+ * What a search limited to documents reads when it found no chunk at all: the documents whose chunks the index
+ * stores under another root (`storedUnderAnotherRoot`), so the caller can say so instead of answering nothing.
+ *
+ * It reads at most `limit` stored paths of the collection (one adapter call, only on this path: a search that
+ * finds chunks never comes here) and answers the documents of `scope` whose chunks it finds among them. A document
+ * whose chunks are past that many is not recognised and stays out of the answer.
+ */
+export async function filesStoredUnderAnotherRoot(input: {
+  adapter: VectorStoreAdapter;
+  collectionName: string;
+  scope: SearchFileScope;
+  limit?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<SearchFile[]> {
+  const stored = await input.adapter.sampleSourcePaths({
+    collectionName: input.collectionName,
+    limit: input.limit ?? SOURCE_PATH_SAMPLE_LIMIT,
+    timeoutMs: input.timeoutMs,
+    signal: input.signal,
+  });
+  if (stored.length === 0) return [];
+  return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));
 }

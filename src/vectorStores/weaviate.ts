@@ -474,6 +474,21 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return filter;
     },
 
+    async sampleSourcePaths(input) {
+      const name = input.collectionName;
+      return weaviateCall(name, async () => {
+        const handle = await collectionOf(name);
+        // The `sourcePath` property only, and at most `limit` objects: what the collection gives first.
+        const { objects } = await handle.query.fetchObjects({
+          limit: input.limit,
+          returnProperties: ["sourcePath"],
+        });
+        return objects
+          .map((object) => readMetadata(object.properties).sourcePath)
+          .filter((sourcePath): sourcePath is string => typeof sourcePath === "string");
+      }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Weaviate stored paths of ${name}`, abortSignal: input.signal });
+    },
+
     async deleteSourceChunks(input) {
       const name = input.collectionName;
       return weaviateCall(name, async () => {

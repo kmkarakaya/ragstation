@@ -4,7 +4,15 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { ResolvedConfig } from "../src/config.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
-import { MAX_FILE_SUGGESTIONS, fileNameMatcher, resolveSearchFiles, suggestFileNames } from "../src/documents/searchFiles.js";
+import {
+  MAX_FILE_SUGGESTIONS,
+  SOURCE_PATH_SAMPLE_LIMIT,
+  fileNameMatcher,
+  filesStoredUnderAnotherRoot,
+  resolveSearchFiles,
+  storedUnderAnotherRoot,
+  suggestFileNames,
+} from "../src/documents/searchFiles.js";
 import { HttpError } from "../src/http/errors.js";
 
 // The names a request gives, turned into the paths the chunks store, and the suggestions an unknown name gets.
@@ -48,6 +56,53 @@ describe("suggestFileNames", () => {
   });
 });
 
+describe("filesStoredUnderAnotherRoot", () => {
+  // A collection whose index was built under another root (an index copied from a Docker build, or chunks an
+  // incremental re-index copied from such a build) keeps those paths, and a search of this server cannot match them.
+  const file = { name: "hr/policies/leave.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/policies/leave.pdf" };
+
+  it("recognises a stored path of the same document under another root, on either machine's separators", () => {
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/policies/leave.pdf", file), true);
+    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/hr/policies/leave.pdf", file), true, "another root spelled the other way");
+    assert.equal(storedUnderAnotherRoot("/var/rag/data/collections/c1/hr/policies/leave.pdf", file), true);
+  });
+
+  it("does not call this server's own path, or another document, another root", () => {
+    assert.equal(storedUnderAnotherRoot(file.sourcePath, file), false, "the path this server builds is not another root");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/policies/contract.pdf", file), false, "another document of the same collection");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/policies/leave.pdf", file), false, "a name of a different length is not this document");
+    assert.equal(storedUnderAnotherRoot("/app/hr/policies/leave.pdf.txt", file), false);
+  });
+
+  it("answers the documents of the scope whose chunks are stored under another root, from the adapter's read", async () => {
+    const scope = {
+      files: ["contract.pdf", "hr/policies/leave.pdf"],
+      documents: [
+        { name: "contract.pdf", sourcePath: "/srv/rag/data/collections/c1/contract.pdf" },
+        file,
+      ],
+    };
+    const reads: Array<{ collectionName: string; limit: number }> = [];
+    const adapter = {
+      async sampleSourcePaths(input: { collectionName: string; limit: number }) {
+        reads.push({ collectionName: input.collectionName, limit: input.limit });
+        // What the collection holds: one chunk of each named document, stored under the Docker root.
+        return ["/app/data/collections/c1/contract.pdf", "/app/data/collections/c1/hr/policies/leave.pdf"];
+      },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+
+    const stale = await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope });
+    assert.deepEqual(stale, scope.documents, "both documents are stored under another root");
+    assert.deepEqual(reads, [{ collectionName: "rag_default_c1", limit: SOURCE_PATH_SAMPLE_LIMIT }], "one bounded read of stored paths");
+
+    // The same collection with its own paths: nothing to answer, and no read at all when it holds no chunk.
+    const own = { ...adapter, async sampleSourcePaths() { return scope.documents.map((document) => document.sourcePath); } };
+    assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter: own, collectionName: "rag_default_c1", scope }), []);
+    const empty = { ...adapter, async sampleSourcePaths() { return []; } };
+    assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter: empty, collectionName: "rag_default_c1", scope }), []);
+  });
+});
+
 describe("fileNameMatcher", () => {
   // The two names of one folder can only be written on a case-sensitive file system (Windows and macOS refuse the
   // second), so the collision itself is checked here, on the list of names, and not through the folder scan.
@@ -75,6 +130,9 @@ describe("fileNameMatcher", () => {
     assert.equal(match("no-such-file.txt"), undefined);
   });
 });
+
+/** The stored path of each document the resolution answered, in the order it answered them. */
+const storedPathsOf = (scope: { documents: Array<{ sourcePath: string }> }) => scope.documents.map((document) => document.sourcePath);
 
 describe("resolveSearchFiles", () => {
   // A temp project root, so no test writes into the repository's data/ folder.
@@ -105,7 +163,7 @@ describe("resolveSearchFiles", () => {
       files: ["contract.pdf", "welcome.txt"],
     });
     assert.deepEqual(resolved.files, ["contract.pdf", "welcome.txt"]);
-    assert.deepEqual(resolved.sourcePaths, [
+    assert.deepEqual(storedPathsOf(resolved), [
       path.join(runtimeConfig.uploadsDir, "col-upload", "contract.pdf"),
       path.join(runtimeConfig.uploadsDir, "col-upload", "welcome.txt"),
     ]);
@@ -118,21 +176,21 @@ describe("resolveSearchFiles", () => {
       collection: { id: "col-sub", sourceFolder: null },
       files: ["hr/policies/leave.pdf"],
     });
-    assert.deepEqual(resolved.sourcePaths, [path.join(runtimeConfig.uploadsDir, "col-sub", "hr", "policies", "leave.pdf")]);
+    assert.deepEqual(storedPathsOf(resolved), [path.join(runtimeConfig.uploadsDir, "col-sub", "hr", "policies", "leave.pdf")]);
     // A backslash separator and spaces work as well; the stored name keeps the folder's own spelling.
     const other = await resolveSearchFiles({
       runtimeConfig,
       collection: { id: "col-sub", sourceFolder: null },
       files: ["hr/notice.md"],
     });
-    assert.deepEqual(other.sourcePaths, [path.join(runtimeConfig.uploadsDir, "col-sub", "hr", "notice.md")]);
+    assert.deepEqual(storedPathsOf(other), [path.join(runtimeConfig.uploadsDir, "col-sub", "hr", "notice.md")]);
   });
 
   it("maps Turkish letters and letter case to the name on disk", async () => {
     await documents("col-tr", { "çalışan raporu 2026.md": "a" });
     for (const name of ["çalışan raporu 2026.md", "ÇALIŞAN RAPORU 2026.MD", "calisan raporu 2026.md"]) {
       const resolved = await resolveSearchFiles({ runtimeConfig, collection: { id: "col-tr", sourceFolder: null }, files: [name] });
-      assert.deepEqual(resolved.sourcePaths, [path.join(runtimeConfig.uploadsDir, "col-tr", "çalışan raporu 2026.md")], name);
+      assert.deepEqual(storedPathsOf(resolved), [path.join(runtimeConfig.uploadsDir, "col-tr", "çalışan raporu 2026.md")], name);
     }
   });
 
@@ -194,6 +252,6 @@ describe("resolveSearchFiles", () => {
       files: ["a.md", "a.md"],
     });
     assert.deepEqual(resolved.files, ["a.md", "a.md"]);
-    assert.equal(resolved.sourcePaths.length, 1);
+    assert.equal(resolved.documents.length, 1);
   });
 });
