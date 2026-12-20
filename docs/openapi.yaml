@@ -2653,6 +2653,25 @@ paths:
               enum: [started, succeeded, failed, rejected, skipped, cancelled]
           style: form
           explode: true
+        - name: channel
+          in: query
+          required: false
+          description: >-
+            Where the public request came from, read from the row's own details (nothing new is stored for it):
+            `mcp` a call of the MCP server at POST /v1/rag/mcp, however it ended — the tool call rows
+            (`details.transport: "mcp"`, `details.tool`) and the row the rate limiter writes for a request it turned
+            away there, which has no transport; `website` another public request that carried an `Origin`
+            (`details.origin`), a page in a browser; `app` another public request with no origin, a backend, a script,
+            curl. A row that is not a public request (the panel's own calls, the index jobs, the sign-ins) has no
+            channel and matches none of the three. Repeat the parameter to match any selected channel; an unknown one
+            is 400 `INVALID_REQUEST_BODY`.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [mcp, website, app]
+          style: form
+          explode: true
         - name: answered
           in: query
           required: false
@@ -7144,8 +7163,9 @@ components:
           type: [object, "null"]
           additionalProperties: true
           description: >-
-            Safe JSON metadata for the operator. On a row of the MCP server (a tool call of POST /v1/rag/mcp)
-            details.transport is "mcp" and details.tool names the tool (ragstation_search, ragstation_read_around),
-            which is what tells the tools apart: their rows all carry operation "retrieve". The two listing tools
-            and the protocol's own requests write no row. A request the key's rate limit turned away is written by
-            the rate limiter with no transport and details.path "/v1/rag/mcp".
+            Safe JSON metadata for the operator. Every tool call of the MCP server (POST /v1/rag/mcp) writes one row
+            with details.transport "mcp" and details.tool naming the tool, so the tools can be told apart: the two
+            that search write operation "retrieve" and the two that list write "read". The protocol's own requests
+            (initialize, tools/list) write no row. A request the key's rate limit turned away is written by the rate
+            limiter with no transport and no tool and details.path "/v1/rag/mcp". The channel filter of this route
+            reads details.path and details.origin.

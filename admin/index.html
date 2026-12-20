@@ -661,6 +661,24 @@
                                 <div id="auditAnswerList" class="mt-3 max-h-72 space-y-2 overflow-auto pr-1"></div>
                             </div>
                         </div>
+                        <div class="relative min-w-0" id="auditChannelPicker">
+                            <div class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Channel</div>
+                            <button id="auditChannelToggle" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-xs transition-colors hover:bg-slate-50 focus:border-indigo-500 focus:outline-none">
+                                <span class="min-w-0 flex-1">
+                                    <span id="auditChannelSummary" class="block truncate text-sm font-semibold text-slate-800">All channels</span>
+                                    <span id="auditChannelDetail" class="mt-1 block truncate text-xs text-slate-500">Over MCP, from a website or from an app</span>
+                                </span>
+                                <svg class="h-4 w-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                            </button>
+                            <div id="auditChannelPanel" class="absolute left-0 top-full z-20 mt-2 hidden w-[min(92vw,22rem)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
+                                <div class="flex justify-end gap-2">
+                                    <button id="auditChannelAll" type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50">All</button>
+                                    <button id="auditChannelClear" type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50">Clear</button>
+                                </div>
+                                <p id="auditChannelMeta" class="mt-3 text-[11px] text-slate-500"></p>
+                                <div id="auditChannelList" class="mt-3 max-h-72 space-y-2 overflow-auto pr-1"></div>
+                            </div>
+                        </div>
                         <div class="flex flex-wrap gap-2 xl:justify-end">
                             <button id="auditClearFilters" type="button" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-600 shadow-xs transition-colors hover:bg-slate-50">
                                 Clear filters

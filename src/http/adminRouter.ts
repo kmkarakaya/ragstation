@@ -102,6 +102,7 @@ import { appVersion } from "../version.js";
 import { prepareRerankModel, rerankModelState } from "../reranking/builtinReranker.js";
 import { loadCollectionSystemPrompt, loadDefaultSystemPrompt, storedSystemPrompt } from "../systemPrompts.js";
 import { processStats } from "../observability/processStats.js";
+import { AUDIT_CHANNELS } from "../observability/auditChannels.js";
 import { emitOperationalLog, OPERATIONAL_LOG_STATUSES, type OperationalLogStatus } from "../observability/logger.js";
 import { isActiveJob, summarizeJobProgress, type IndexJobProgressSummary } from "../indexing/jobProgress.js";
 
@@ -371,6 +372,13 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid audit log answered filter. Use true or false.");
     }
 
+    const channels = normalizeStringList(query.channel);
+    const unknownChannel = channels.find((channel) => !(AUDIT_CHANNELS as readonly string[]).includes(channel));
+    if (unknownChannel !== undefined) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY",
+        `Invalid audit log channel: ${unknownChannel}. Use ${AUDIT_CHANNELS.join(", ")}.`);
+    }
+
     if (limit !== undefined && (!Number.isFinite(limit) || !Number.isInteger(limit) || limit <= 0)) {
       throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid audit log limit.");
     }
@@ -381,6 +389,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       // Another tenant's key id matches nothing: every audit query is scoped by the tenant.
       accessKeyId: accessKeyIds.length > 0 ? accessKeyIds : undefined,
       status: statuses.length > 0 ? statuses : undefined,
+      channel: channels.length > 0 ? channels : undefined,
       answered: answeredRaw.length === 1 ? answeredRaw[0] === "true" : undefined,
       cursor: cursor || undefined,
       limit,

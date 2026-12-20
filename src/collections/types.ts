@@ -3,6 +3,7 @@ import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
 import type { LocalModelStore } from "../localModels/types.js";
+import type { AuditChannel } from "../observability/auditChannels.js";
 import type { OperationalLogEvent, OperationalLogStatus } from "../observability/logger.js";
 
 export type RequestContext = {
@@ -527,6 +528,11 @@ export type AuditLogRecord = {
   accessKeyId?: string;
   /** The client's address: admin requests always; public ones only with the setting auditClientDetails. */
   clientIp?: string;
+  /**
+   * Where a public request came from, read from the row's own `details` on every answer and never stored; absent on
+   * a row that is not a public request. The `channel` filter of `ListAuditLogInput` selects on the same rule.
+   */
+  channel?: AuditChannel;
 };
 
 /** An access key that appears in the audit log (it may have been deleted since). */
@@ -543,6 +549,11 @@ export type ListAuditLogInput = {
   operation?: string[];
   accessKeyId?: string[];
   status?: string[];
+  /**
+   * Where the public request came from (`AuditChannel`: `mcp`, `website`, `app`), worked out from the row's own
+   * details; a row that is not a public request matches none of them.
+   */
+  channel?: string[];
   /** false: questions the documents could not answer (details.answered); true: answered ones. */
   answered?: boolean;
   limit?: number;

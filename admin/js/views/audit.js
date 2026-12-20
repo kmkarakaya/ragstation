@@ -80,6 +80,24 @@ export function normalizeAuditAnswerValues(values = []) {
     return normalizeAuditSelectionValues(values, AUDIT_ANSWERS);
 }
 
+/**
+ * Where a public request came from: AUDIT_CHANNELS on the server (src/observability/auditChannels.ts), which reads
+ * it out of the row's own details and answers each row with its `channel`. The panel keeps the three names to label
+ * them and to ask for them, and works out nothing itself: the rows of an assistant, of a website and of an app are
+ * told apart by what the server stored, and the filter asks the server for the rows of the channels selected.
+ */
+const AUDIT_CHANNELS = ["mcp", "website", "app"];
+const AUDIT_CHANNEL_LABELS = { mcp: "MCP", website: "Website", app: "App" };
+const AUDIT_CHANNEL_TONES = { mcp: "info", website: "active", app: "muted" };
+
+export function auditChannelOptions() {
+    return AUDIT_CHANNELS.map((value) => ({ value, label: AUDIT_CHANNEL_LABELS[value] }));
+}
+
+export function normalizeAuditChannelValues(values = []) {
+    return normalizeAuditSelectionValues(values, AUDIT_CHANNELS);
+}
+
 /** The access keys seen in this tenant's log (GET /v1/admin/audit-log/access-keys); deleted ones are marked. */
 export function auditAccessKeyOptions() {
     const options = state.auditAccessKeys.map((key) => {
@@ -171,6 +189,14 @@ export function getAuditAnswerFilterValues() {
     return normalizeAuditAnswerValues(state.auditLogAnswerFilter);
 }
 
+export function getAuditChannelFilterValues() {
+    return normalizeAuditChannelValues(state.auditLogChannelFilter);
+}
+
+export function setAuditChannelFilterValues(values) {
+    state.auditLogChannelFilter = normalizeAuditChannelValues(values);
+}
+
 export function setAuditAnswerFilterValues(values) {
     state.auditLogAnswerFilter = normalizeAuditAnswerValues(values);
 }
@@ -188,7 +214,8 @@ function hasAuditFilters() {
         || getAuditOperationFilterValues().length > 0
         || getAuditAccessKeyFilterValues().length > 0
         || getAuditStatusFilterValues().length > 0
-        || getAuditAnswerFilterValues().length > 0;
+        || getAuditAnswerFilterValues().length > 0
+        || getAuditChannelFilterValues().length > 0;
 }
 
 export function getAuditAccessKeySummaryText() {
@@ -230,6 +257,18 @@ export function getAuditAnswerDetailText() {
     const selectedCount = getAuditAnswerFilterValues().length;
     if (selectedCount === 0 || selectedCount === AUDIT_ANSWERS.length) return "Questions answered or not";
     return `${selectedCount} of ${AUDIT_ANSWERS.length} selected`;
+}
+
+export function getAuditChannelSummaryText() {
+    const selectedCount = getAuditChannelFilterValues().length;
+    if (selectedCount === 0 || selectedCount === AUDIT_CHANNELS.length) return "All channels";
+    return `${selectedCount} channel${selectedCount === 1 ? "" : "s"} selected`;
+}
+
+export function getAuditChannelDetailText() {
+    const selectedCount = getAuditChannelFilterValues().length;
+    if (selectedCount === 0 || selectedCount === AUDIT_CHANNELS.length) return "Over MCP, from a website or from an app";
+    return `${selectedCount} of ${AUDIT_CHANNELS.length} selected`;
 }
 
 export function getAuditCollectionSummaryText() {
@@ -453,6 +492,30 @@ export function renderAuditAnswerPickerList() {
     });
 }
 
+export function renderAuditChannelPickerList() {
+    if (!elements.auditChannelList) return;
+    clearNode(elements.auditChannelList);
+
+    const selectedValues = new Set(getAuditChannelFilterValues());
+    if (elements.auditChannelMeta) {
+        elements.auditChannelMeta.textContent = "Only the rows of a public request have a channel; the panel's own calls, the index jobs and the sign-ins are left out when one is selected.";
+    }
+
+    auditChannelOptions().forEach((option) => {
+        const row = createEl("label", "flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-xs transition-colors hover:bg-slate-50");
+        const checkbox = createEl("input", "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500");
+        checkbox.type = "checkbox";
+        checkbox.value = option.value;
+        checkbox.checked = selectedValues.has(option.value);
+        checkbox.dataset.auditChannel = option.value;
+        const content = createEl("div", "min-w-0 flex-1");
+        content.appendChild(createBadge(option.label, getStatusColor(AUDIT_CHANNEL_TONES[option.value])));
+        row.appendChild(checkbox);
+        row.appendChild(content);
+        elements.auditChannelList.appendChild(row);
+    });
+}
+
 export function renderAuditFilterControls() {
     if (elements.auditAccessKeySummary) {
         elements.auditAccessKeySummary.textContent = getAuditAccessKeySummaryText();
@@ -472,6 +535,12 @@ export function renderAuditFilterControls() {
     if (elements.auditAnswerDetail) {
         elements.auditAnswerDetail.textContent = getAuditAnswerDetailText();
     }
+    if (elements.auditChannelSummary) {
+        elements.auditChannelSummary.textContent = getAuditChannelSummaryText();
+    }
+    if (elements.auditChannelDetail) {
+        elements.auditChannelDetail.textContent = getAuditChannelDetailText();
+    }
     if (elements.auditCollectionSummary) {
         elements.auditCollectionSummary.textContent = getAuditCollectionSummaryText();
     }
@@ -490,6 +559,7 @@ export function renderAuditFilterControls() {
     renderAuditAccessKeyPickerList();
     renderAuditStatusPickerList();
     renderAuditAnswerPickerList();
+    renderAuditChannelPickerList();
     updateAuditLogControls();
 }
 
@@ -513,6 +583,7 @@ function auditPickerPairs() {
         [elements.auditAccessKeyPanel, elements.auditAccessKeyToggle],
         [elements.auditStatusPanel, elements.auditStatusToggle],
         [elements.auditAnswerPanel, elements.auditAnswerToggle],
+        [elements.auditChannelPanel, elements.auditChannelToggle],
     ];
 }
 
@@ -576,24 +647,28 @@ export function formatAuditSource(record) {
     const details = isRecord(record?.details) ? record.details : {};
     const origin = auditText(details.origin);
     const clientIp = auditText(record?.clientIp);
+    // Where the public request came from: the server reads it out of the row's details and answers it as `channel`.
+    const channel = AUDIT_CHANNEL_LABELS[record?.channel] ? record.channel : null;
     if (record?.accessKeyId) {
         return {
             title: auditText(details.accessKeyName) || record.accessKeyId,
             lines: [origin, clientIp].filter(Boolean),
+            channel,
         };
     }
     if (record?.userId) {
         // On public rows the name may come from the caller's x-user-id header: nobody checked it.
-        return { title: record.userId, lines: [clientIp].filter(Boolean), unverified: details.userFromHeader === true };
+        return { title: record.userId, lines: [clientIp].filter(Boolean), unverified: details.userFromHeader === true, channel };
     }
     if (record?.operation === "access_denied") {
         const fingerprint = auditText(details.keyFingerprint);
         return {
             title: "Unknown caller",
             lines: [fingerprint ? `key …${fingerprint}` : null, origin, clientIp].filter(Boolean),
+            channel,
         };
     }
-    return { title: null, lines: [] };
+    return { title: null, lines: [], channel };
 }
 
 function formatAuditDuration(ms) {
@@ -682,6 +757,8 @@ export function createAuditLogRow(record) {
     if (source.title) {
         const titleLine = createEl("div", "flex flex-wrap items-center gap-2");
         titleLine.appendChild(createEl("span", "break-all-words font-medium text-slate-700", source.title));
+        // Where the public request came from, next to the key: over MCP, from a website or from an app.
+        if (source.channel) titleLine.appendChild(createBadge(AUDIT_CHANNEL_LABELS[source.channel], getStatusColor(AUDIT_CHANNEL_TONES[source.channel])));
         if (source.unverified) titleLine.appendChild(createBadge("unverified", getStatusColor("warn")));
         sourceCell.appendChild(titleLine);
         source.lines.forEach((line) => sourceCell.appendChild(createEl("div", "mt-1 break-all-words text-xs text-slate-500", line)));
@@ -825,6 +902,7 @@ export async function loadAuditLog(options = {}) {
             accessKeyIds: getAuditAccessKeyFilterValues(),
             statuses: getAuditStatusFilterValues(),
             answers: getAuditAnswerFilterValues(),
+            channels: getAuditChannelFilterValues(),
         }));
 
         if (token !== loadTokens.auditLog) return;
@@ -854,6 +932,7 @@ export async function clearAuditLogFilters() {
     setAuditAccessKeyFilterValues([]);
     setAuditStatusFilterValues([]);
     setAuditAnswerFilterValues([]);
+    setAuditChannelFilterValues([]);
     syncAuditLogFilterInputs();
     await loadAuditLog({ cursor: null, resetHistory: true });
 }
@@ -878,6 +957,7 @@ export async function openAuditLogForCollection(collectionId) {
     setAuditAccessKeyFilterValues([]);
     setAuditStatusFilterValues([]);
     setAuditAnswerFilterValues([]);
+    setAuditChannelFilterValues([]);
     state.auditLogCursor = null;
     state.auditLogCursorStack = [];
     syncAuditLogFilterInputs();

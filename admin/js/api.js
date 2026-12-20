@@ -1,7 +1,7 @@
 import { normalizeAdminActionPath } from "./auth.js";
 import { isRecord } from "./dom.js";
 import { API, AUDIT_LOG_LIMIT, JOB_LIST_LIMIT, state } from "./state.js";
-import { normalizeAuditAccessKeyValues, normalizeAuditAnswerValues, normalizeAuditCollectionValues, normalizeAuditOperationValues, normalizeAuditStatusValues } from "./views/audit.js";
+import { normalizeAuditAccessKeyValues, normalizeAuditAnswerValues, normalizeAuditChannelValues, normalizeAuditCollectionValues, normalizeAuditOperationValues, normalizeAuditStatusValues } from "./views/audit.js";
 
 export function collectionReadyUrl(collection) {
     return collection?.readyUrl || `${API.rag}/collections/${collection?.id}/ready`;
@@ -152,6 +152,10 @@ export function adminAuditLogUrl(options = {}) {
     // One answer value filters; none or both is no filter.
     const answerValues = normalizeAuditAnswerValues(Array.isArray(options.answers) ? options.answers : []);
     if (answerValues.length === 1) params.set("answered", answerValues[0]);
+    // Where the public requests came from: one channel per parameter, none is no filter.
+    normalizeAuditChannelValues(Array.isArray(options.channels) ? options.channels : []).forEach((channel) => {
+        params.append("channel", channel);
+    });
     const query = params.toString();
     return query ? `${API.admin}/audit-log?${query}` : `${API.admin}/audit-log`;
 }

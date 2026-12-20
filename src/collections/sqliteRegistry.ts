@@ -16,6 +16,7 @@ import {
 import { normalizeOcrLanguages } from "../ocr/settings.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
+import { auditChannelCondition, auditChannelOf } from "../observability/auditChannels.js";
 import type { OperationalLogEvent } from "../observability/logger.js";
 import { AdminUserError, type AdminRole, type AdminUser, type AdminUserStore } from "../admin/users.js";
 import type { ServerSettingsStore, StoredSetting } from "../settings.js";
@@ -1688,6 +1689,10 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       where.push("json_extract(details_json, '$.answered') = @answered");
       params.answered = filters.answered ? 1 : 0;
     }
+    // Where a public request came from: the rule of src/observability/auditChannels.ts, said in SQL over the same
+    // details_json. One row is in one channel, so several channels are the rows of any of them.
+    const channelConditions = (filters.channel ?? []).map(auditChannelCondition);
+    if (channelConditions.length > 0) where.push(`(${channelConditions.join(" OR ")})`);
 
     if (filters.cursor) {
       const cursor = decodeOperationalLogCursor(filters.cursor);
@@ -3367,6 +3372,7 @@ function mapPhysicalCollectionRow(row: PhysicalCollectionRow): PhysicalCollectio
 }
 
 function mapOperationalLogRow(row: OperationalLogRow): AuditLogRecord {
+  const details = parseJsonRecord(row.details_json) ?? undefined;
   return {
     timestamp: row.timestamp,
     collectionId: row.collection_id ?? undefined,
@@ -3378,10 +3384,12 @@ function mapOperationalLogRow(row: OperationalLogRow): AuditLogRecord {
     physicalCollection: row.physical_collection ?? undefined,
     errorCode: row.error_code ?? undefined,
     message: row.message ?? undefined,
-    details: parseJsonRecord(row.details_json) ?? undefined,
+    details,
     latencyMs: row.latency_ms ?? undefined,
     accessKeyId: row.access_key_id ?? undefined,
     clientIp: row.client_ip ?? undefined,
+    // Read from the row's own details on every answer, never stored: the same rule the `channel` filter runs in SQL.
+    channel: auditChannelOf(details) ?? undefined,
   };
 }
 

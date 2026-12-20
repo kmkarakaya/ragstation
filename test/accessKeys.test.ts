@@ -337,6 +337,16 @@ describe("the public RAG API with access keys", () => {
       assert.equal(bad.body.code, "INVALID_REQUEST_BODY");
     }
     assert.equal((await call("GET", "/v1/admin/audit-log?answered=false", { headers: admin })).status, 200);
+
+    // The channel filter, over the rows this test wrote: the search came from a website (its origin), and none of
+    // them came over MCP or from an app; a value that is not a channel is refused like an unknown status.
+    const ofChannel = async (channel: string) => (await call("GET", `/v1/admin/audit-log?channel=${channel}`, { headers: admin })).body.auditLog.map((entry: any) => entry.operation);
+    assert.deepEqual(await ofChannel("website"), ["retrieve"]);
+    assert.deepEqual(await ofChannel("mcp"), []);
+    assert.deepEqual(await ofChannel("app"), []);
+    const badChannel = await call("GET", "/v1/admin/audit-log?channel=nope", { headers: admin });
+    assert.equal(badChannel.status, 400);
+    assert.equal(badChannel.body.code, "INVALID_REQUEST_BODY");
   });
 
   it("the audit settings add the question and the end user's address and agent, applied at once", async () => {
