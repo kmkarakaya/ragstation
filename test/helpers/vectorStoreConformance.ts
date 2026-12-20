@@ -367,13 +367,22 @@ export function runVectorStoreConformance(
       const closestOf = (indexes: readonly number[]) =>
         [...indexes].sort((left, right) => distanceOf(left) - distanceOf(right) || left - right);
       const closestIds = (indexes: readonly number[], k: number) => closestOf(indexes).slice(0, k).map((index) => `files-${index}`);
-      // The closest two of the whole collection are chunks 4 and 1. Naming the three files that hold neither of
-      // them (chunks 2 and 3) with k = 2 asks for two chunks the collection's own closest two do not contain: a
-      // database that ranked the collection first and filtered afterwards would answer nothing here.
+      // With the query [1,1,0] the five chunks are five distances from it (cosine, 1 − cos): chunk 2 is 0.034,
+      // chunk 4 is 0.143, chunk 1 is 0.219, chunk 0 is 0.293 and chunk 3 is 1.000, so the collection's own order
+      // is 2, 4, 1, 0, 3. The two cases below ask for k = 2 of files whose two closest are **not** that order.
+      // Pinned here, so the comments and the vectors cannot drift apart.
+      assert.deepEqual(closestIds([0, 1, 2, 3, 4], 2), ["files-2", "files-4"], "the collection's two closest chunks");
+      // b.txt holds chunk 2 (the closest chunk of the collection) and leave.txt holds chunk 3 (the farthest), so
+      // asking for two of those two files answers both, 2 then 3. A database that took the collection's two
+      // closest first and filtered afterwards would answer one of the two here: chunk 4 is in no named file.
+      assert.deepEqual(closestIds([2, 3], 2), ["files-2", "files-3"]);
       const farther = await search(["/data/b.txt", "hr/policies/leave.txt"], 2);
       assert.deepEqual(farther.map(([document]) => document.id), closestIds([2, 3], 2));
-      // The named files hold chunks 0, 1, 2 and 3, and the collection's closest chunk (4) is in no named file: the
-      // two that come back are the two closest of *these*, 1 then 0, in that order — not 4 and 1, and not 2.
+      // a.txt, b.txt and leave.txt hold chunks 0, 1, 2 and 3, whose two closest are 2 (0.034) and 1 (0.219): those
+      // two come back, 2 then 1 in that order. The collection's second-closest chunk (4, 0.143) is in none of the
+      // named files, so the answer is not the collection's top two — and a database that ranked the collection
+      // first and filtered afterwards would answer one chunk here, not two.
+      assert.deepEqual(closestIds([0, 1, 2, 3], 2), ["files-2", "files-1"]);
       const limited = await search(["/data/a.txt", "/data/b.txt", "hr/policies/leave.txt"], 2);
       assert.deepEqual(limited.map(([document]) => document.id), closestIds([0, 1, 2, 3], 2));
       for (const [document, distance] of [...farther, ...limited]) {
