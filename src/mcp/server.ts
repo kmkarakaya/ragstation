@@ -169,13 +169,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
    * search, `read` for the two that list (a listing finds no passages) — and `details.path` is this endpoint, which
    * is also what the rate limiter's rows of a request it turned away carry (those have no tool: no call was made).
    */
-  const writeAuditRow = (call: {
-    tool: string;
-    operation: string;
-    startedAt: number;
-    physicalCollection?: string;
-    details?: Record<string, unknown>;
-  }, outcome: ToolAuditOutcome) => {
+  const writeAuditRow = (call: ToolAuditCall, outcome: ToolAuditOutcome) => {
     const source = requestSourceFields(context, MCP_ENDPOINT_PATH, {
       recordPublicClientDetails: () => runtimeConfig.auditClientDetails === true,
     });
@@ -220,7 +214,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
     outputSchema: listOutputSchema,
     annotations: READ_ONLY,
   }, async () => {
-    const call = { tool: MCP_TOOL_NAMES.list, operation: "read", startedAt: Date.now() };
+    const call: ToolAuditCall = { tool: MCP_TOOL_NAMES.list, operation: "read", startedAt: Date.now() };
     try {
       const collections = await listVisibleRagCollections(registry, context);
       writeAuditRow(call, { statusCode: 200 });
@@ -243,7 +237,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
     outputSchema: documentsOutputSchema,
     annotations: READ_ONLY,
   }, async () => {
-    const call = { tool: MCP_TOOL_NAMES.documents, operation: "read", startedAt: Date.now() };
+    const call: ToolAuditCall = { tool: MCP_TOOL_NAMES.documents, operation: "read", startedAt: Date.now() };
     try {
       // The same reads as the admin route GET /v1/admin/collections/:id/files, minus its admin-only fields.
       if (!keyCollection) throw new HttpError(404, "COLLECTION_NOT_FOUND", "The key's collection cannot be read.");
