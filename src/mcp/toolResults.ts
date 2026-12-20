@@ -4,6 +4,7 @@ import type { RagCollection } from "../collections/types.js";
 import { MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import { collectionFolder, type CollectionFile } from "../documents/collectionFiles.js";
 import { auditErrorMessage, buildErrorReply } from "../http/errors.js";
+import { MCP_TOOL_NAMES } from "./toolNames.js";
 import type { RequestContext } from "../http/requestContext.js";
 import { joinOverlapping, NEIGHBOUR_WINDOW_MAX } from "../neighbours.js";
 import { publicSourcePath } from "../paths.js";
@@ -60,6 +61,8 @@ export type McpSearchResult = {
   collectionId: string;
   collectionDisplayName: string;
   k: number;
+  /** The files the call named, in the order it named them; absent when the whole collection was searched. */
+  files?: string[];
   passages: McpPassage[];
   /** Lower-ranked passages left out to keep the result small (MAX_RESULT_TEXT_CHARS), only when there were any. */
   omittedPassages?: number;
@@ -262,6 +265,8 @@ export function searchResultForModel(input: {
   k: number;
   result: RetrievalResult;
   runtimeConfig: Pick<ResolvedConfig, "uploadsDir" | "projectRoot" | "sourceFoldersDir">;
+  /** The files the call named (the collection's document-list names); absent = the whole collection was searched. */
+  files?: string[];
   maxTextChars?: number;
 }): McpSearchResult {
   const { result } = input;
@@ -315,6 +320,8 @@ export function searchResultForModel(input: {
     collectionId: input.collection.id,
     collectionDisplayName: input.collection.displayName,
     k: input.k,
+    // The files this search read, so a model can see it searched the ones it named and not the whole collection.
+    ...(input.files ? { files: input.files } : {}),
     passages,
   };
   if (omitted > 0) {
@@ -546,6 +553,9 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   EMBEDDING_PROVIDER_ERROR: "The collection's embedding service refused the search.",
   EMBEDDING_DIMENSION_MISMATCH: "The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it.",
   INVALID_REQUEST_BODY: "The arguments of the call are not valid.",
+  // A search that named documents: the model can act on this one, so the sentence says what to do next.
+  SEARCH_FILES_NOT_FOUND: `One of the files you named is not a document of this collection, so nothing was searched. Call ${MCP_TOOL_NAMES.documents} to read the names the collection holds and search again with one of them.`,
+  SEARCH_FILES_TOO_MANY: "You named more files than one search may read. Search again with fewer, or search the whole collection by leaving the files out.",
 };
 
 /** What a tool is called in the error sentences: the fallback names it as failing, and its own sentences answer the codes it shares with the search. */
@@ -602,9 +612,28 @@ export function toolError(error: unknown, context: RequestContext, subject: Tool
   return {
     code,
     statusCode: reply.statusCode,
-    text: `${code}: ${sentence}${again} (request id ${context.requestId})`,
+    text: `${code}: ${sentence}${fileSuggestions(reply.body.details)}${again} (request id ${context.requestId})`,
     auditMessage: auditErrorMessage(code, reply.body.message),
   };
+}
+
+/**
+ * The closest names of the collection for a search that named files which are not there: a model can search again
+ * with one of them, so the sentence names them ("contarct.pdf" resembles "contract.pdf"). Only for that code, and
+ * only what the reply already carries; nothing of the server's own paths is in it.
+ */
+function fileSuggestions(details: Record<string, unknown> | undefined): string {
+  const files = Array.isArray(details?.files) ? details.files : [];
+  const parts: string[] = [];
+  for (const entry of files) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { name, suggestions } = entry as { name?: unknown; suggestions?: unknown };
+    if (typeof name !== "string" || !Array.isArray(suggestions)) continue;
+    for (const suggestion of suggestions) {
+      if (typeof suggestion === "string") parts.push(`${JSON.stringify(name)} resembles ${JSON.stringify(suggestion)}`);
+    }
+  }
+  return parts.length === 0 ? "" : ` ${parts.join("; ")}.`;
 }
 
 /** Text an administrator typed (a collection's name or description), fit to quote to a model: one line, bounded. */

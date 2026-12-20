@@ -229,11 +229,14 @@ describe("the MCP endpoint", () => {
     }
     const search = tools.find((tool: any) => tool.name === SEARCH);
     assert.deepEqual(search.inputSchema.required, ["question"]);
-    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k"], "no collection to choose: the key has one");
+    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k", "files"], "no collection to choose: the key has one");
     assert.equal(search.inputSchema.properties.k.maximum, 50);
     assert.equal(search.inputSchema.properties.question.maxLength, undefined, "the rules of /retrieve: no maximum of its own");
     assert.match(search.inputSchema.properties.k.description, /the collection's own number \(5\)/);
     assert.match(search.description, /"Handbook"/);
+    // Searching only some documents: the names the document list gives, and the server's own limit in the text.
+    assert.match(search.inputSchema.properties.files.description, /ragstation_list_documents/);
+    assert.match(search.inputSchema.properties.files.description, /at most 20 of them/);
 
     const called = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 3);
     assert.equal(called.status, 200);
@@ -1305,6 +1308,72 @@ describe("the MCP endpoint", () => {
       assert.equal(searched!.status, "succeeded");
       assert.equal(readAround!.status, "succeeded");
       assert.deepEqual([searched!.accessKeyId, readAround!.accessKeyId], [key.id, key.id], "both under the key the assistant used");
+    } finally {
+      await made.cleanup();
+    }
+  });
+
+  it("searches the documents a call names, echoes them, and refuses a name the collection does not hold", async () => {
+    const made = await makeTestRuntimeConfig();
+    try {
+      const store = fakeVectorStoreAdapter({ count: 3 });
+      const { registry: reg, settle } = await start(made.runtimeConfig, store);
+      const { own, bearer } = await seed(reg);
+      const folder = path.join(made.runtimeConfig.uploadsDir, own.id);
+      mkdirSync(path.join(folder, "policies"), { recursive: true });
+      writeFileSync(path.join(folder, "handbook.pdf"), "a");
+      writeFileSync(path.join(folder, "policies", "leave.md"), "bb");
+      writeFileSync(path.join(folder, "çalışan raporu 2026.md"), "cc");
+
+      // The documents the assistant names, as the document list gave them.
+      const searched = await legacy("tools/call", {
+        name: SEARCH,
+        arguments: { question: "How many leave days?", files: ["policies/leave.md", "ÇALIŞAN RAPORU 2026.MD"] },
+      }, bearer);
+      assert.equal(searched.message.result.isError, undefined);
+      assert.deepEqual(searched.message.result.structuredContent.files, ["policies/leave.md", "ÇALIŞAN RAPORU 2026.MD"]);
+      assert.deepEqual(searches.at(-1)!.options.sourcePaths, [
+        path.join(folder, "policies", "leave.md"),
+        path.join(folder, "çalışan raporu 2026.md"),
+      ], "the stored path of each named document");
+      // A call that names nothing searches the whole collection, as before.
+      await legacy("tools/call", { name: SEARCH, arguments: { question: "q" } }, bearer);
+      assert.equal(searches.at(-1)!.options.sourcePaths, undefined);
+
+      // A name the collection does not hold: the call fails before it searches, and says what to do next.
+      searches.length = 0;
+      const unknown = await legacy("tools/call", {
+        name: SEARCH,
+        arguments: { question: "q", files: ["handbok.pdf", "zzzzqqqq.txt"] },
+      }, bearer);
+      assert.equal(unknown.message.result.isError, true);
+      const text = unknown.message.result.content[0].text as string;
+      assert.match(text, /^SEARCH_FILES_NOT_FOUND:/);
+      assert.match(text, /ragstation_list_documents/);
+      // The closest names it holds are the model's to act on; a name with nothing close gets none.
+      assert.match(text, /"handbok\.pdf" resembles "handbook\.pdf"/);
+      assert.equal(text.includes("zzzzqqqq.txt\" resembles"), false);
+      assert.equal(searches.length, 0, "nothing was searched");
+
+      await settle();
+      const rows = searchRows();
+      assert.deepEqual(rows[0]!.details?.files, ["policies/leave.md", "ÇALIŞAN RAPORU 2026.MD"], "the audit row records the files");
+      assert.equal(rows[0]!.details?.question, undefined, "the question is still behind the *Keep questions* setting");
+      assert.equal(rows.some((event) => (event.details as any)?.files?.includes("zzzzqqqq.txt")), false, "a refused call records no files");
+    } finally {
+      await made.cleanup();
+    }
+  });
+
+  it("refuses a search that names more documents than the server allows", async () => {
+    const made = await makeTestRuntimeConfig();
+    try {
+      const { registry: reg } = await start({ ...made.runtimeConfig, maxSearchFiles: 1 });
+      const { bearer } = await seed(reg);
+      const tooMany = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", files: ["a.md", "b.md"] } }, bearer);
+      assert.equal(tooMany.message.result.isError, true);
+      assert.match(tooMany.message.result.content[0].text as string, /^SEARCH_FILES_TOO_MANY:/);
+      assert.equal(searches.length, 0, "nothing was searched");
     } finally {
       await made.cleanup();
     }
