@@ -173,10 +173,33 @@ export function collectionFilePrefixes(
   return prefixes;
 }
 
-function fileName(sourcePath: string | undefined, prefixes: string[]): string | null {
+/** A path that still names a whole place after `publicSourcePath`: another machine's root, this machine cannot map. */
+const ABSOLUTE_LIKE_PATH = /^(?:[/\\]|[A-Za-z]:[/\\])/;
+
+/**
+ * A stored chunk's path as the file name the collection's document list gives it, which is also what the search's
+ * `file` carries: the same name for the same file, and never a server path.
+ *
+ * The indexer stores the absolute path it walked in `metadata.sourcePath` (`sourcePath: filePath`,
+ * src/ingestion/pipeline.ts: backslashes and a drive letter on a Windows server, forward slashes on a Linux one),
+ * and a chunk an incremental re-index copied keeps the path of the build that last read its file. `publicSourcePath`
+ * is the very function /retrieve puts on a source, so the same file gets the same name here as in the search; the
+ * prefixes then take the collection's own folder off. A path still absolute after it (a chunk whose index was
+ * copied from a database of another machine, whose root this one cannot map) is reduced to its last part: no
+ * machine's path reaches a model. A file name of this product never holds a separator of the other platform (an
+ * upload forbids "\" and a server folder's parts are joined with "/"), so one left here is another machine's.
+ */
+function fileName(
+  sourcePath: string | undefined,
+  prefixes: string[],
+  roots: Pick<ResolvedConfig, "uploadsDir" | "projectRoot" | "sourceFoldersDir">,
+): string | null {
   if (!sourcePath) return null;
-  const prefix = prefixes.find((candidate) => sourcePath.startsWith(candidate) && sourcePath.length > candidate.length);
-  return prefix ? sourcePath.slice(prefix.length) : sourcePath;
+  const relative = publicSourcePath(sourcePath, roots);
+  const prefix = prefixes.find((candidate) => relative.startsWith(candidate) && relative.length > candidate.length);
+  if (prefix) return relative.slice(prefix.length);
+  if (!ABSOLUTE_LIKE_PATH.test(relative)) return relative;
+  return relative.split(/[/\\]/).filter((part) => part.length > 0).pop() ?? relative;
 }
 
 function round(value: number | undefined, digits: number): number | undefined {
@@ -195,13 +218,13 @@ function passageFrom(input: {
   rerankScore?: number;
   ocr?: boolean;
   ocrConfidence?: number;
-}, prefixes: string[]): McpPassage {
+}, prefixes: string[], roots: Pick<ResolvedConfig, "uploadsDir" | "projectRoot" | "sourceFoldersDir">): McpPassage {
   const location = describeSourceLocation(input.location);
   const distanceScore = round(input.distanceScore, 3);
   const rerankScore = round(input.rerankScore, 3);
   const ocrConfidence = input.ocr ? round(input.ocrConfidence, 0) : undefined;
   return {
-    file: fileName(input.sourcePath, prefixes),
+    file: fileName(input.sourcePath, prefixes, roots),
     ...(location ? { location } : {}),
     ...(input.chunk ? { passageId: passageIdFor(input.chunk.start, input.chunk.end, input.content) } : {}),
     content: input.content,
@@ -258,7 +281,7 @@ export function searchResultForModel(input: {
         rerankScore: best?.rerankScore,
         ocr: passage.ocr,
         ocrConfidence: passage.ocrConfidence,
-      }, prefixes);
+      }, prefixes, input.runtimeConfig);
     })
     : result.sources.map((source) => passageFrom({
       sourcePath: source.sourcePath,
@@ -269,7 +292,7 @@ export function searchResultForModel(input: {
       rerankScore: source.rerankScore,
       ocr: source.ocr,
       ocrConfidence: source.ocrConfidence,
-    }, prefixes));
+    }, prefixes, input.runtimeConfig));
 
   // Kept in rank order until the budget is spent; a first passage longer than the whole budget is cut.
   const budget = input.maxTextChars ?? MAX_RESULT_TEXT_CHARS;
@@ -492,7 +515,7 @@ export function readAroundForModel(input: {
     ok: true,
     result: {
       collectionId: input.collection.id,
-      file: fileName(sourcePath, collectionFilePrefixes(input.collection, input.runtimeConfig))!,
+      file: fileName(sourcePath, collectionFilePrefixes(input.collection, input.runtimeConfig), input.runtimeConfig)!,
       // The before side was collected nearest first; in the result both sides read in file order.
       before: before.kept.slice().reverse().map(neighbourPassage),
       after: after.kept.map(neighbourPassage),

@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import { Document } from "@langchain/core/documents";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import type { RagCollection } from "../src/collections/types.js";
-import type { CollectionFile } from "../src/documents/collectionFiles.js";
+import { listCollectionFiles, resolveCollectionSource, type CollectionFile } from "../src/documents/collectionFiles.js";
+import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
+import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
+import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../src/config.js";
 import { HttpError } from "../src/http/errors.js";
 import { MAX_FILE_NAME_CHARS, MAX_LISTED_DOCUMENTS, MAX_PASSAGE_ID_CHARS, MAX_PASSAGE_RANGE_CHUNKS, MAX_READ_AROUND_CHUNKS, collectionFilePrefixes, collectionSummary, documentFileName, documentsResultForModel, parsePassageId, passageIdFor, quotedAdminText, readAroundForModel, searchResultForModel, toolError } from "../src/mcp/toolResults.js";
 import { buildNeighbourContext, NEIGHBOUR_WINDOW_MAX, neighbourChunkIndexes } from "../src/neighbours.js";
-import { MAX_RETRIEVAL_K } from "../src/config.js";
-import { RagQueryError, type RetrievalResult } from "../src/rag.js";
+import { RagQueryError, retrieveSources, type RetrievalResult } from "../src/rag.js";
+import { fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
+
+// The query embedding is stubbed for the search of one stored chunk's file below: no model is downloaded.
+mock.method(BuiltinEmbeddings.prototype, "embedQuery", async () => [0.1, 0.2, 0.3]);
 
 /** How the MCP tools present a collection, a search result and an error to a language model. */
 const context = { tenantId: "default", userId: "access-key", requestId: "req-1" };
@@ -336,6 +344,141 @@ describe("passageId and readAroundForModel", () => {
     assert.ok(shown.ok);
     assert.deepEqual(shown.result.before, [{ location: "page 2", content: "c1" }]);
     assert.deepEqual(shown.result.after, [{ content: "c3", ocr: true, ocrConfidence: 61 }]);
+  });
+});
+
+/**
+ * The file name the three tools give one file, from what the index really stores.
+ *
+ * The indexer writes each chunk's `metadata.sourcePath` as the absolute file path it walked
+ * (`sourcePath: filePath` in loadFileDocuments, src/ingestion/pipeline.ts) — backslashes and a drive letter on a
+ * Windows server, forward slashes on a Linux one — and a chunk copied by an incremental re-index keeps the path of
+ * the build that last read its file. The document list names the same file relative to the collection's folder
+ * (`listCollectionFiles`), and the search's `file` is what /retrieve puts on a source. So these tests run on a real
+ * temp folder, on this machine's own separators, and compare the three names for one stored path.
+ */
+describe("the file name the tools give one stored chunk", () => {
+  // The query embedding is stubbed: the search here never downloads the built-in model (as test/rag.core.test.ts).
+  const EMBEDDING = { embeddingProvider: "builtin" as const, embeddingModel: DEFAULT_BUILTIN_EMBEDDING_MODEL };
+
+  /** The chunks of one file as the index holds them: the absolute path the indexer stored, one chunk index each. */
+  const storedChunks = (sourcePath: string, count: number) => Array.from({ length: count }, (unused, chunkIndex) =>
+    new Document({ pageContent: `c${chunkIndex}`, metadata: { sourcePath, chunkIndex, documentId: `d:${chunkIndex}` } }));
+
+  /** The name `ragstation_list_documents` gives a file, from the folder the document-list tool reads. */
+  const listedName = async (runtimeConfig: ResolvedConfig, collection: { id: string; sourceFolder?: string | null }) => {
+    const source = await resolveCollectionSource(runtimeConfig, collection);
+    const [file] = await listCollectionFiles(source.folder);
+    return file!.name;
+  };
+
+  it("names an upload collection's file as the document list does, from the path the indexer stored", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-path-"));
+    try {
+      const runtimeConfig: ResolvedConfig = {
+        ...config,
+        projectRoot: root,
+        uploadsDir: path.join(root, "data", "collections"),
+        sourceFoldersDir: null,
+        retrievalDistanceThreshold: 1,
+      };
+      const collection = { id: "handbook", displayName: "Handbook", sourceFolder: null };
+      mkdirSync(path.join(runtimeConfig.uploadsDir, "handbook"), { recursive: true });
+      writeFileSync(path.join(runtimeConfig.uploadsDir, "handbook", "a.md"), "text");
+      const stored = path.join(runtimeConfig.uploadsDir, "handbook", "a.md");
+      const name = await listedName(runtimeConfig, collection);
+      assert.equal(name, "a.md", "the document list names it relative to the collection's folder");
+
+      const chunks = storedChunks(stored, 3);
+      const adapter = fakeVectorStoreAdapter({
+        count: 3,
+        search: [[chunks[1]!, 0.2]],
+      });
+      const result = await retrieveSources("question", { collectionName: "phys_1", ...EMBEDDING, runtimeConfig, vectorStoreAdapter: adapter });
+      const searched = searchResultForModel({ collection, k: 1, result, runtimeConfig });
+      assert.equal(searched.passages[0]!.file, name, "the search names it as the document list does");
+
+      const read = readAroundForModel({
+        collection, runtimeConfig, chunks,
+        passage: parsePassageId(searched.passages[0]!.passageId!)!,
+        before: 1, after: 1,
+      });
+      assert.ok(read.ok);
+      assert.equal(read.result.file, name, "the read-around names the same file the search and the list name");
+      assert.ok(!JSON.stringify(read.result).includes(runtimeConfig.projectRoot), "and no server path of this machine");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names a folder collection's file inside its server folder, from the path the indexer stored", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-path-"));
+    try {
+      const runtimeConfig: ResolvedConfig = {
+        ...config,
+        projectRoot: root,
+        uploadsDir: path.join(root, "data", "collections"),
+        sourceFoldersDir: path.join(root, "server-folders"),
+        retrievalDistanceThreshold: 1,
+      };
+      const collection = { id: "hr", displayName: "HR", sourceFolder: "hr" };
+      mkdirSync(path.join(runtimeConfig.sourceFoldersDir!, "hr", "policies"), { recursive: true });
+      writeFileSync(path.join(runtimeConfig.sourceFoldersDir!, "hr", "policies", "leave.pdf"), "text");
+      const stored = path.join(runtimeConfig.sourceFoldersDir!, "hr", "policies", "leave.pdf");
+      const name = await listedName(runtimeConfig, collection);
+      assert.equal(name, "policies/leave.pdf", "a folder collection's names are relative to the server folders root");
+
+      const chunks = storedChunks(stored, 2);
+      const adapter = fakeVectorStoreAdapter({ count: 2, search: [[chunks[0]!, 0.2]] });
+      const result = await retrieveSources("question", { collectionName: "phys_1", ...EMBEDDING, runtimeConfig, vectorStoreAdapter: adapter });
+      const searched = searchResultForModel({ collection, k: 1, result, runtimeConfig });
+      assert.equal(searched.passages[0]!.file, name);
+
+      const read = readAroundForModel({
+        collection, runtimeConfig, chunks,
+        passage: parsePassageId(searched.passages[0]!.passageId!)!,
+        before: 1, after: 1,
+      });
+      assert.ok(read.ok);
+      assert.equal(read.result.file, name, "the read-around names it inside the server folder, like the other two");
+      assert.ok(!JSON.stringify(read.result).includes(runtimeConfig.sourceFoldersDir!), "and no server path");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names a chunk whose index came from another machine's root by its file name, and never by that path", async () => {
+    // A database copied across machines (a switch, a restored backup) holds chunks whose stored path names the root
+    // of the machine that indexed them. This one is a Windows path, so the two platforms read it differently: there
+    // it is an absolute path publicSourcePath reduces, here a relative-looking name with backslashes in it.
+    const foreign = "C:\\old\\ragstation\\data\\collections\\handbook\\a.md";
+    const root = mkdtempSync(path.join(os.tmpdir(), "rag-mcp-path-"));
+    try {
+      const runtimeConfig: ResolvedConfig = {
+        ...config,
+        projectRoot: root,
+        uploadsDir: path.join(root, "data", "collections"),
+        sourceFoldersDir: null,
+        retrievalDistanceThreshold: 1,
+      };
+      const collection = { id: "handbook", displayName: "Handbook", sourceFolder: null };
+      const chunks = storedChunks(foreign, 2);
+      const adapter = fakeVectorStoreAdapter({ count: 2, search: [[chunks[0]!, 0.2]] });
+      const result = await retrieveSources("question", { collectionName: "phys_1", ...EMBEDDING, runtimeConfig, vectorStoreAdapter: adapter });
+      const searched = searchResultForModel({ collection, k: 1, result, runtimeConfig });
+      assert.equal(searched.passages[0]!.file, "a.md");
+
+      const read = readAroundForModel({
+        collection, runtimeConfig, chunks,
+        passage: parsePassageId(searched.passages[0]!.passageId!)!,
+        before: 1, after: 1,
+      });
+      assert.ok(read.ok);
+      assert.equal(read.result.file, "a.md", "the file's own name, as the document list of this machine gives it");
+      assert.ok(!JSON.stringify(read.result).includes("old"), "and no part of that machine's path");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
