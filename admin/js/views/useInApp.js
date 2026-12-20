@@ -100,8 +100,11 @@ async function loadAccessKeys() {
         const picked = state.useInApp.mcpKeyId;
         state.useInApp.mcpKeyId = pickedKeyId(state.useInApp.keys, picked);
         if (picked !== state.useInApp.mcpKeyId) {
-            // The AI assistants tab works with another key now: the tools it listed were the old key's.
+            // The AI assistants tab works with another key now: the tools it listed were the old key's, and the
+            // samples of a key that is gone must not stay in the state to be drawn by anything.
             resetMcpConnection();
+            state.useInApp.mcpSnippets = null;
+            renderMcpSetup(canManageKeys());
         }
     } catch (error) {
         if (state.useInApp.collectionId !== collectionId) return;
@@ -309,7 +312,9 @@ export async function saveAccessKey(event) {
         hideKeyForm();
         const keyWarnings = Array.isArray(data?.accessKey?.warnings) ? data.accessKey.warnings : [];
         showToast(keyId ? "Access key saved." : "Access key created. The code below now uses it.", "success", keyWarnings.length ? { issues: keyWarnings } : {});
-        await reloadAfterKeyChange();
+        // The keys and the code again. A key is created and deleted in this tab, and the AI
+        // assistants tab loads what it shows when it is opened (its samples of a key that is gone are dropped above).
+        await loadUseInAppTab();
     } catch (error) {
         showErrorToast(error, "Could not save the access key");
     } finally {
@@ -329,19 +334,12 @@ async function deleteAccessKey(key) {
         await adminMutationRequest(adminAccessKeyUrl(key.id), { method: "DELETE" });
         if (state.useInApp.keyId === key.id) state.useInApp.keyId = "";
         showToast("Access key deleted.", "success");
-        await reloadAfterKeyChange();
+        // The keys and the code again. A key is created and deleted in this tab, and the AI
+        // assistants tab loads what it shows when it is opened (its samples of a key that is gone are dropped above).
+        await loadUseInAppTab();
     } catch (error) {
         showErrorToast(error, "Could not delete the access key");
     }
-}
-
-/**
- * After a key was created, renamed or deleted: the keys again, and then the tab that is on the screen — its own
- * samples are for a key that may be new or gone. The other tab reloads when it is opened (it loads what it shows).
- */
-async function reloadAfterKeyChange() {
-    if (state.activeTab === "assistants") await loadAssistantsTab();
-    else await loadUseInAppTab();
 }
 
 function renderKeyChoice() {

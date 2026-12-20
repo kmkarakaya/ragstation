@@ -51,6 +51,7 @@ function stubElement(id = ""): StubNode {
   extra.appendChild = (child: StubNode) => {
     node.children.push(child);
     node.firstChild = node.children[0] ?? null;
+    (child as unknown as { parent: StubNode }).parent = node;
     return child;
   };
   extra.removeChild = (child: StubNode) => {
@@ -58,8 +59,20 @@ function stubElement(id = ""): StubNode {
     node.firstChild = node.children[0] ?? null;
     return child;
   };
+  // A dialog takes itself out of document.body when it closes, so the next one is the one that is pressed.
+  extra.remove = () => {
+    const parent = (extra.parent as StubNode | undefined);
+    if (!parent) return;
+    parent.children = parent.children.filter((item) => item !== node);
+    parent.firstChild = parent.children[0] ?? null;
+  };
   extra.append = (...children: StubNode[]) => children.forEach((child) => (extra.appendChild as (item: StubNode) => StubNode)(child));
-  extra.remove = () => {};
+  // setButtonLoading snapshots `childNodes` and puts them back with `replaceChildren`.
+  extra.replaceChildren = (...children: StubNode[]) => {
+    node.children = children;
+    node.firstChild = children[0] ?? null;
+  };
+  Object.defineProperty(extra, "childNodes", { get: () => node.children });
   extra.setAttribute = () => {};
   extra.removeAttribute = () => {};
   extra.addEventListener = (name: string, handler: () => void) => {
@@ -82,6 +95,7 @@ function stubElement(id = ""): StubNode {
 // so the tab draws into something and the test reads what it drew. The timers are stubbed: a toast would otherwise
 // leave a timer running.
 const byId = new Map<string, StubNode>();
+const body = stubElement("body");
 globals.document = {
   getElementById: (id: string) => {
     if (!byId.has(id)) byId.set(id, stubElement(id));
@@ -92,10 +106,13 @@ globals.document = {
   createElement: () => stubElement(),
   createTextNode: (text: string) => ({ textContent: String(text) }) as unknown as StubNode,
   addEventListener: () => {},
+  removeEventListener: () => {},
   activeElement: null,
   hidden: false,
-  body: stubElement("body"),
+  body,
 };
+// confirmDialog checks `previousFocus instanceof HTMLElement` when it closes.
+globals.HTMLElement = class HTMLElement {};
 globals.setTimeout = () => 0;
 globals.clearTimeout = () => {};
 globals.requestAnimationFrame = (callback: () => void) => {
@@ -111,6 +128,7 @@ type UseInAppTab = {
   loadUseInAppTab(): Promise<void>;
   loadAssistantsTab(): Promise<void>;
   setupUseInAppTab(): void;
+  saveAccessKey(event?: { preventDefault(): void }): Promise<void>;
 };
 
 const panel = (await import(new URL("../admin/js/state.js", import.meta.url).href)) as Panel;
@@ -134,14 +152,19 @@ const USAGE = {
   firstKeptAt: "2026-12-19T11:00:00.000Z", lastUsedAt: "2026-12-19T11:30:00.000Z",
 };
 
-/** Every request the tab sent, and the answers it gets: an answer is a body, or a status for a failure. */
-let answers: Record<string, unknown> | { status: number };
+/**
+ * Every request the tab sent, and the answers it gets: an answer is a body, a status for a failure, or a function of
+ * the request (so a test can answer a create or a delete differently from a read).
+ */
+type Answer = unknown | { status: number } | ((url: string, init?: { method?: string; body?: string }) => unknown);
+let answers: Record<string, Answer>;
 const requests: string[] = [];
 
-globals.fetch = async (url: string) => {
+globals.fetch = async (url: string, init?: { method?: string; body?: string }) => {
   requests.push(String(url));
   const matched = Object.keys(answers).find((pattern) => new RegExp(pattern).test(String(url)));
-  const answer = matched ? (answers as Record<string, unknown>)[matched] : {};
+  const given = matched ? answers[matched] : {};
+  const answer = typeof given === "function" ? given(String(url), init) : given;
   const body = typeof (answer as { status?: number }).status === "number"
     ? { code: "INTERNAL_ERROR", message: "The server failed." }
     : answer;
@@ -155,27 +178,59 @@ globals.fetch = async (url: string) => {
   };
 };
 
+/** The collection's keys as they stand now, so a create or a delete changes what the next read answers. */
+let current: Array<typeof KEY> = [KEY];
+
 const text = (node: StubNode | undefined): string => !node ? ""
   : (typeof node.textContent === "string" ? node.textContent : "") + (node.children ?? []).map(text).join("");
+
+/** The button labelled `label` anywhere under `root` (a key card's Delete, a dialog's Confirm). */
+function buttonLabelled(root: StubNode, label: string): StubNode | undefined {
+  for (const child of root.children ?? []) {
+    if (child.firstChild?.textContent === label) return child;
+    const found = buttonLabelled(child, label);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Presses a button the panel drew (a key card's, or the dialog a delete opens), and lets it finish. */
+async function press(root: StubNode, label: string): Promise<void> {
+  const button = buttonLabelled(root, label);
+  assert.ok(button, `a "${label}" button is on the screen`);
+  (button as unknown as { fire(name: string): void }).fire("click");
+  await settle();
+}
 
 /** Lets the loader's awaits finish (the stub answers are already resolved promises). */
 const settle = async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); };
 
-/** Opens the collection the way the inspector does on the AI assistants tab, and returns what the tabs drew. */
-async function openWith(answersFor: typeof answers, capabilities: string[] = ["read", "manageAccessKeys"]): Promise<{ keys: string; usage: string; note: string }> {
+/**
+ * Opens the collection the way the inspector does on one of its two key tabs (`tab`: which loader the inspector
+ * calls), and returns what the tabs drew. `collectionKeys` is what the access-keys route answers from then on.
+ */
+async function openWith(
+  answersFor: typeof answers,
+  capabilities: string[] = ["read", "manageAccessKeys"],
+  openedTab: "use" | "assistants" = "assistants",
+  collectionKeys: Array<typeof KEY> = [KEY],
+): Promise<{ keys: string; usage: string; note: string }> {
   requests.length = 0;
+  current = collectionKeys;
   answers = {
-    "/access-keys": { accessKeys: [KEY], warnings: [] },
+    "/access-keys": { accessKeys: current, warnings: [] },
     "mcp-usage": { mcpUsage: [USAGE], logRetentionDays: 30 },
     "/snippets": MCP_SAMPLES,
     ...answersFor,
   };
   panel.state.auth = { authenticated: true, capabilities };
   panel.state.selectedCollection = { id: "col_1", displayName: "Docs" };
+  panel.state.activeTab = openedTab;
   panel.state.useInApp = { collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "", mcpSnippets: null, mcpKeyId: "", mcpUsage: [], mcpUsageRetention: null, mcpUsageError: null };
   byId.get("useKeysList")?.children.splice(0);
   byId.get("useMcpUsageList")?.children.splice(0);
-  await tab.loadAssistantsTab();
+  if (openedTab === "assistants") await tab.loadAssistantsTab();
+  else await tab.loadUseInAppTab();
   return {
     keys: text(panel.elements.useKeysList),
     usage: text(panel.elements.useMcpUsageList),
@@ -257,5 +312,99 @@ describe("the AI assistants tab's one key picker", () => {
     assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Assistant");
     assert.equal(panel.elements.useMcpPromptKeyName.textContent, "Access key: Assistant");
     assert.equal(panel.state.useInApp.mcpKeyId, KEY.id);
+  });
+});
+
+describe("a key created or deleted without reloading the page", () => {
+  const KEY_3 = { id: "key_3", name: "Terminal", key: "rsk_ccc333", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
+  const hidden = (id: string) => panel.elements[id].classList.contains("hidden");
+  const lastSnippets = () => requests.filter((url) => url.includes("/snippets")).at(-1) || "";
+
+  /**
+   * The Use in your app tab over a collection whose keys are `kept`, with the access-keys routes behaving like the
+   * server's: a POST adds the key it returns, a DELETE takes the one in the address away, a GET lists what is left.
+   */
+  async function openUseTab(kept: Array<typeof KEY>) {
+    current = kept;
+    return openWith({
+      "/access-keys": (url: string, init?: { method?: string }) => {
+        if (init?.method === "POST") {
+          current = [...current, KEY_3];
+          return { accessKey: { ...KEY_3, warnings: [] } };
+        }
+        if (init?.method === "DELETE") {
+          const id = String(url).split("/").pop();
+          current = current.filter((key) => key.id !== id);
+          return {};
+        }
+        return { accessKeys: current, warnings: [] };
+      },
+    }, ["read", "manageAccessKeys"], "use", kept);
+  }
+
+  /** Deletes the key of the card named `name`: its Delete button, then the confirmation's. */
+  async function deleteKey(name: string) {
+    const card = (panel.elements.useKeysList.children as StubNode[]).find((item) => text(item).includes(name));
+    assert.ok(card, `a card for "${name}" is on the screen`);
+    await press(card!, "Delete");
+    await press(body, "Delete key");
+    await settle();
+  }
+
+  it("the first key created leaves the no-key state, and the code below uses it", async () => {
+    await openUseTab([]);
+    assert.equal(hidden("useMcpNoKeyNote"), false, "the collection has no key yet");
+
+    // The key form is filled the way the user fills it and sent.
+    panel.elements.useKeyName.value = "Terminal";
+    await tab.saveAccessKey({ preventDefault() {} });
+
+    assert.equal(hidden("useMcpNoKeyNote"), true, "the note is gone as soon as there is a key");
+    assert.equal(panel.elements.btnUseMcpConnect.disabled, false, "and the test can be connected");
+    assert.equal(panel.state.useInApp.keyId, KEY_3.id, "the code uses the key that was just created");
+    assert.match(lastSnippets(), /accessKeyId=key_3/);
+  });
+
+  it("a key created on the Use in your app tab does not move the key the AI assistants tab works with", async () => {
+    await openUseTab([KEY]);
+    panel.elements.useKeyName.value = "Terminal";
+    await tab.saveAccessKey({ preventDefault() {} });
+
+    await tab.loadAssistantsTab();
+    assert.equal(panel.state.useInApp.mcpKeyId, KEY.id, "the picked key stays picked; the user picks the new one");
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Assistant");
+    assert.equal(panel.state.useInApp.keyId, KEY_3.id, "the code the tab that was on screen shows uses the new key");
+  });
+
+  it("deleting the last key gives the AI assistants tab its no-key state, and nothing of the key is left", async () => {
+    await openUseTab([KEY_2]);
+    await tab.loadAssistantsTab();
+    assert.equal(panel.state.useInApp.mcpKeyId, KEY_2.id);
+    assert.equal(hidden("useMcpConnectionSection"), false, "the setup of that key is on the screen");
+
+    await deleteKey("Notebook");
+
+    assert.equal(panel.state.useInApp.keyId, "", "the code's picker has no key left");
+    assert.equal(panel.state.useInApp.mcpKeyId, "", "and so has the AI assistants tab's");
+    assert.equal(panel.state.useInApp.mcpSnippets, null, "nothing of the deleted key's samples is left to draw");
+    assert.equal(hidden("useMcpNoKeyNote"), false, "the tab is in its no-key state");
+    assert.equal(hidden("useMcpConnectionSection"), true, "and no setup text of a deleted key is on the screen");
+    assert.equal(panel.elements.btnUseMcpConnect.disabled, true);
+  });
+
+  it("deleting one of several keys leaves the other one working, in both tabs", async () => {
+    await openUseTab([KEY, KEY_2]);
+    await tab.loadAssistantsTab();
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Notebook", "the newest is picked");
+
+    // Delete the key the AI assistants tab works with; the older one stays.
+    await deleteKey("Notebook");
+
+    assert.equal(panel.state.useInApp.mcpKeyId, KEY.id, "the rule falls back to the key that is left");
+    assert.equal(panel.state.useInApp.mcpSnippets, null, "the deleted key's samples are not kept");
+    await tab.loadAssistantsTab();
+    assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Assistant");
+    assert.equal(hidden("useMcpNoKeyNote"), true);
+    assert.match(lastSnippets(), /accessKeyId=key_1/);
   });
 });
