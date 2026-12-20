@@ -626,5 +626,108 @@
       "contains": "FAISS, Chroma, Pinecone ve pgvector",
       "section": "Modern Örnekler"
     }
+  },
+  {
+    "id": "scoped-annual-leave-two-docs",
+    "question": "Istanbul ofisinde yıllık izin kaç iş günüdür?",
+    "files": [
+      "izin-politikasi.md",
+      "benefits.docx"
+    ],
+    "expect": {
+      "file": "izin-politikasi.md",
+      "contains": "20 iş günü ücretli yıllık izin",
+      "section": "Yıllık izin"
+    }
+  },
+  {
+    "id": "scoped-birthday-leave-two-docs",
+    "question": "Doğum günümde izin kullanabilir miyim?",
+    "files": [
+      "izin-politikasi.md",
+      "employee-handbook.pdf"
+    ],
+    "expect": {
+      "file": "izin-politikasi.md",
+      "contains": "doğum günlerinde 1 gün ücretli izin",
+      "section": "Özel izinler"
+    }
+  },
+  {
+    "id": "scoped-vpn-two-docs",
+    "question": "Which command connects me to the corporate VPN?",
+    "files": [
+      "security-policy.md",
+      "support-faq.html"
+    ],
+    "expect": {
+      "file": "security-policy.md",
+      "contains": "lumora-vpn connect --profile corp",
+      "section": "Remote access"
+    }
+  },
+  {
+    "id": "scoped-trip-portal-two-docs",
+    "question": "Which portal must be used to book trips?",
+    "files": [
+      "employee-handbook.pdf",
+      "scanned-travel-guide.pdf"
+    ],
+    "expect": {
+      "file": "employee-handbook.pdf",
+      "contains": "Voyager portal",
+      "page": 4
+    }
+  },
+  {
+    "id": "scoped-price-two-docs",
+    "question": "What is the price of PX-3040?",
+    "files": [
+      "price-list.csv",
+      "office-locations.xlsx"
+    ],
+    "expect": {
+      "file": "price-list.csv",
+      "contains": "PX-3040; name: Prism Gateway Rugged"
+    }
+  },
+  {
+    "id": "scoped-hq-two-docs",
+    "question": "Which office is the headquarters?",
+    "files": [
+      "office-locations.xlsx",
+      "sales-kickoff.pptx"
+    ],
+    "expect": {
+      "file": "office-locations.xlsx",
+      "contains": "Tallinn (headquarters)",
+      "sheet": "Offices"
+    }
+  },
+  {
+    "id": "scoped-warranty-three-docs",
+    "question": "What is the warranty of the Prism Hub Max in months?",
+    "files": [
+      "price-list.csv",
+      "support-faq.html",
+      "employee-handbook.pdf"
+    ],
+    "expect": {
+      "file": "price-list.csv",
+      "contains": "PX-2020"
+    }
+  },
+  {
+    "id": "scoped-tr-support-three-docs",
+    "question": "Gece vardiyasında hangi güvenlik kodu kullanılır?",
+    "files": [
+      "saha-notu.png",
+      "security-policy.md",
+      "welcome.txt"
+    ],
+    "expect": {
+      "file": "saha-notu.png",
+      "contains": "güvenlik kodu LMN-7419 kullanılır"
+    }
   }
 ]

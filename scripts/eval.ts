@@ -12,9 +12,15 @@
  *
  * Usage: npm run eval -- [--chunk-size N] [--chunk-overlap N] [--k N] [--threshold X] [--corpus DIR] [--questions FILE]
  *        [--no-titles] [--no-dedupe] [--embedding-model ID] [--rerank] [--rerank-model ID] [--candidates N] [--min-score X]
- *        [--hybrid] [--keyword-weight N] [--neighbours N] [--no-ocr] [--ocr-languages eng,tur]
+ *        [--hybrid] [--keyword-weight N] [--neighbours N] [--no-ocr] [--ocr-languages eng,tur] [--no-files] [--limit-to-expected]
  * --no-ocr       read the corpus the way a collection with OCR switched off does: scanned PDF pages and image
  *                 files contribute no chunks, so their questions miss.
+ * --no-files     ignore a question's `files` (the documents it names) and search the whole corpus, so the same
+ *                 benchmark answers "what does searching within given documents change?" by two runs.
+ * --limit-to-expected  the strongest form of the limit: each answerable question searches within its expected
+ *                 document only (a question that names `files` keeps them), so the run says what the search gives
+ *                 when the client always names the right document. No-answer questions have no expected document
+ *                 and search the whole corpus, as without the flag. Conflicts with --no-files.
  * --ocr-languages  comma-separated tesseract.js-data codes; default eng,tur because the corpus has English and Turkish scans.
  * --neighbours N  also report whether the expected text is in the context /query builds: the passages found plus N
  *                 chunks on each side (1-3), joined as buildNeighbourContext does. Does not change the search.
@@ -60,7 +66,12 @@ export function embeddedTitleForChunk(chunk: Document): string | undefined {
 }
 
 type Expectation = { file: string; contains: string; page?: number; slide?: number; sheet?: string; section?: string };
-type Question = { id: string; question: string; expect: Expectation | null };
+/**
+ * A question's corpus file names, as the API's `files` names a document: the search reads only those (the eval's
+ * equivalent of `retrieveSources`' `sourcePaths` — the corpus files are the collection's documents). Absent: the
+ * whole corpus. `--no-files` leaves them out, so the same benchmark runs with and without the limit.
+ */
+type Question = { id: string; question: string; expect: Expectation | null; files?: string[] };
 
 type Chunk = {
   file: string;
@@ -101,6 +112,10 @@ type QuestionResult = {
   foundChars: number;
   /** What the keyword search did (--hybrid only). */
   keyword?: KeywordOutcome;
+  /** The documents this run searched within, when the question names some and --no-files is not given. */
+  files?: string[];
+  /** --limit-to-expected only: the one expected document this run searched within. */
+  limitedTo?: string;
   /** No-answer questions: the best distance is above the threshold, so nothing would be passed on. */
   correctRejection: boolean | null;
   retrieved: Retrieved[];
@@ -188,6 +203,8 @@ async function main(): Promise<void> {
       "min-score": { type: "string" },
       "no-ocr": { type: "boolean" },
       "ocr-languages": { type: "string" },
+      "no-files": { type: "boolean" },
+      "limit-to-expected": { type: "boolean" },
     },
   });
   const number = (name: string, fallback: number): number => {
@@ -236,6 +253,12 @@ async function main(): Promise<void> {
   const corpusDir = path.resolve(values.corpus ?? "test/eval/corpus");
   const questionsFile = path.resolve(values.questions ?? "test/eval/questions.json");
   const questions = JSON.parse(fs.readFileSync(questionsFile, "utf8")) as Question[];
+  // A question that names documents is searched within them, as the API's `files` searches; --no-files drops that
+  // limit, so one benchmark file answers "what does the limit cost?" by two runs of the same questions.
+  const ignoreFiles = values["no-files"] === true;
+  // --limit-to-expected: each answerable question searches within its expected document only.
+  const limitToExpected = values["limit-to-expected"] === true;
+  if (ignoreFiles && limitToExpected) throw new Error("--no-files and --limit-to-expected contradict each other; give one or the other.");
 
   // ---- Load and split ----------------------------------------------------------------------------------------
   const fileNames = fs.readdirSync(corpusDir, { withFileTypes: true })
@@ -312,9 +335,21 @@ async function main(): Promise<void> {
   const results: QuestionResult[] = [];
   for (const item of questions) {
     const queryVector = await embeddings.embedQuery(item.question);
+    // A question that names documents: only their chunks are candidates, as a `files` search's database filters
+    // before it takes the closest ones. The distances are the ones the whole-corpus search would have given.
+    const namedPaths = !ignoreFiles && item.files && item.files.length > 0
+      ? new Set(chunks.filter((chunk) => item.files!.includes(chunk.file)).map((chunk) => chunk.sourcePath))
+      : null;
+    // --limit-to-expected: the same, limited to the one document that holds the answer (a question that names
+    // documents keeps its own list, the more specific limit).
+    const expectedPaths = namedPaths === null && limitToExpected && item.expect
+      ? new Set(chunks.filter((chunk) => matchesExpectedFile(chunk.sourcePath, item.expect!.file)).map((chunk) => chunk.sourcePath))
+      : null;
+    const scopedSourcePaths = namedPaths ?? expectedPaths;
     // As retrieveSources does: over-fetch, leave out repeats of a better passage, keep k (--no-dedupe: plain top k).
     const sorted = chunks
       .map((chunk, index) => ({ chunk, index, distance: squaredL2(queryVector, chunk.vector) }))
+      .filter((entry) => scopedSourcePaths === null || scopedSourcePaths.has(entry.chunk.sourcePath))
       .sort((a, b) => a.distance - b.distance);
     const keep = rerank ? Math.max(k, rerankCandidates) : k;
     type Pooled = { chunk: Chunk; index: number; distance: number; rerankScore?: number };
@@ -334,6 +369,8 @@ async function main(): Promise<void> {
         index: keywordIndex!,
         physicalCollection: evalCollection,
         limit: fetchCount, // the same number of candidates the vector search fetched
+        // The keyword half reads the same documents the vector half was limited to.
+        ...(scopedSourcePaths ? { sourcePaths: [...scopedSourcePaths] } : {}),
         fetchByIds: async (ids) => ids
           .map((id) => Number(id.slice("eval:".length)))
           .filter((index) => Number.isInteger(index) && index >= 0 && index < chunks.length)
@@ -428,6 +465,9 @@ async function main(): Promise<void> {
       foundChars: ranked.reduce((sum, c) => sum + c.chunk.text.length, 0),
       correctRejection: expect === null ? bestDistance === null || bestDistance > threshold : null,
       ...(keyword ? { keyword } : {}),
+      // The documents this run searched within (absent: the whole corpus, or --no-files).
+      ...(namedPaths ? { files: item.files } : {}),
+      ...(expectedPaths ? { limitedTo: item.expect!.file } : {}),
       retrieved,
     });
   }
@@ -489,6 +529,14 @@ async function main(): Promise<void> {
     console.log(`Keyword search (weight ${keywordWeight}): mean matches ${fixed(mean(outcomes.map((o) => o.matches)), 1)}; not applied for ${notApplied.length}/${results.length} questions`
       + (reasons.size > 0 ? ` (${[...reasons].map(([reason, n]) => `${reason}: ${n}`).join(", ")})` : ""));
   }
+  const scoped = results.filter((r) => r.files !== undefined);
+  if (scoped.length > 0) {
+    console.log(`File-scoped questions: ${scoped.length} searched within the documents they name${scoped.some((r) => r.firstHitRank === null) ? `, ${scoped.filter((r) => r.firstHitRank === null).length} of them missed` : ""}; --no-files drops the limit for a comparison run`);
+  }
+  const limited = results.filter((r) => r.limitedTo !== undefined);
+  if (limited.length > 0) {
+    console.log(`--limit-to-expected: ${limited.length} questions searched within their expected document only${limited.some((r) => r.firstHitRank === null) ? `, ${limited.filter((r) => r.firstHitRank === null).length} of them missed` : ""}`);
+  }
   const unsupportedList = fileStatus.filter((f) => f.status === "unsupported").map((f) => f.file);
   console.log(`Unsupported files (${unsupportedList.length}): ${unsupportedList.join(", ") || "none"}`);
   for (const failed of fileStatus.filter((f) => f.status === "failed")) console.log(`Failed to load ${failed.file}: ${failed.error}`);
@@ -512,6 +560,8 @@ async function main(): Promise<void> {
     startedAt: new Date().toISOString(),
     parameters: {
       chunkSize, chunkOverlap, k, threshold, model: embeddingModel,
+      ...(ignoreFiles ? { noFiles: true } : {}),
+      ...(limitToExpected ? { limitToExpected: true } : {}),
       ...(neighbourWindow !== null ? { neighbours: neighbourWindow } : {}),
       ...(hybrid ? { hybrid: true, keywordWeight } : {}),
       ...(rerank ? { rerankModel, rerankCandidates, minScore, rerankMsPerQuestion: Math.round(rerankMs / results.length) } : {}),
