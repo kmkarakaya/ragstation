@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
+import { AUDIT_CHANNELS, auditChannelCondition, auditChannelOf } from "../src/observability/auditChannels.js";
 import { auditUrl, auditValue } from "../src/observability/auditChanges.js";
 import { auditSafeText, createAuditThrottle, takeLayered } from "../src/observability/auditThrottle.js";
 import { parseTrustProxy } from "../src/config.js";
@@ -178,6 +179,71 @@ describe("audit log filters", () => {
     const rest = await registry.listAuditLog!(tenantA, { channel: ["mcp", "website"], limit: 2, cursor: page.nextCursor });
     assert.deepEqual(rest.auditLog.map((row) => row.operation), ["retrieve"], "the third row is the website's search");
     assert.equal(rest.nextCursor, null);
+    registry.close?.();
+  });
+});
+
+describe("the channel rule, on the inputs the SQL and the row's field could disagree on", () => {
+  /**
+   * The rule (`auditChannelOf`, what every row's `channel` field reads) and the SQL the filter runs
+   * (`auditChannelCondition`) must name the same channel for every stored row. These are the inputs where the
+   * first spelling of the SQL said something else: an empty origin and an origin that is not a text (the SQL
+   * called both `website`), and a path whose case differs (SQLite's LIKE folds ASCII case). The inputs the two
+   * always agreed on are pinned too: the rate limiter's row (the public path, no transport), a missing path, an
+   * admin path, a JSON-null origin.
+   */
+  const EDGE_ROWS: Array<{ details: Record<string, unknown>; channel: string | null }> = [
+    { details: { method: "POST", path: "/v1/rag/mcp", statusCode: 200, transport: "mcp", tool: "ragstation_search" }, channel: "mcp" },
+    { details: { method: "POST", path: "/v1/rag/mcp", statusCode: 429 }, channel: "mcp" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200, origin: "https://shop.example.com" }, channel: "website" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200 }, channel: "app" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200, origin: "" }, channel: "app" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200, origin: null }, channel: "app" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200, origin: 443 }, channel: "app" },
+    { details: { method: "POST", path: "/v1/rag/collections/c1/retrieve", statusCode: 200, origin: { page: "/" } }, channel: "app" },
+    { details: { method: "POST", path: "/V1/RAG/collections/c1/retrieve", statusCode: 200, origin: "https://shop.example.com" }, channel: null },
+    { details: { method: "POST", path: "/V1/RAG/MCP", statusCode: 200 }, channel: null },
+    { details: { method: "PUT", path: "/v1/admin/settings", statusCode: 200, origin: "http://localhost:3010" }, channel: null },
+    { details: { method: "POST", statusCode: 200 }, channel: null },
+  ];
+
+  const keyOf = (row: { operation: string; details?: Record<string, unknown> }) => `${row.operation} ${JSON.stringify(row.details)}`;
+
+  it("names the channel of each row directly, the rule the row's field reads", () => {
+    for (const row of EDGE_ROWS) assert.equal(auditChannelOf(row.details), row.channel, JSON.stringify(row.details));
+    assert.equal(auditChannelOf(undefined), null);
+  });
+
+  it("the filter keeps exactly the rows the rule names, and every kept row answers that channel", async () => {
+    const registry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
+    for (const row of EDGE_ROWS) {
+      await registry.appendOperationalLog!({ tenantId: "tenant-a", operation: "retrieve", status: "succeeded", details: row.details });
+    }
+    const kept = async (channels: string[]) =>
+      (await registry.listAuditLog!(tenantA, channels.length > 0 ? { channel: channels } : {})).auditLog;
+
+    // No filter: every row, each answering the channel the rule names it.
+    const all = await kept([]);
+    assert.equal(all.length, EDGE_ROWS.length);
+    for (const row of all) {
+      const expected = EDGE_ROWS.find((edge) => JSON.stringify(edge.details) === JSON.stringify(row.details))!.channel;
+      assert.equal(row.channel ?? null, expected, JSON.stringify(row.details));
+    }
+
+    // Each channel, on its own: the filter keeps exactly the rows the rule names, and every row it keeps answers
+    // that channel — the filter and the field checked against each other on the same rows.
+    for (const channel of AUDIT_CHANNELS) {
+      const expected = EDGE_ROWS.filter((edge) => edge.channel === channel).map((edge) => keyOf({ operation: "retrieve", details: edge.details })).sort();
+      const rows = await kept([channel]);
+      assert.deepEqual(rows.map(keyOf).sort(), expected, `channel=${channel}`);
+      for (const row of rows) assert.equal(row.channel, channel, JSON.stringify(row.details));
+    }
+
+    // The three together are every public row, and a row the rule gives no channel is in none of them.
+    assert.equal((await kept([...AUDIT_CHANNELS])).length, EDGE_ROWS.filter((edge) => edge.channel !== null).length);
+
+    // An unknown channel is an error in the SQL builder, never a condition that keeps the rows it should not.
+    assert.throws(() => auditChannelCondition("nope"), /Unknown audit log channel/);
     registry.close?.();
   });
 });

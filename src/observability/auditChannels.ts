@@ -35,20 +35,33 @@ export function auditChannelOf(details: Record<string, unknown> | undefined | nu
   return typeof details?.origin === "string" && details.origin !== "" ? "website" : "app";
 }
 
-/** The SQL expression that reads a row's path out of its stored details (`details_json`). */
+/** The SQL expression that reads a row's path and origin out of its stored details (`details_json`). */
 const PATH = "json_extract(details_json, '$.path')";
 const ORIGIN = "json_extract(details_json, '$.origin')";
+const ORIGIN_TYPE = "json_type(details_json, '$.origin')";
 
 /**
  * The SQL that keeps the rows of one channel, for the audit log query's `channel` filter. A channel is one of
  * AUDIT_CHANNELS and never a caller's text in the query it builds: an unknown one is an error, not a condition.
+ *
+ * The two spellings of the rule must name the same channel for every stored row, so the SQL says what the rule
+ * says for every input, not only the ones the writers produce today:
+ *
+ * - the public prefix is `GLOB`, which is case-sensitive, because the rule's `startsWith` is; SQLite's `LIKE`
+ *   folds ASCII case, so `LIKE` would put `/V1/RAG/…` in a channel the rule gives none to;
+ * - a row is a website only when its `origin` is a non-empty text, as in the rule: an empty origin, a JSON null
+ *   and a value that is not a string (a number, an object) all make the row an app, where `origin IS NOT NULL`
+ *   said website for the empty one and the non-text one;
+ * - the app case negates that condition through `COALESCE`: `json_type` is NULL when the field is missing or a
+ *   JSON null, and `NOT NULL` is NULL, which would drop those rows from the app filter as well.
  */
 export function auditChannelCondition(channel: string): string {
-  const publicRow = `(${PATH} LIKE '${PUBLIC_PATH_PREFIX}%' AND ${PATH} <> '${MCP_ENDPOINT_PATH}')`;
+  const publicRow = `(${PATH} GLOB '${PUBLIC_PATH_PREFIX}*' AND ${PATH} <> '${MCP_ENDPOINT_PATH}')`;
+  const websiteOrigin = `(${ORIGIN_TYPE} = 'text' AND ${ORIGIN} <> '')`;
   switch (channel) {
     case "mcp": return `(${PATH} = '${MCP_ENDPOINT_PATH}')`;
-    case "website": return `(${publicRow} AND ${ORIGIN} IS NOT NULL)`;
-    case "app": return `(${publicRow} AND ${ORIGIN} IS NULL)`;
+    case "website": return `(${publicRow} AND ${websiteOrigin})`;
+    case "app": return `(${publicRow} AND NOT COALESCE(${websiteOrigin}, 0))`;
     default: throw new Error(`Unknown audit log channel: ${channel}. Use ${AUDIT_CHANNELS.join(", ")}.`);
   }
 }
