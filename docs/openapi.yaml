@@ -6257,6 +6257,7 @@ components:
           enum:
             - publicBaseUrl
             - requireAccessKey
+            - maxSearchFiles
             - queueTimeoutMs
             - maxConcurrentIndexJobs
             - rateLimitPerMinute

@@ -221,6 +221,26 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     }
   });
 
+  it("maxSearchFiles is 20 by default, in Apps & websites, bounded 1 to 200, and applies at once", async () => {
+    assert.equal(SETTING_DEFAULTS.maxSearchFiles, 20);
+    const definition = SETTING_DEFINITIONS.find((entry) => entry.key === "maxSearchFiles");
+    assert.deepEqual([definition?.group, definition?.type, definition?.min, definition?.max], ["apps", "integer", 1, 200]);
+    await start();
+    const admin = await login("admin");
+    const read = await call("GET", "/v1/admin/settings", undefined, { cookie: admin });
+    assert.ok(read.body.groups.find((group: any) => group.id === "apps").settings.some((entry: any) => entry.key === "maxSearchFiles"));
+    assert.deepEqual([setting(read.body, "maxSearchFiles").value, setting(read.body, "maxSearchFiles").default], [20, 20]);
+
+    assert.equal((await put(admin, { maxSearchFiles: 0 })).status, 400);
+    assert.equal((await put(admin, { maxSearchFiles: 201 })).status, 400);
+    assert.equal(runtimeConfig.maxSearchFiles, 20, "a refused change changes nothing");
+
+    await put(admin, { maxSearchFiles: 50 });
+    assert.equal(runtimeConfig.maxSearchFiles, 50);
+    await put(admin, { maxSearchFiles: null });
+    assert.equal(runtimeConfig.maxSearchFiles, 20);
+  });
+
   it("hybridSearch is on by default, in New collections, and a change reaches the create defaults at once", async () => {
     assert.equal(SETTING_DEFAULTS.hybridSearch, true);
     const definition = SETTING_DEFINITIONS.find((entry) => entry.key === "hybridSearch");

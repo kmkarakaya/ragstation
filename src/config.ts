@@ -237,6 +237,7 @@ function envBoolean(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
 export const SETTING_DEFAULTS = {
   publicBaseUrl: "",
   requireAccessKey: true,
+  maxSearchFiles: 20,
   queueTimeoutMs: 30_000,
   maxConcurrentIndexJobs: 2,
   rateLimitPerMinute: 60,
@@ -327,6 +328,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     /** "" or the server's public address without a trailing slash. */
     publicBaseUrl: defaults.publicBaseUrl,
     requireAccessKey: defaults.requireAccessKey,
+    /** The most file names one search request (`files`) may name: /retrieve, /query and the MCP search tool. */
+    maxSearchFiles: defaults.maxSearchFiles,
     /** Model parameters of answer generation; null/undefined = the provider's default (not sent). */
     chat: {
       temperature: undefined as number | undefined,

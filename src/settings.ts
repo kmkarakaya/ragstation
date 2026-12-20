@@ -72,6 +72,12 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     schema: z.boolean(),
   },
   {
+    key: "maxSearchFiles", group: "apps", type: "integer", min: 1, max: 200,
+    label: "Files per search",
+    description: "The most file names one search may name in its files option (retrieve, query and the MCP search tool); every name must be a document of the collection.",
+    schema: int(1, 200),
+  },
+  {
     key: "queueTimeoutMs", group: "load", type: "integer", unit: "ms", min: 1000, max: 600_000,
     label: "Longest wait in a queue",
     description: "How long a search or an answer may wait for its embedding model or chat service before 503 MODEL_BACKPRESSURE with Retry-After.",
@@ -298,6 +304,7 @@ export function validateSettingsChange(current: SettingValues, change: Record<st
 export function applySettings(runtimeConfig: ResolvedConfig, values: SettingValues): void {
   runtimeConfig.publicBaseUrl = values.publicBaseUrl;
   runtimeConfig.requireAccessKey = values.requireAccessKey;
+  runtimeConfig.maxSearchFiles = values.maxSearchFiles;
   runtimeConfig.queueTimeoutMs = values.queueTimeoutMs;
   runtimeConfig.maxConcurrentIndexJobs = values.maxConcurrentIndexJobs;
   runtimeConfig.rateLimitEnabled = values.rateLimitPerMinute > 0;
