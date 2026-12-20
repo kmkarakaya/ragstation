@@ -187,12 +187,14 @@ describe("admin panel MCP test", () => {
     // A refusal is not the colour of a failure: amber, the panel's "not an error, but look" tone.
     assert.ok(view.includes('createBadge(`${usage.refused} refused`, getStatusColor("warn"))'));
     assert.ok(view.includes("last ${formatDateTime(usage.lastUsedAt)}"));
-    // A key the answer does not list has no MCP use, and the note says what the counts cover (the setting's window).
-    assert.ok(view.includes('createEl("span", "italic", "No MCP call yet")'));
-    assert.ok(view.includes("entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? \"\" : \"s\"} are deleted daily."));
-    assert.ok(view.includes("this server keeps them for ever"), "logRetentionDays null: kept for ever, said as much");
-    // A failed read says so instead of showing "no MCP call" for every key.
-    assert.ok(view.includes("if (state.useInApp.mcpUsageError) return;"));
+    // A key the answer does not list has no counted call — not "no call", since the listing tools leave no row —
+    // and the note says what the counts cover (the calls that leave a row, and the setting's window).
+    assert.ok(view.includes('createEl("span", "italic", "No counted MCP call")'));
+    assert.ok(view.includes("a search, a read-around, and a request the key's rate limit turned away. Listing the collections or the documents leaves none."));
+    assert.ok(view.includes("Entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? \"\" : \"s\"} are deleted daily."));
+    assert.ok(view.includes("This server keeps every row."), "logRetentionDays null: kept for ever, said as much");
+    // A failed read says so on the screen instead of showing an empty list.
+    assert.ok(view.includes("Could not load the MCP use of the keys"));
     assert.ok(view.includes('showErrorToast(error, "Could not load the MCP use")'));
     // Everyone signed in reads it (the route's capability is `read`, as the Audit log's), so it is not behind the keys.
     assert.ok(view.includes("await loadMcpUsage();"), "the counts are read for every role, not only for the key managers");

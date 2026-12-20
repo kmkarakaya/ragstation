@@ -110,15 +110,20 @@ function mcpUsageByKey() {
     return new Map((state.useInApp.mcpUsage || []).map((entry) => [entry?.accessKeyId, entry]));
 }
 
-/** What the counts cover, in one line: the log keeps its rows for `logRetentionDays`, or for ever. */
+/**
+ * What the counts cover, in one line: the calls that leave an audit row, and how long the server keeps its rows
+ * (`logRetentionDays`). The two listing tools and the protocol's own requests leave none, so a key an assistant has
+ * used can still have no counted call; the line says so instead of leaving the numbers unexplained.
+ */
 function renderMcpUsageNote() {
     const note = elements.useMcpUsageNote;
     if (!note) return;
     const { mcpUsage, mcpUsageRetention, mcpUsageError } = state.useInApp;
+    const what = "MCP use counts the calls that leave an audit row: a search, a read-around, and a request the key's rate limit turned away. Listing the collections or the documents leaves none.";
     const text = mcpUsageError || mcpUsage.length === 0 ? null
         : Number.isFinite(mcpUsageRetention)
-            ? `MCP use is counted from the audit rows this server still keeps: entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? "" : "s"} are deleted daily.`
-            : "MCP use is counted from every audit row; this server keeps them for ever.";
+            ? `${what} Entries older than ${mcpUsageRetention} day${mcpUsageRetention === 1 ? "" : "s"} are deleted daily.`
+            : `${what} This server keeps every row.`;
     note.textContent = text || "";
     note.classList.toggle("hidden", !text);
 }
@@ -127,7 +132,9 @@ function renderMcpUsageNote() {
 function renderMcpUseLine(usage) {
     const line = createEl("div", "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500");
     if (!usage) {
-        line.appendChild(createEl("span", "italic", "No MCP call yet"));
+        // Not "no MCP call yet": the calls that leave no audit row (the listing tools) are not in these numbers,
+        // so the panel cannot say whether this key was used at all (the note above says what is counted).
+        line.appendChild(createEl("span", "italic", "No counted MCP call"));
         return line;
     }
     line.appendChild(createEl("span", "", `${usage.calls} MCP call${usage.calls === 1 ? "" : "s"}`));
@@ -150,7 +157,12 @@ function renderMcpUsageSection() {
     if (!list) return;
     renderMcpUsageNote();
     clearNode(list);
-    if (state.useInApp.mcpUsageError) return;
+    // A failed read is on the screen, not only in a toast that is gone in five seconds: an empty list next to the
+    // keys would read as "no key was used", which is not what happened.
+    if (state.useInApp.mcpUsageError) {
+        list.appendChild(createEl("p", "text-xs text-rose-700", "Could not load the MCP use of the keys; the keys are in the Use in your app tab."));
+        return;
+    }
     const usage = mcpUsageByKey();
     const keys = canManageKeys() ? state.useInApp.keys : [];
     const rows = keys.map((key) => ({ name: key.name, usage: usage.get(key.id) || null }));

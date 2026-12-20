@@ -874,7 +874,7 @@ How each access key is used over MCP (`POST /v1/rag/mcp`), counted from the audi
 - `name` is the key's current name, or for a deleted key (`deleted: true`, whose rows are still counted) the last name the log recorded.
 - Query params: `collectionId` (repeatable), checked with the same tenant visibility rules as [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). Capability: `read`, like the other audit routes — it adds nothing the raw rows do not already give (no question text, no address, no user). Returns `Cache-Control: no-store`.
 
-The panel shows it in the collection's **Use in your app** tab, next to each access key.
+The panel shows it in the collection's **AI assistants** tab, one card per key of the collection: every role that may read the audit log sees it (the capability is `read`, and the entry names the key itself, so no key list is needed), and an admin sees the keys with no counted call too, marked as such. A key that cannot be counted says so on the screen when this route fails, instead of an empty list.
 
 ### `POST /v1/admin/collections/validate`
 
