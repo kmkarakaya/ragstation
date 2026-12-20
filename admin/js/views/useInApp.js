@@ -210,11 +210,31 @@ function renderMcpUsageSection() {
     });
 }
 
+/**
+ * The AI assistants tab with no key to work with — a collection that has none, or a user who may not read one. The
+ * picker is out of the way, the note says what is missing and where it comes from, and the MCP test's buttons stay
+ * on the screen looking disabled (mcpTest.js) instead of offering a connection that cannot be made.
+ */
+function renderNoKeyState(manage) {
+    const note = elements.useMcpNoKeyNote;
+    if (!note) return;
+    const withoutKey = !manage || state.useInApp.keys.length === 0;
+    elements.useMcpKeySection?.classList.toggle("hidden", withoutKey);
+    note.classList.toggle("hidden", !withoutKey);
+    if (withoutKey) {
+        elements.useMcpNoKeyText.textContent = manage
+            ? "This collection has no access key, and an AI assistant cannot connect without one."
+            : "An AI assistant connects with an access key. Only an admin can see or create one, so ask an admin for a key for this collection.";
+        elements.linkUseMcpCreateKey?.classList.toggle("hidden", !manage);
+    }
+}
+
 /** Everything drawn from the collection's keys: their cards, the AI assistants tab's MCP use and its test. */
 function renderKeysAndMcp() {
     renderAccessKeys();
     renderMcpUsageSection();
     renderMcpTest(canManageKeys());
+    renderNoKeyState(canManageKeys());
 }
 
 function renderAccessKeys() {
@@ -356,10 +376,19 @@ async function loadSnippets() {
     renderSnippets();
 }
 
-/** The AI assistants tab's own answer: the two samples of the key its picker holds (no mode: they are not a search). */
+/**
+ * The AI assistants tab's own answer: the two samples of the key its picker holds (no mode: they are not a search).
+ * With no key the answer is not asked for at all: the server would fill the samples with a YOUR_ACCESS_KEY
+ * placeholder, which is text the user must not copy into an assistant.
+ */
 async function loadMcpSnippets() {
     const { collectionId, mcpKeyId } = state.useInApp;
     if (!collectionId) return;
+    if (!canManageKeys() || !mcpKeyId) {
+        state.useInApp.mcpSnippets = null;
+        renderMcpSetup(canManageKeys());
+        return;
+    }
     const current = () => state.useInApp.collectionId === collectionId && state.useInApp.mcpKeyId === mcpKeyId;
     try {
         const data = await apiRequest(adminCollectionSnippetsUrl(collectionId, mcpKeyId || undefined));
@@ -453,6 +482,11 @@ export function setupUseInAppTab() {
     elements.useCodeKind?.addEventListener("change", () => {
         state.useInApp.kind = elements.useCodeKind.value;
         renderSnippets();
+    });
+    // The no-key note sends the user to the tab where a key is created, through its own tab button.
+    elements.linkUseMcpCreateKey?.addEventListener("click", (event) => {
+        event.preventDefault();
+        elements.useTabBtn?.click();
     });
     // The AI assistants tab's picker: the two setup samples carry this key and the test signs in with it.
     elements.useMcpKey?.addEventListener("change", () => {

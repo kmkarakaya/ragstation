@@ -96,6 +96,28 @@ describe("admin panel MCP test", () => {
     assert.ok(help.includes('assistants: { label: "AI assistants"'), "and its own help topic");
   });
 
+  it("says in the tab that an access key is needed when there is none, and where one is created", async () => {
+    const [html, useInApp] = await Promise.all([readAdminFile("index.html"), readAdminFile("js/views/useInApp.js")]);
+    const tab = tabOf(html, "assistants", "chatbot");
+    // The note is in the tab, before the setup it stands in for, and it is hidden until there is no key to use.
+    assert.ok(tab.includes('id="useMcpNoKeyNote" class="hidden'), "the note is hidden while the tab has a key");
+    assert.ok(tab.includes('id="useMcpNoKeyText"'), "the wording is written from the state, not fixed in the page");
+    const at = (needle: string) => tab.indexOf(needle);
+    assert.ok(at('id="useMcpKeySection"') < at('id="useMcpNoKeyNote"') && at('id="useMcpNoKeyNote"') < at('id="useMcpConnectionSection"'),
+      "the note stands where the picker and the setup are");
+    assert.match(tab, /id="linkUseMcpCreateKey"[^>]*>Create an access key in the Use in your app tab<\/a>/, "the link names the tab a key is created in");
+    // The two sentences: for one who may create a key, and for one who may not (they cannot, so no link is offered).
+    assert.ok(useInApp.includes("This collection has no access key, and an AI assistant cannot connect without one."));
+    assert.ok(useInApp.includes("Only an admin can see or create one, so ask an admin for a key for this collection."));
+    assert.ok(useInApp.includes('elements.linkUseMcpCreateKey?.classList.toggle("hidden", !manage)'), "no link for the one who cannot create one");
+    // And no placeholder text is fetched to show: the samples are not asked for without a key.
+    assert.ok(useInApp.includes("if (!canManageKeys() || !mcpKeyId) {"), "the server's placeholder samples are never drawn");
+    // The test's buttons look disabled while they are (the panel's disabled tone, as its other buttons).
+    for (const id of ["btnUseMcpConnect", "btnUseMcpCall"]) {
+      assert.match(tab, new RegExp(`id="${id}"[^>]*disabled:opacity-50 disabled:cursor-not-allowed`), `${id} looks disabled`);
+    }
+  });
+
   it("offers the passages of the last search to pick from, and says which value is not one of them", () => {
     const search = { structuredContent: { passages: [
       { passageId: "id-1", file: "handbook.pdf", location: "page 3", content: "Employees get 30 days of leave, and more\n   if they ask." },
