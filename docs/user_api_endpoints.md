@@ -644,10 +644,28 @@ operator can tell a search of two documents from a search of the whole collectio
   A suggestion is a small spelling difference, the same name in another letter case or with Turkish letters, or a
   name whose sub-folder or extension was left out. When nothing in the collection is close, that name's
   `suggestions` is an empty list and the message points at the document list.
-- **Chunks indexed under another root are not found.** The name is turned into a path of the collection's folder on
-  this server; an index built on another machine or under another root and copied over keeps its old paths, so a
-  `files` search of it returns nothing for those chunks. The remedy is to re-index the collection (a full rebuild
-  rewrites the paths). The same limitation already applies to deleting a document of such an index.
+- **Chunks the index holds under another root are answered with `409 SEARCH_FILES_ROOT_MISMATCH`, not with silence.**
+  A name is turned into a path of the collection's folder on this server; an index built on another machine or under
+  another root and copied over keeps its old paths, so no filter on this server can find those chunks. When a search
+  of the named documents comes back empty, the server reads up to 500 of the paths the index does store and, when a
+  named document's chunks are among them under another path, answers:
+
+  ```json
+  {
+    "code": "SEARCH_FILES_ROOT_MISMATCH",
+    "message": "This collection's index holds the chunks of \"hr/policies/leave.pdf\" under the paths of the root they were indexed in, which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.",
+    "status": 409,
+    "details": { "documents": 1, "files": ["hr/policies/leave.pdf"] }
+  }
+  ```
+
+  `details.documents` counts all of them and `details.files` lists up to 20 names. The remedy is a re-index of the
+  collection (a full rebuild rewrites the paths). **A search that comes back empty for another reason** — nothing
+  within the collection's distance threshold, for example — **is answered as it always was**; the read of stored
+  paths happens only on an empty result, so a search that finds chunks never pays for it, and a collection whose
+  index is too large for the read to tell keeps its empty answer. The same root limitation already applies to
+  deleting a document of such an index; the permanent fix (a root-independent name stored in each chunk) is planned
+  in [the roadmap](./roadmap.md#later).
 
 ### Reranking
 
@@ -785,7 +803,7 @@ AI assistants that speak the [Model Context Protocol](https://modelcontextprotoc
 - `content`, and `distanceScore` (lower is closer, 3 decimals); `rerankScore` with a reranker; `ocr` and `ocrConfidence` for text read by OCR;
 - `passageId`: the identifier `ragstation_read_around` reads around this passage with. It is opaque to the model and present only for a passage the index can locate (one with a chunk index — with [neighbouring passages](#neighbouring-passages) on, a context passage always has one; a passage without a chunk index, which the index cannot position, has none and cannot be read around).
 
-A call may name documents in `files`: the names `ragstation_list_documents` gives (relative to the collection's folder), at most the setting `maxSearchFiles` (default 20). The result then echoes them in `files`, and the same rule as [`retrieve`](#retrieve-within-given-documents) applies — `k`, the threshold, the reranker, hybrid search and neighbouring passages behave as over the whole collection, the limit is applied inside the database. A name the collection does not hold fails the call before it searches with `SEARCH_FILES_NOT_FOUND`, whose text tells the model to read the document list and names the closest names the collection holds; more names than allowed fail the same way with `SEARCH_FILES_TOO_MANY`. The audit row of the call records `details.files` (the question stays behind the *Keep questions* setting).
+A call may name documents in `files`: the names `ragstation_list_documents` gives (relative to the collection's folder), at most the setting `maxSearchFiles` (default 20). The result then echoes them in `files`, and the same rule as [`retrieve`](#retrieve-within-given-documents) applies — `k`, the threshold, the reranker, hybrid search and neighbouring passages behave as over the whole collection, the limit is applied inside the database. A name the collection does not hold fails the call before it searches with `SEARCH_FILES_NOT_FOUND`, whose text tells the model to read the document list and names the closest names the collection holds; more names than allowed fail the same way with `SEARCH_FILES_TOO_MANY`; and a call whose named documents' chunks the index holds under the paths of another root fails with the text `SEARCH_FILES_ROOT_MISMATCH` gives, which says the owner must re-index the collection rather than the model trying other names. The audit row of the call records `details.files` (the question stays behind the *Keep questions* setting).
 
 With [neighbouring passages](#neighbouring-passages) on, the passages are the `context` passages (what `query` gives the chat model), each with the scores of the best passage found inside it. A result carries at most 20,000 characters of passage text: lower-ranked passages beyond that are left out (`omittedPassages` and a `note` say how many), and only a first passage longer than all of it is cut (`truncated`). No passages is not an error: the result then has `distanceScoreThreshold`, `thresholdLeftOut`, `nearestLeftOutDistance` (when something was left out) and a `note` that says why.
 
@@ -817,6 +835,7 @@ With [neighbouring passages](#neighbouring-passages) on, the passages are the `c
 | `ANSWER_NOT_IN_RETRIEVED_CONTEXT` | `422` | Chunks were retrieved but cannot support a grounded answer. `details` also carries `thresholdLeftOut` (and `nearestLeftOutDistance` when above 0) |
 | `SEARCH_FILES_TOO_MANY` | `400` | A search that named documents (`/retrieve`, `/query`, the MCP tool `ragstation_search`): its `files` list is longer than the setting `maxSearchFiles` (Apps & websites; default 20, at most 200). `details`: `maxSearchFiles`, `given` |
 | `SEARCH_FILES_NOT_FOUND` | `400` | A search that named documents: a name in `files` is not a document of this collection. `details.files` names each unknown one and lists up to 3 similar names of the collection (`[]` when nothing is close); the message then points at the document list. Over MCP the call fails with a text that tells the model to read the document list and names the closest names it holds |
+| `SEARCH_FILES_ROOT_MISMATCH` | `409` | A search that named documents came back empty and the collection's index holds those documents' chunks under the paths of the root it was indexed in, which this server does not have (an index copied across machines or roots). Re-index the collection: it writes those paths again. `details`: `documents` (how many) and `files` (up to 20 of their names). Over MCP the call fails with a text that tells the model the owner must re-index |
 | `PASSAGE_NOT_FOUND` | `404` | The MCP tool `ragstation_read_around` only: its `passageId` names no passage of the key's collection's active index — a re-index changed the chunks, the id is from another collection, it was never issued, or it names a range wider than a search can issue. The model is told to search again; no other collection, index or file is reachable with the id, and a forged one costs the server no more than an unknown one |
 | `EMPTY_MODEL_RESPONSE` | `502` | Model returned an empty answer |
 | `MODEL_BACKPRESSURE` | `503` | Timeout, overload, or the vector store cannot be reached (its database is not running, refused the connection, or its address does not resolve). After a queue timeout (a request waited longer than *Longest wait in a queue*, Settings > Load, default 30 s) it has a `Retry-After` header (seconds) and `details: { stage, waitedMs, retryAfterSeconds }` (`stage` is `queued` or `generation_queued`; `Retry-After` and `retryAfterSeconds` are the same value, 3 with the default 30 s). When a step stopped before it finished, `details.cause` says why: `step_timeout` (longer than Settings > Load > *Step timeout*) or `provider_timeout` (the model's service stopped it: its own timeout, or it closed the connection). A vector store that could not be reached carries neither: nothing waited in a queue and no step was cut off, so there is no `Retry-After` and no `details`, and the message names the store rather than the database's own error |

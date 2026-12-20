@@ -244,6 +244,9 @@ paths:
           description: >-
             EMBEDDING_DIMENSION_MISMATCH. The query embedding has a different vector size than the collection's
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
+            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them and the
+            collection's index stores those documents under the paths of the root it was indexed in; details
+            contains documents and files. Re-index the collection, which writes those paths again.
           content:
             application/json:
               schema:
@@ -364,6 +367,9 @@ paths:
           description: >-
             EMBEDDING_DIMENSION_MISMATCH. The query embedding has a different vector size than the collection's
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
+            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them and the
+            collection's index stores those documents under the paths of the root it was indexed in; details
+            contains documents and files. Re-index the collection, which writes those paths again.
           content:
             application/json:
               schema:
