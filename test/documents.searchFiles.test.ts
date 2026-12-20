@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { ResolvedConfig } from "../src/config.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
-import { MAX_FILE_SUGGESTIONS, resolveSearchFiles, suggestFileNames } from "../src/documents/searchFiles.js";
+import { MAX_FILE_SUGGESTIONS, fileNameMatcher, resolveSearchFiles, suggestFileNames } from "../src/documents/searchFiles.js";
 import { HttpError } from "../src/http/errors.js";
 
 // The names a request gives, turned into the paths the chunks store, and the suggestions an unknown name gets.
@@ -45,6 +45,34 @@ describe("suggestFileNames", () => {
     // Nothing in the collection is close to this one.
     assert.deepEqual(suggestFileNames("zzzzqqqq", known), []);
     assert.deepEqual(suggestFileNames("no/such/file/name/at/all.xlsx", known), []);
+  });
+});
+
+describe("fileNameMatcher", () => {
+  // The two names of one folder can only be written on a case-sensitive file system (Windows and macOS refuse the
+  // second), so the collision itself is checked here, on the list of names, and not through the folder scan.
+  const both = ["Rapor.md", "rapor.md"];
+
+  it("gives an exact name its own file, when the collection holds two that differ only in case", () => {
+    const match = fileNameMatcher(both);
+    assert.equal(match("rapor.md"), "rapor.md");
+    assert.equal(match("Rapor.md"), "Rapor.md");
+  });
+
+  it("falls back to the folded match, and to the first listed name, when no name is exact", () => {
+    const match = fileNameMatcher(both);
+    assert.equal(match("RAPOR.MD"), "Rapor.md");
+    // Turkish letters fold the same way as letter case.
+    const turkish = fileNameMatcher(["Çalışan Raporu.md", "çalışan raporu.md"]);
+    assert.equal(turkish("ÇALIŞAN RAPORU.MD"), "Çalışan Raporu.md");
+    assert.equal(turkish("calisan raporu.md"), "Çalışan Raporu.md");
+  });
+
+  it("answers the exact name when the collection holds one file and the request changes its case", () => {
+    const match = fileNameMatcher(["çalışan raporu 2026.md"]);
+    assert.equal(match("çalışan raporu 2026.md"), "çalışan raporu 2026.md");
+    assert.equal(match("ÇALIŞAN RAPORU 2026.MD"), "çalışan raporu 2026.md");
+    assert.equal(match("no-such-file.txt"), undefined);
   });
 });
 

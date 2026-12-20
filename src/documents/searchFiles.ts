@@ -87,6 +87,28 @@ export function suggestFileNames(unknown: string, known: readonly string[], limi
 }
 
 /**
+ * The matcher of one collection's names: the name of the document list a request's name stands for, or undefined
+ * when the collection holds nothing like it.
+ *
+ * A name the list holds **word for word** stands for itself, whatever else folds to it: on a case-sensitive file
+ * system a folder can hold `Rapor.md` and `rapor.md` at once, and a request for either one must search that one
+ * and not the other. Only when the list holds no such name does the folded match take over (letter case and
+ * Turkish letters are not a difference), and then the first of them the folder scan lists is the one.
+ */
+export function fileNameMatcher(listed: readonly string[]): (requested: string) => string | undefined {
+  const exact = new Set(listed.map((name) => name.normalize("NFC")));
+  const byFoldedName = new Map<string, string>();
+  for (const name of listed) {
+    const folded = normalizeForKeywords(name);
+    if (!byFoldedName.has(folded)) byFoldedName.set(folded, name);
+  }
+  return (requested) => {
+    const wanted = requested.normalize("NFC");
+    return exact.has(wanted) ? wanted : byFoldedName.get(normalizeForKeywords(wanted));
+  };
+}
+
+/**
  * Checks a request's `files` against the collection's document list and answers the stored `sourcePath` of each.
  *
  * Throws `HttpError` 400 `SEARCH_FILES_TOO_MANY` when the list is longer than the setting `maxSearchFiles`, and
@@ -118,18 +140,13 @@ export async function resolveSearchFiles(input: {
   const source = await resolveCollectionSource(runtimeConfig, collection);
   const listed = await listCollectionFiles(source.folder);
   const names = listed.map((file) => file.name);
-  // Names are matched the way suggestions are: folded, so a letter case or a Turkish letter is not a difference.
-  const byFoldedName = new Map<string, string>();
-  for (const name of names) {
-    const folded = normalizeForKeywords(name);
-    if (!byFoldedName.has(folded)) byFoldedName.set(folded, name);
-  }
+  const matchName = fileNameMatcher(names);
 
   const sourcePaths: string[] = [];
   const unknown: string[] = [];
   const seen = new Set<string>();
   for (const name of files) {
-    const listedName = byFoldedName.get(normalizeForKeywords(name));
+    const listedName = matchName(name);
     if (listedName === undefined) {
       unknown.push(name);
       continue;
