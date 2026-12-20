@@ -938,7 +938,9 @@
                     </div>
                 </details>
 
-                <!-- MCP test: the panel is an MCP client of POST /v1/rag/mcp with one of the collection's keys (admins only, like the keys). -->
+                <!-- MCP test: the panel is an MCP client of POST /v1/rag/mcp with one of the collection's keys (admins only, like the keys).
+                     The two steps are in order: the connect button is always there, and the call block below it stays out of the way until
+                     the connection worked (admin/js/views/mcpTest.js, renderCallStep). -->
                 <section id="useMcpSection" class="hidden space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">MCP test</h4>
                     <p class="text-xs text-slate-600">Connect to this collection's MCP server as an AI assistant would, list its tools and call one. The requests and answers are shown below.</p>
@@ -947,32 +949,42 @@
                             <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpKey">Access key</label>
                             <select id="useMcpKey" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
                         </div>
-                        <div>
-                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpTool">Tool</label>
-                            <select id="useMcpTool" disabled class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpK">Passages (k, optional)</label>
-                            <input type="number" id="useMcpK" min="1" max="50" step="1" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpQuestion">Question (for the search tool)</label>
-                        <input type="text" id="useMcpQuestion" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="e.g. What is hybrid search?">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageId">Passage id (for the read-around tool)</label>
-                        <input type="text" id="useMcpPassageId" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-mono" placeholder="the passageId a search returned" autocomplete="off">
-                        <p id="useMcpPassageNote" class="mt-1 text-xs text-slate-500"></p>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageChoice">A passage of the last search (fills the field above)</label>
-                        <select id="useMcpPassageChoice" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white" disabled></select>
                     </div>
                     <div class="flex flex-wrap items-center gap-3">
                         <button type="button" id="btnUseMcpConnect" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">Connect and list tools</button>
-                        <button type="button" id="btnUseMcpCall" disabled class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Call tool</button>
                         <p id="useMcpStatus" class="text-xs text-slate-500"></p>
+                    </div>
+
+                    <!-- Step 2: calling a tool. Hidden until "Connect and list tools" worked, and hidden again when the connection is
+                         lost: a key that changed, a failed connect, another collection. -->
+                    <div id="useMcpCallSection" class="hidden space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpTool">Tool</label>
+                                <select id="useMcpTool" disabled class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"></select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpK">Passages (k, optional)</label>
+                                <input type="number" id="useMcpK" min="1" max="50" step="1" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpQuestion">Question (for the search tool)</label>
+                            <input type="text" id="useMcpQuestion" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="e.g. What is hybrid search?">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageId">Passage id (for the read-around tool)</label>
+                            <input type="text" id="useMcpPassageId" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-mono" placeholder="the passageId a search returned" autocomplete="off">
+                            <p id="useMcpPassageNote" class="mt-1 text-xs text-slate-500"></p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1" for="useMcpPassageChoice">A passage of the last search (fills the field above)</label>
+                            <select id="useMcpPassageChoice" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white" disabled></select>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-3">
+                            <button type="button" id="btnUseMcpCall" disabled class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Call tool</button>
+                            <p id="useMcpCallStatus" class="text-xs text-slate-500"></p>
+                        </div>
                     </div>
                     <pre id="useMcpLog" class="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre"></pre>
                 </section>

@@ -10,7 +10,8 @@ import { API, elements, state } from "../state.js";
 const mcpUrl = () => `${API.rag}/mcp`;
 const PROTOCOL_VERSION = "2025-06-18";
 
-const mcp = { collectionId: null, keyId: "", tools: [], passages: [], nextId: 1 };
+// `connected` is what the two steps hang on: the call block is on the screen only while it is true.
+const mcp = { collectionId: null, keyId: "", tools: [], passages: [], nextId: 1, connected: false };
 
 function selectedKey() {
     return state.useInApp.keys.find((key) => key.id === mcp.keyId) || null;
@@ -24,6 +25,11 @@ function log(title, value) {
 
 function setStatus(text) {
     elements.useMcpStatus.textContent = text;
+}
+
+/** The status of the call step, under its own button: a result belongs to the button that produced it. */
+function setCallStatus(text) {
+    elements.useMcpCallStatus.textContent = text;
 }
 
 async function rpc(method, params) {
@@ -62,7 +68,7 @@ function renderKeys() {
     if (!keys.some((key) => key.id === mcp.keyId)) {
         // The chosen key is gone: the tools listed with it are not the next key's, so connect again first.
         mcp.keyId = keys.at(-1)?.id || "";
-        resetTools();
+        disconnect();
     }
     if (keys.length === 0) {
         const option = createEl("option", "", "No access key: create one above");
@@ -96,6 +102,23 @@ function resetTools() {
     renderTools();
     mcp.passages = [];
     renderPassageChoice();
+}
+
+/**
+ * The second step, on the screen only once the first worked. Everything a call needs is inside that block, so
+ * hiding it takes the whole step out of the way instead of leaving a disabled button behind, and every way the
+ * connection can be lost (`disconnect`) goes through here.
+ */
+function renderCallStep() {
+    elements.useMcpCallSection?.classList.toggle("hidden", !mcp.connected);
+    if (!mcp.connected) setCallStatus("");
+}
+
+/** The connection is gone: the tools listed with it are not the next ones, and the call step goes with them. */
+function disconnect() {
+    mcp.connected = false;
+    resetTools();
+    renderCallStep();
 }
 
 /** The passages of the last search, offered to the read-around: its passageId is what that tool takes, and nothing else. */
@@ -156,14 +179,15 @@ export function renderMcpTest(manage) {
         mcp.collectionId = state.useInApp.collectionId;
         elements.useMcpLog.textContent = "";
         setStatus("");
-        resetTools();
+        disconnect();
     }
     renderKeys();
+    renderCallStep();
 }
 
 async function connect() {
     elements.useMcpLog.textContent = "";
-    resetTools();
+    disconnect();
     try {
         setButtonLoading(elements.btnUseMcpConnect, true, "Connecting...");
         setStatus("");
@@ -172,8 +196,12 @@ async function connect() {
         mcp.tools = Array.isArray(listed?.tools) ? listed.tools : [];
         renderTools();
         const server = init?.serverInfo ? `${init.serverInfo.title || init.serverInfo.name} ${init.serverInfo.version || ""}`.trim() : "the server";
+        mcp.connected = true;
+        renderCallStep();
         setStatus(`Connected to ${server}: ${mcp.tools.length} tool(s).`);
     } catch (error) {
+        // A connection that did not work leaves the second step out of the way: nothing to call it with.
+        disconnect();
         setStatus(`Failed: ${error.message}`);
     } finally {
         setButtonLoading(elements.btnUseMcpConnect, false);
@@ -189,11 +217,11 @@ async function callTool() {
         const passages = result?.structuredContent?.passages;
         // A search's passages are what the read-around can be pointed at, so they are kept from its answer alone.
         if (!result?.isError) rememberPassages(result);
-        setStatus(result?.isError
+        setCallStatus(result?.isError
             ? `The tool returned an error: ${toolErrorText(result) || "see the answer below"}`
             : Array.isArray(passages) ? `${tool.name}: ${passages.length} passage(s).` : `${tool.name}: done.`);
     } catch (error) {
-        setStatus(`Failed: ${error.message}`);
+        setCallStatus(`Failed: ${error.message}`);
     } finally {
         setButtonLoading(elements.btnUseMcpCall, false);
     }
@@ -209,7 +237,8 @@ function toolErrorText(result) {
 export function setupMcpTest() {
     elements.useMcpKey?.addEventListener("change", () => {
         mcp.keyId = elements.useMcpKey.value;
-        resetTools();
+        // Another key is another connection: the tools listed with the old one do not belong to it.
+        disconnect();
         setStatus("");
     });
     elements.btnUseMcpConnect?.addEventListener("click", connect);
