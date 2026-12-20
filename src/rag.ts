@@ -1042,6 +1042,13 @@ export async function retrieveSources(
     fetchNeighbourChunks?: NeighbourChunkFetcher;
     /** The vector store adapter (collection operations, chunk loads, the search store); defaults to the Chroma one. */
     vectorStoreAdapter?: VectorStoreAdapter;
+    /**
+     * The stored `sourcePath` values this search reads, as the API's `files` names them (the caller has already
+     * checked they are documents of the collection). Absent: the whole collection. The limit is built by the vector
+     * store adapter and applied inside the database, before the top-k, so the k passages are the k closest of these
+     * files alone; an empty list is refused by the adapter (a request that names no file is answered earlier).
+     */
+    sourcePaths?: readonly string[];
   },
 ): Promise<RetrievalResult & { timings: RetrievalTimings }> {
   const runtimeConfig = options.runtimeConfig;
@@ -1128,13 +1135,19 @@ export async function retrieveSources(
       vectorStoreAdapter: adapter,
     });
 
+    // A search within given documents: the adapter builds its database's own filter, the store hands it to the
+    // database, and the database keeps only those files' rows before it takes the closest ones.
+    const sourcePathFilter = options.sourcePaths
+      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: options.sourcePaths })
+      : undefined;
+
     reportStage({ stage: "searching" });
     const searchStartedAt = Date.now();
     let docsWithScores;
     try {
       docsWithScores = await withTimeout(
         // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
-        vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount)),
+        vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount), sourcePathFilter),
         runtimeConfig.ragTimeoutMs,
         "Vector store search",
         options.abortSignal,

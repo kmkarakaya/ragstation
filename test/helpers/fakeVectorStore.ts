@@ -9,18 +9,21 @@ export type FakeSearchResults =
 
 /**
  * A `VectorStore` whose search returns what the test says, fixed pairs or built from (query, k). Records the
- * (query, k) calls for assertions.
+ * (query, k, filter) calls for assertions; `filter` is what the retrieval code passed as the store's filter
+ * argument (undefined without a file limit), so a test can check the limit went into the search and not after it.
  */
-export function fakeVectorStore(search: FakeSearchResults): VectorStore & { calls: Array<{ query: number[]; k: number }> } {
-  const calls: Array<{ query: number[]; k: number }> = [];
+export function fakeVectorStore(
+  search: FakeSearchResults,
+): VectorStore & { calls: Array<{ query: number[]; k: number; filter: unknown }> } {
+  const calls: Array<{ query: number[]; k: number; filter: unknown }> = [];
   const store = {
     calls,
-    async similaritySearchVectorWithScore(query: number[], k: number): Promise<[Document, number][]> {
-      calls.push({ query, k });
+    async similaritySearchVectorWithScore(query: number[], k: number, filter?: unknown): Promise<[Document, number][]> {
+      calls.push({ query, k, filter });
       return typeof search === "function" ? await search(query, k) : search;
     },
   };
-  return store as unknown as VectorStore & { calls: Array<{ query: number[]; k: number }> };
+  return store as unknown as VectorStore & { calls: Array<{ query: number[]; k: number; filter: unknown }> };
 }
 
 /** One stored chunk of the fake adapter, as `chunksByIndexes` returns it (metadata as the real adapters store it). */
@@ -53,18 +56,27 @@ export function fakeVectorStoreAdapter(spec: {
   vectorStoreCalls: Array<{ collectionName: string }>;
   readableCalls: number;
   chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }>;
+  /** The collections a file-limited search asked this adapter for its filter. */
+  sourcePathFilterCalls: string[];
+  /** The vector store's search calls, each with the filter it was given (`filter` is undefined without a limit). */
+  searchCalls: Array<{ query: number[]; k: number; filter: unknown }>;
 } {
   const vectorStoreCalls: Array<{ collectionName: string }> = [];
   const chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }> = [];
+  const sourcePathFilterCalls: string[] = [];
   const store = fakeVectorStore(spec.search ?? []);
   const adapter: VectorStoreAdapter & {
     vectorStoreCalls: typeof vectorStoreCalls;
     readableCalls: number;
     chunksByIndexesCalls: typeof chunksByIndexesCalls;
+    sourcePathFilterCalls: string[];
+    searchCalls: typeof store.calls;
   } = {
     type: "memory",
     vectorStoreCalls,
     chunksByIndexesCalls,
+    sourcePathFilterCalls,
+    searchCalls: store.calls,
     readableCalls: 0,
     async createCollection() {},
     async assertReadable() {
@@ -93,6 +105,13 @@ export function fakeVectorStoreAdapter(spec: {
           },
         }));
     },
+    // The same shape the Chroma and the memory adapters build, so a test that asserts the filter the search got
+    // asserts what the retrieval code sends to the store, whatever database the server runs.
+    async sourcePathFilter(input) {
+      sourcePathFilterCalls.push(input.collectionName);
+      return { sourcePath: { $in: [...input.sourcePaths] } };
+    },
+
     async deleteSourceChunks() {
       return { chunkCount: 0, documentCount: 0 };
     },

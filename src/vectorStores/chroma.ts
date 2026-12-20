@@ -11,6 +11,7 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
+  assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
   type StoredChunk,
@@ -472,6 +473,13 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         pageContent: result.documents?.[index] ?? "",
         metadata: { ...((result.metadatas?.[index] ?? {}) as Record<string, unknown>) },
       }));
+    },
+
+    async sourcePathFilter(input) {
+      assertSourcePaths(input.sourcePaths);
+      // Chroma's own "one of these values" where document: one top-level key, `$in` with an array operand. The
+      // store's search passes it as `where`, so Chroma filters its rows before it takes the k closest.
+      return { sourcePath: { $in: [...input.sourcePaths] } };
     },
 
     async deleteSourceChunks(input) {

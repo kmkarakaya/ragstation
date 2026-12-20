@@ -12,6 +12,7 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
+  assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
   type StoredChunk,
@@ -422,6 +423,14 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Qdrant neighbouring chunks in ${name}`, abortSignal: input.signal },
       );
       return points.map((point) => new Document({ id: readChunkId(point), pageContent: readText(point.payload) ?? "", metadata: readMetadata(point.payload) }));
+    },
+
+    async sourcePathFilter(input) {
+      assertSourcePaths(input.sourcePaths);
+      // Qdrant's own filter: a keyword `match: { any: [...] }` on the payload key the collection is indexed on
+      // (`createPayloadIndex` above), so the search is served by that index and the k are the k closest of the
+      // named files alone.
+      return { must: [{ key: "metadata.sourcePath", match: { any: [...input.sourcePaths] } }] };
     },
 
     async deleteSourceChunks(input) {

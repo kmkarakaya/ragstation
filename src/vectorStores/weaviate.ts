@@ -12,8 +12,10 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
+  assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
+  type SourcePathFilter,
   type StoredChunk,
   type VectorStoreAdapter,
 } from "./types.js";
@@ -458,6 +460,15 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
         return result.objects;
       }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Weaviate neighbouring chunks in ${name}`, abortSignal: input.signal });
       return objects.map((object) => new Document({ id: readChunkId(object), pageContent: readText(object.properties) ?? "", metadata: readMetadata(object.properties) }));
+    },
+
+    async sourcePathFilter(input) {
+      assertSourcePaths(input.sourcePaths);
+      // Weaviate's filters are built by a collection handle, so this one needs the client (kept after the first
+      // call). `ContainsAny` on the `sourcePath` property (TEXT with FIELD tokenization, so a whole path is one
+      // token) keeps the objects whose path is one of these, and the vector search takes its k from those alone.
+      const handle = await collectionOf(input.collectionName);
+      return handle.filter.byProperty("sourcePath").containsAny([...input.sourcePaths]) as unknown as SourcePathFilter;
     },
 
     async deleteSourceChunks(input) {

@@ -12,6 +12,7 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
+  assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
   type StoredChunk,
@@ -481,6 +482,13 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
         { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `pgvector neighbouring chunks in ${name}`, abortSignal: input.signal },
       );
       return rows.map((row) => new Document({ id: row.id, pageContent: row.text ?? "", metadata: { ...(row.metadata ?? {}) } }));
+    },
+
+    async sourcePathFilter(input) {
+      assertSourcePaths(input.sourcePaths);
+      // LangChain's MetadataFilter for "one of these values": it builds a bound `metadata ->> $n IN (...)` clause,
+      // so PostgreSQL filters the table's rows and the LIMIT takes the k closest of the named files alone.
+      return { sourcePath: { in: [...input.sourcePaths] } };
     },
 
     async deleteSourceChunks(input) {

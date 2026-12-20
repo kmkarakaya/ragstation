@@ -35,11 +35,11 @@ describe("vectorStores.memory", () => {
       cwd: repositoryRoot, encoding: "utf8", env,
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    // The case is there and reported skipped; the cases around it ran (the suite has 15 of them).
+    // The case is there and reported skipped; the cases around it ran (the suite has 19 of them).
     assert.match(result.stdout, /# Subtest: every operation of a store that cannot be reached reports the typed unreachable error\n\s*ok \d+ - [^\n]*# SKIP this store cannot be made unreachable in a test/);
     assert.match(result.stdout, /# Subtest: creates a collection, reads and counts it, deletes it; deleting twice is no error\n\s*ok 1 - /);
-    assert.match(result.stdout, /^# tests 15$/m);
-    assert.match(result.stdout, /^# pass 14$/m);
+    assert.match(result.stdout, /^# tests 19$/m);
+    assert.match(result.stdout, /^# pass 18$/m);
     assert.match(result.stdout, /^# fail 0$/m);
     assert.match(result.stdout, /^# skipped 1$/m);
   });

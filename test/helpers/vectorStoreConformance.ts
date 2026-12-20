@@ -319,6 +319,109 @@ export function runVectorStoreConformance(
       await adapter.deleteCollection({ name });
     });
 
+    it("searches within one file and within several, and never returns another file's chunks", async () => {
+      // The filter comes from the adapter (`sourcePathFilter`) and goes into the store's search, so what the
+      // database keeps is what the search ranks: the k are the k closest of the named files alone.
+      const adapter = await makeAdapter();
+      const name = collectionName("files");
+      await adapter.createCollection({ name, distanceMetric: "cosine" });
+      // Five files, the first of them in two chunks, so a file's chunks all come back together.
+      const vectors = [[1, 0, 0], [0.9, 0.1, 0], [0, 1, 0], [0, 0, 1], [0.2, 0.8, 0]];
+      const files = ["/data/a.txt", "/data/a.txt", "/data/b.txt", "hr/policies/leave.txt", "/data/ünitled 1.txt"];
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors(
+        vectors,
+        files.map((sourcePath, index) => new Document({
+          id: `files-${index}`,
+          pageContent: `chunk of ${sourcePath} ${index}`,
+          metadata: { sourcePath, documentId: `doc-${sourcePath}-${index}`, chunkIndex: index },
+        })),
+        { ids: files.map((_, index) => `files-${index}`) },
+      );
+
+      const query = [1, 1, 0];
+      const search = async (sourcePaths: readonly string[], k: number) => {
+        const filter = await adapter.sourcePathFilter({ collectionName: name, sourcePaths });
+        return store.similaritySearchVectorWithScore(query, k, filter);
+      };
+
+      // One file: only its chunks, each one present.
+      const one = await search(["/data/a.txt"], 10);
+      assert.deepEqual(one.map(([document]) => document.id).sort(), ["files-0", "files-1"]);
+      // Several files at once: every one of them in the results, no other file.
+      const several = await search(["/data/a.txt", "hr/policies/leave.txt"], 10);
+      assert.deepEqual(several.map(([document]) => document.id).sort(), ["files-0", "files-1", "files-3"]);
+      // A file with no chunks of its own next to files that have some: no error, and nothing of the missing one.
+      const withMissing = await search(["/data/a.txt", "/data/nothing-here.txt"], 10);
+      assert.deepEqual(withMissing.map(([document]) => document.id).sort(), ["files-0", "files-1"]);
+      // Names with spaces, Turkish letters and a sub-folder are matched as they are stored.
+      const awkward = await search(["/data/ünitled 1.txt", "hr/policies/leave.txt"], 10);
+      assert.deepEqual(awkward.map(([document]) => document.id).sort(), ["files-3", "files-4"]);
+      // k and the order by distance are kept: the two closest of the named files, ascending.
+      const limited = await search(files, 2);
+      assert.equal(limited.length, 2);
+      assert.ok(limited[0]![1] <= limited[1]![1], "results are not ascending by distance");
+      for (const [document, distance] of limited) {
+        const index = Number(document.id!.replace("files-", ""));
+        const expected = canonicalDistance("cosine", query, vectors[index]!);
+        assert.ok(Math.abs(distance - expected) <= 1e-5, `${document.id}: ${distance} != ${expected}`);
+      }
+      await adapter.deleteCollection({ name });
+    });
+
+    it("searches with the largest file list a request may carry, without losing a named file", async () => {
+      // `maxSearchFiles` allows 200 names; the filter takes them all and the database still answers with the
+      // chunks of the named files that exist.
+      const adapter = await makeAdapter();
+      const name = collectionName("files-200");
+      await adapter.createCollection({ name, distanceMetric: "l2" });
+      const named = ["/data/a.txt", "/data/b.txt"];
+      const list = [...named, ...Array.from({ length: 198 }, (_, index) => `/data/unnamed-${index}.txt`)];
+      assert.equal(list.length, 200);
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors([[1, 0], [0, 1], [1, 1]], [
+        new Document({ id: "many-0", pageContent: "a", metadata: { sourcePath: "/data/a.txt", chunkIndex: 0 } }),
+        new Document({ id: "many-1", pageContent: "b", metadata: { sourcePath: "/data/b.txt", chunkIndex: 0 } }),
+        new Document({ id: "many-2", pageContent: "c", metadata: { sourcePath: "/data/not-named.txt", chunkIndex: 0 } }),
+      ], { ids: ["many-0", "many-1", "many-2"] });
+
+      const filter = await adapter.sourcePathFilter({ collectionName: name, sourcePaths: list });
+      const results = await store.similaritySearchVectorWithScore([1, 1], 10, filter);
+      assert.deepEqual(results.map(([document]) => document.id).sort(), ["many-0", "many-1"]);
+      await adapter.deleteCollection({ name });
+    });
+
+    it("does not carry a file's chunks from one collection into another with the same name", async () => {
+      const adapter = await makeAdapter();
+      const first = collectionName("files-a");
+      const second = collectionName("files-b");
+      for (const name of [first, second]) await adapter.createCollection({ name, distanceMetric: "l2" });
+      const storeOf = (name: string) => adapter.vectorStore(name, dummyEmbeddings);
+      // Both collections hold a file under the same path; only the first one's chunks may come back.
+      await storeOf(first).addVectors([[1, 0]], [new Document({ id: "same-1", pageContent: "of the first", metadata: { sourcePath: "/data/same.txt", chunkIndex: 0 } })], { ids: ["same-1"] });
+      await storeOf(second).addVectors([[0, 1]], [new Document({ id: "same-2", pageContent: "of the second", metadata: { sourcePath: "/data/same.txt", chunkIndex: 0 } })], { ids: ["same-2"] });
+
+      const filter = await adapter.sourcePathFilter({ collectionName: second, sourcePaths: ["/data/same.txt"] });
+      const results = await storeOf(second).similaritySearchVectorWithScore([1, 0], 5, filter);
+      assert.deepEqual(results.map(([document]) => document.id), ["same-2"]);
+      const other = await storeOf(first).similaritySearchVectorWithScore([0, 1], 5, filter);
+      assert.deepEqual(other.map(([document]) => document.id), ["same-1"]);
+      // A file the second collection does not hold answers nothing, not the first collection's chunks.
+      const emptyFilter = await adapter.sourcePathFilter({ collectionName: second, sourcePaths: ["/data/only-first.txt"] });
+      assert.deepEqual(await storeOf(second).similaritySearchVectorWithScore([1, 0], 5, emptyFilter), []);
+      await adapter.deleteCollection({ name: first });
+      await adapter.deleteCollection({ name: second });
+    });
+
+    it("refuses a search that names no file, on every database", async () => {
+      // "These files, none of them" must never become "every file" through a filter a database reads as no filter.
+      const adapter = await makeAdapter();
+      await assert.rejects(
+        () => adapter.sourcePathFilter({ collectionName: collectionName("files-empty"), sourcePaths: [] }),
+        /at least one file/,
+      );
+    });
+
     it("reads stored texts and vectors with the index reader", async () => {
       const adapter = await makeAdapter();
       const name = collectionName("index-reader");

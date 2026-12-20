@@ -53,6 +53,7 @@ export function createSwitchingVectorStoreAdapter(input: {
     heartbeat: (heartbeatInput) => current.heartbeat(heartbeatInput),
     distancesByIds: (distancesInput) => storeOf(distancesInput.collectionName).distancesByIds(distancesInput),
     chunksByIndexes: (chunksInput) => storeOf(chunksInput.collectionName).chunksByIndexes(chunksInput),
+    sourcePathFilter: (filterInput) => storeOf(filterInput.collectionName).sourcePathFilter(filterInput),
     deleteSourceChunks: (deleteInput) => storeOf(deleteInput.collectionName).deleteSourceChunks(deleteInput),
     openIndexReader: (collectionName) => storeOf(collectionName).openIndexReader(collectionName),
     vectorStore: (collectionName, embeddings) => storeOf(collectionName).vectorStore(collectionName, embeddings),
