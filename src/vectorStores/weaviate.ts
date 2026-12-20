@@ -468,7 +468,10 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       // call). `ContainsAny` on the `sourcePath` property (TEXT with FIELD tokenization, so a whole path is one
       // token) keeps the objects whose path is one of these, and the vector search takes its k from those alone.
       const handle = await collectionOf(input.collectionName);
-      return handle.filter.byProperty("sourcePath").containsAny([...input.sourcePaths]) as unknown as SourcePathFilter;
+      // The client's own filter type is `FilterValue<string[]>` (weaviate-client): an object with `operator`,
+      // `value` and the two optional keys, which is a `SourcePathFilter` as it stands, so no cast is needed.
+      const filter: SourcePathFilter = handle.filter.byProperty("sourcePath").containsAny([...input.sourcePaths]);
+      return filter;
     },
 
     async deleteSourceChunks(input) {
