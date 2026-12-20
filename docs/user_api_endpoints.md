@@ -647,8 +647,9 @@ operator can tell a search of two documents from a search of the whole collectio
 - **Chunks the index holds under another root are answered with `409 SEARCH_FILES_ROOT_MISMATCH`, not with silence.**
   A name is turned into a path of the collection's folder on this server; an index built on another machine or under
   another root and copied over keeps its old paths, so no filter on this server can find those chunks. When a search
-  of the named documents comes back empty, the server reads up to 500 of the paths the index does store and, when a
-  named document's chunks are among them under another path, answers:
+  of the named documents comes back empty, the server reads every distinct path the index does store — every one of
+  them, however many chunks the index holds — and, when a named document's chunks are among them under another path,
+  answers:
 
   ```json
   {
@@ -662,8 +663,9 @@ operator can tell a search of two documents from a search of the whole collectio
   `details.documents` counts all of them and `details.files` lists up to 20 names. The remedy is a re-index of the
   collection (a full rebuild rewrites the paths). **A search that comes back empty for another reason** — nothing
   within the collection's distance threshold, for example — **is answered as it always was**; the read of stored
-  paths happens only on an empty result, so a search that finds chunks never pays for it, and a collection whose
-  index is too large for the read to tell keeps its empty answer. The same root limitation already applies to
+  paths happens only on an empty result, so a search that finds chunks never pays for it. The read has the search's
+  own time budget and no more: on an index too large to read that long the request keeps the empty answer it would
+  have had, and it never fails because the check could not finish. The same root limitation already applies to
   deleting a document of such an index; the permanent fix (a root-independent name stored in each chunk) is planned
   in [the roadmap](./roadmap.md#later).
 
