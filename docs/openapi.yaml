@@ -453,8 +453,9 @@ paths:
         names, sizes, last-modified dates and OCR need, sorted, at most 200 with the total counted). A
         collection access key is required: no admin session, no header-only request. One message per request: a
         JSON-RPC batch is refused (400, -32600). Every request counts against the key's
-        rate limit; each search and each read-around writes one audit row (operation `retrieve`,
-        details.transport `mcp`, details.tool naming the tool). Errors
+        rate limit; every tool call writes one audit row (details.transport `mcp`,
+        details.tool naming the tool; operation `retrieve` for the two that search and `read` for the two that
+        list). Errors
         before the protocol (key, origin, rate limit, body) are ApiErrorResponse bodies; protocol errors are
         JSON-RPC errors, and a failed tool call is a tool result with `isError` true whose text starts with the
         error code, is worded for the tool that failed, says whether to try again, and never carries the error's
@@ -7153,6 +7154,14 @@ components:
           type: [string, "null"]
         latencyMs:
           type: [integer, "null"]
+        channel:
+          type: [string, "null"]
+          enum: [mcp, website, app, null]
+          description: >-
+            Where a public request came from, read from the row's own details (nothing new is stored to answer it):
+            mcp for the request of POST /v1/rag/mcp however it ended, website for another public request that carried
+            an Origin, app for a public request that sent none. null for a row that is not a public request (the
+            panel's own calls, the index jobs, the sign-ins). The same three names the channel query parameter takes.
         accessKeyId:
           type: [string, "null"]
           description: The collection access key a public request used (absent for panel requests). Such rows have no userId; details.accessKeyName and details.origin say more. Set only for a valid key; an unknown token's 8-hex SHA-256 fingerprint is in details.keyFingerprint (never the token). details.userFromHeader is true when a public row's userId was only claimed by the caller's x-user-id header (no key, no session).

@@ -747,6 +747,7 @@ Supported query params:
 - `operation`
 - `accessKeyId`
 - `status` (`started`, `succeeded`, `failed`, `rejected`, `skipped` or `cancelled`; anything else is `400 INVALID_REQUEST_BODY`)
+- `channel` (`mcp`, `website` or `app`; anything else is `400 INVALID_REQUEST_BODY`)
 - `limit`
 - `cursor`
 
@@ -764,6 +765,7 @@ Example response:
       "physicalCollection": "rag_default_col-123_20260701t112000_000z",
       "latencyMs": 1840,
       "accessKeyId": "key_abc",
+      "channel": "website",
       "details": {
         "method": "POST",
         "path": "/v1/rag/collections/col_123/query",
@@ -792,7 +794,7 @@ Example response:
 
 Notes:
 
-- `collectionId`, `operation`, `accessKeyId` and `status` are optional filters; each can be supplied multiple times for an OR filter over exact matches. An `accessKeyId` of another tenant matches nothing (no error).
+- `collectionId`, `operation`, `accessKeyId`, `status` and `channel` are optional filters; each can be supplied multiple times for an OR filter over exact matches. An `accessKeyId` of another tenant matches nothing (no error).
 - `answered=false` lists the questions the documents could not answer (`answered=true` the answered ones); rows that are not queries match neither.
 - Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
 - When `collectionId` is provided, the route applies the same tenant visibility checks as other collection-scoped admin endpoints, one collection at a time.
@@ -818,7 +820,9 @@ Notes:
 - A client that disconnects before the end gives a row with status `failed`, `499`, `errorCode: CLIENT_CLOSED_REQUEST` and `cause: client_closed`.
 - `question`: only with the setting `auditQuestionText` (off by default: personal data), the first 500 characters. Answers are never kept.
 
-**Rows of the MCP server.** A tool call of `POST /v1/rag/mcp` writes its own row (the request log has no operation for that path), with `operation: "retrieve"`, the key's `collectionId` and `accessKeyId`, and `details.transport: "mcp"` plus `details.tool` — the tool's name (`ragstation_search`, `ragstation_read_around`) — so the row says which tool was called. Only the two tools that search write a row: `ragstation_list_collections` and `ragstation_list_documents` write none, and the protocol's own requests (`initialize`, `tools/list`) write none either. The request the key's rate limit turned away is written by the rate limiter, with no transport and `details.path: "/v1/rag/mcp"`, so the rows of one endpoint can be found with the `operation` and `accessKeyId` filters of [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). The admin panel shows `details.tool` under the operation's name in its Audit log table, as the server writes it.
+**Where the request came from.** Every row answers `channel`: `mcp` when the request went to the MCP server (`details.path: "/v1/rag/mcp"`, however it ended), `website` for another public request that carried an `Origin` (a page, in a browser), and `app` for a public request with no `Origin` (a backend, a script, curl, an assistant that is not a page). A row that is not a public request — the panel's own calls, the index jobs, the sign-ins — has `channel: null` and matches no `channel` filter. Nothing new is stored to answer it: the server reads `details.path`, `details.tool` and `details.origin`, the fields the rows already carry. The `channel` query parameter takes the same three names (repeatable, an OR filter) and answers `400 INVALID_REQUEST_BODY` for anything else. The admin panel shows the channel as a badge next to the key in the Source column, with the origin under it when there is one, and its filter picks channels alongside the other filters.
+
+**Rows of the MCP server.** Every tool call of `POST /v1/rag/mcp` writes its own row (the request log has no operation for that path), with the key's `collectionId` and `accessKeyId` and `details.transport: "mcp"` plus `details.tool` — the tool's name — so the row says which tool was called: `operation: "retrieve"` for `ragstation_search` and `ragstation_read_around`, and `operation: "read"` for `ragstation_list_collections` and `ragstation_list_documents` (a listing finds no passages, and `read` is what the rate limiter writes for this endpoint, so one operation filter finds them together). The protocol's own requests (`initialize`, `tools/list`) write none. The request the key's rate limit turned away is written by the rate limiter, with no transport and no tool (no call was made) and `details.path: "/v1/rag/mcp"`, so the rows of one endpoint can be found with the `operation`, `accessKeyId` and `channel` filters of [`GET /v1/admin/audit-log`](#get-v1adminaudit-log). The admin panel shows `details.tool` under the operation's name in its Audit log table, as the server writes it. Rows older than this version hold what the versions that wrote them wrote: `v0.14.0` and `v0.15.0` wrote one row for the search and the read-around and none for the two listing tools, and every MCP row they wrote carries `details.transport`, `details.tool` and `details.path`, so it reads as an MCP call of that tool and as channel `mcp` all the same.
 
 **Rate-limit rows.** A `429` is one row with status `rejected` and `errorCode: RATE_LIMIT_EXCEEDED`, with `details.rateLimitKey`, `limit`, `resetAt` and `retryAfterMs`. At most one row a minute per rate-limit bucket; `details.suppressed` says how many were left out since the last row (limits: [operations.md](./operations.md#logs-and-timings)).
 
