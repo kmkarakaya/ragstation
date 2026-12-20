@@ -230,10 +230,11 @@ export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolea
  * `signal` is folded into: an index too large to read in time stops the check, and the caller answers the search as
  * it would have without it rather than failing.
  *
- * The deadline is a timer of this file's own, not `AbortSignal.timeout`: that one's timer is **unref'd**, so it does
- * not keep the process running, and a wait whose only pending work is that deadline never ends — the process ends
- * with the read still pending (what cancelled these unit tests on Linux CI) or, in a long-lived process, the read
- * hangs on with no deadline at all. A timer of our own holds the wait until it fires and is cleared when it ends.
+ * The deadline is a timer of this file's own, not `AbortSignal.timeout`, whose timer is **unref'd** and so does not
+ * keep the process running: a wait whose only pending work is that deadline never ends — the process ends with the
+ * read still pending, which is what cancelled these unit tests on Linux CI. It is not `withTimeoutAndAbort` either:
+ * that settles the caller's wait, while the adapter has to be *told* to stop, by the signal, and the caller's own
+ * abort reason has to reach the caller. The timer is cleared when the read ends, so none outlives it.
  */
 export async function filesStoredUnderAnotherRoot(input: {
   adapter: VectorStoreAdapter;
