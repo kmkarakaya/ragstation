@@ -277,6 +277,8 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional()
         .describe(`How many passages to return, 1-${MAX_RETRIEVAL_K}; ${defaultK ? `the collection's own number (${defaultK})` : "the collection's own number"} when left out.`),
       files: z.array(z.string().trim().min(1)).min(1).optional()
+        // The SDK passes zod's metadata into the JSON schema, so `tools/list` carries the examples to the assistant.
+        .meta({ examples: [["example.pdf"], ["reports/q1.md", "example.pdf"]] })
         .describe(`To search only some documents: file names as ${MCP_TOOL_NAMES.documents} lists them, at most ${maxSearchFiles} of them. `
           + "Left out, the whole collection is searched. A name that is not in the collection is refused with the closest names it holds."),
     }),
