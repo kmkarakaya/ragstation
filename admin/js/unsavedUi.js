@@ -1,4 +1,4 @@
-import { createEl } from "./dom.js";
+import { createEl, showToast } from "./dom.js";
 import { createFormTracker, discardAll, runGuard, saveAll } from "./unsaved.js";
 
 /**
@@ -291,9 +291,19 @@ export function disposeScope(scope) {
     }
 }
 
+/**
+ * A form a save never reached has no error of its own to show: another save closed or redrew the view it lives
+ * in. Say which ones were left behind, or the person reads the quiet as "all saved".
+ */
+function reportUnsaved(result) {
+    if (!result || result.lost.length === 0) return;
+    showToast(`Not saved: ${result.lost.join(", ")}. Another save closed the place ${result.lost.length === 1 ? "it was" : "they were"} in.`, "error", { durationMs: 12000 });
+}
+
 /** Saves what is dirty; false when one save did not go through (the form shows why). */
 export async function saveDirtyForms() {
     const result = await saveAll(trackedForms());
+    reportUnsaved(result);
     sync();
     return result.saved;
 }
@@ -320,6 +330,7 @@ export function leaveUnsavedChanges() {
     return runGuard({
         forms: trackedForms(),
         decide: leaveDialog,
+        report: reportUnsaved,
         proceed: async () => {
             sync();
         },

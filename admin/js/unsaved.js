@@ -46,6 +46,10 @@ export function createFormTracker(spec) {
         isDirty() {
             return tracker.changed().length > 0;
         },
+        /** Whether the form is gone — its view closed or was redrawn — so what it held was not saved. */
+        isDisposed() {
+            return disposed;
+        },
         baseline() {
             return baseline;
         },
@@ -78,13 +82,24 @@ export function dirtyFormsOf(forms) {
     return forms.filter((form) => form.isDirty());
 }
 
-/** Saves the dirty forms one after another, in the order they registered; stops at the first that fails. */
+/**
+ * Saves the dirty forms one after another, in the order they registered; stops at the first that fails.
+ * A save can close or redraw the view another dirty form lives in — saving a collection's settings closes the
+ * inspector, and the prompt and the key form registered in it go with it — so a form that is gone before its
+ * turn comes back by name in `lost`, and `saved` is false: its changes were not saved, and saying nothing would
+ * let the person believe they were.
+ */
 export async function saveAll(forms) {
+    const lost = [];
     for (const form of dirtyFormsOf(forms)) {
+        if (form.isDisposed()) {
+            lost.push(form.name);
+            continue;
+        }
         const saved = await form.save();
-        if (!saved) return { saved: false, failed: form.id };
+        if (!saved) return { saved: false, failed: form.id, lost };
     }
-    return { saved: true, failed: null };
+    return { saved: lost.length === 0, failed: null, lost };
 }
 
 /** Puts the loaded values back into every dirty form. */
@@ -96,9 +111,10 @@ export function discardAll(forms) {
  * What leaving does to the dirty forms. `decide(forms)` is the question (admin/js/unsavedUi.js) and answers
  * "save" (save them all), "discard" (put the loaded values back) or "stay" (do nothing); `proceed()` is the
  * navigation the user asked for. Returns "done" when it ran, "stay" when the user stayed, "failed" when a save
- * did not go through (the user stays and sees the form's own error).
+ * did not go through (the user stays and sees the form's own error). `report(result)` hears what saveAll could
+ * not save: a form has its own error message, a form another save closed does not.
  */
-export async function runGuard({ forms, decide, proceed }) {
+export async function runGuard({ forms, decide, proceed, report = null }) {
     const dirty = dirtyFormsOf(forms);
     if (dirty.length === 0) {
         await proceed?.();
@@ -108,7 +124,10 @@ export async function runGuard({ forms, decide, proceed }) {
     if (choice === "stay") return "stay";
     if (choice === "save") {
         const result = await saveAll(dirty);
-        if (!result.saved) return "failed";
+        if (!result.saved) {
+            report?.(result);
+            return "failed";
+        }
     } else {
         discardAll(dirty);
     }

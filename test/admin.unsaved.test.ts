@@ -16,6 +16,7 @@ type Tracker = {
   read(): Values;
   changed(): string[];
   isDirty(): boolean;
+  isDisposed(): boolean;
   baseline(): Values;
   setBaseline(values?: Values): void;
   discard(): void;
@@ -28,20 +29,20 @@ type Unsaved = {
   changedKeys(current: Values, baseline: Values): string[];
   createFormTracker(spec: { id: string; name: string; read(): Values; restore?(values: Values): void; save?(): Promise<boolean> | boolean; baseline?: Values }): Tracker;
   dirtyFormsOf(forms: Tracker[]): Tracker[];
-  saveAll(forms: Tracker[]): Promise<{ saved: boolean; failed: string | null }>;
+  saveAll(forms: Tracker[]): Promise<{ saved: boolean; failed: string | null; lost: string[] }>;
   discardAll(forms: Tracker[]): void;
-  runGuard(options: { forms: Tracker[]; decide?(forms: Tracker[]): Promise<string>; proceed?(): Promise<void> }): Promise<string>;
+  runGuard(options: { forms: Tracker[]; decide?(forms: Tracker[]): Promise<string>; proceed?(): Promise<void>; report?(result: { saved: boolean; failed: string | null; lost: string[] }): void }): Promise<string>;
 };
 
-/** One form: the values it holds, how often it was saved, whether its save fails and what its save does after it. */
-type Harness = { values: Values; saves: number; fails: boolean; tracker: Tracker; asks: string[]; afterSave?: () => void };
+/** One form: what it is called, the values it holds, how often it was saved, whether its save fails and what its save does after it. */
+type Harness = { id: string; name: string; values: Values; saves: number; fails: boolean; tracker: Tracker; asks: string[]; afterSave?: () => void };
 
 function settingsForm(overrides: Partial<Harness> = {}): Harness {
-  const harness: Harness = { values: { displayName: "Sample", chunkSize: 800, ocr: false }, saves: 0, fails: false, asks: [], tracker: null as unknown as Tracker };
+  const harness: Harness = { id: "collection-settings", name: "the collection settings", values: { displayName: "Sample", chunkSize: 800, ocr: false }, saves: 0, fails: false, asks: [], tracker: null as unknown as Tracker };
   Object.assign(harness, overrides);
   harness.tracker = unsaved.createFormTracker({
-    id: "collection-settings",
-    name: "the collection settings",
+    id: harness.id,
+    name: harness.name,
     read: () => ({ ...harness.values }),
     baseline: { ...harness.values },
     restore: (baseline) => {
@@ -150,6 +151,7 @@ describe("admin panel unsaved changes", () => {
     const form = settingsForm();
     form.values.chunkSize = 900;
     form.tracker.dispose();
+    assert.equal(form.tracker.isDisposed(), true);
     assert.equal(form.tracker.isDirty(), false);
     assert.deepEqual(form.tracker.changed(), []);
   });
@@ -168,9 +170,42 @@ describe("admin panel unsaved changes", () => {
     assert.equal(second.tracker.isDirty(), true, "a failed save keeps the values");
     // A clean form is not saved at all.
     const clean = settingsForm();
-    assert.deepEqual(await unsaved.saveAll([clean.tracker]), { saved: true, failed: null });
+    assert.deepEqual(await unsaved.saveAll([clean.tracker]), { saved: true, failed: null, lost: [] });
     assert.equal(clean.saves, 0);
     assert.deepEqual(unsaved.dirtyFormsOf([clean.tracker, second.tracker]), [second.tracker]);
+  });
+
+  it("names the form another save closed instead of passing over it", async () => {
+    // Saving a collection's settings closes the inspector, and the prompt and the key form registered in it go
+    // with it (admin/js/views/editor.js saveCollection -> admin/js/views/inspector.js closeInspector). Their
+    // changes are lost and no form is left to show an error, so saveAll says which ones.
+    const prompt = settingsForm({ id: "collection-prompt", name: "the collection's prompt" });
+    prompt.values.displayName = "Mine";
+    const closing = settingsForm({ afterSave: () => prompt.tracker.dispose() });
+    closing.values.chunkSize = 900;
+
+    const result = await unsaved.saveAll([closing.tracker, prompt.tracker]);
+    assert.equal(closing.saves, 1, "the form that closes the page was saved");
+    assert.equal(prompt.saves, 0, "the form it closed never had its turn");
+    assert.equal(result.saved, false);
+    assert.deepEqual(result.lost, ["the collection's prompt"]);
+
+    // The guard hears it too, and stays on the page rather than going on as if everything were saved.
+    const guarded = settingsForm({ id: "collection-prompt", name: "the collection's prompt" });
+    guarded.values.displayName = "Mine again";
+    const closer = settingsForm({ afterSave: () => guarded.tracker.dispose() });
+    closer.values.chunkSize = 900;
+    let reported: string[] | null = null;
+    let went = 0;
+    const outcome = await unsaved.runGuard({
+      forms: [closer.tracker, guarded.tracker],
+      decide: async () => "save",
+      report: (r) => { reported = r.lost; },
+      proceed: async () => { went += 1; },
+    });
+    assert.equal(outcome, "failed");
+    assert.equal(went, 0);
+    assert.deepEqual(reported, ["the collection's prompt"]);
   });
 
   it("discards every dirty form", () => {
