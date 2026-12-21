@@ -432,11 +432,9 @@ export const elements = {
     useMcpKey: document.getElementById("useMcpKey"),
     useMcpCallSection: document.getElementById("useMcpCallSection"),
     useMcpTool: document.getElementById("useMcpTool"),
-    useMcpK: document.getElementById("useMcpK"),
-    useMcpQuestion: document.getElementById("useMcpQuestion"),
-    useMcpPassageId: document.getElementById("useMcpPassageId"),
-    useMcpPassageNote: document.getElementById("useMcpPassageNote"),
-    useMcpPassageChoice: document.getElementById("useMcpPassageChoice"),
+    // The chosen tool's fields are drawn into this one container (admin/js/views/mcpTest.js), so the page holds no
+    // field of its own for them and state.js looks no field id up: only the container.
+    useMcpFields: document.getElementById("useMcpFields"),
     btnUseMcpConnect: document.getElementById("btnUseMcpConnect"),
     btnUseMcpCall: document.getElementById("btnUseMcpCall"),
     useMcpStatus: document.getElementById("useMcpStatus"),

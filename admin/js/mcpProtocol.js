@@ -33,12 +33,121 @@ export function isPassageOfLastSearch(passages, value) {
     return Boolean(id) && readablePassages(passages).some((passage) => passage.passageId === id);
 }
 
-/** The arguments for a tool, taken from the form: only the fields the tool's input schema has, k and passageId only when set. */
-export function mcpToolArguments(tool, { question = "", k = "", passageId = "" } = {}) {
-    const properties = tool?.inputSchema?.properties || {};
+/**
+ * The fields one tool takes, read out of the `inputSchema` `tools/list` returned for it, in the schema's own order.
+ * The panel keeps no list of what a tool takes: a tool whose schema has no properties draws no field, and an
+ * argument it has no control for still draws a plain one, so a new argument of a tool is never invisible.
+ *
+ * `control` is the panel's own choice of widget for an argument, by name and type (nothing about which tool it is
+ * on): "passage" for a passage id (the last search's passages are offered next to it), "documents" for a list of
+ * file names (the collection's document list fills it), "number" / "boolean" for those types and "lines" for any
+ * other list (one item per line). Everything else is a text field.
+ */
+export function mcpToolFields(tool) {
+    const properties = schemaProperties(tool);
+    const required = new Set(Array.isArray(tool?.inputSchema?.required) ? tool.inputSchema.required : []);
+    return Object.entries(properties).map(([name, property]) => ({
+        name,
+        required: required.has(name),
+        control: fieldControl(name, property),
+        description: typeof property?.description === "string" ? property.description : "",
+        min: bound(property, "minimum", property?.exclusiveMinimum !== undefined ? property.exclusiveMinimum + 1 : undefined),
+        max: bound(property, "maximum", undefined),
+    }));
+}
+
+/** The control one argument gets. */
+function fieldControl(name, property) {
+    if (property?.type === "integer" || property?.type === "number") return "number";
+    if (property?.type === "boolean") return "boolean";
+    if (property?.type === "array") return name === "files" && property?.items?.type === "string" ? "documents" : "lines";
+    if (name === "passageId") return "passage";
+    return "text";
+}
+
+/** A number bound of the schema as an input's min/max, when it states one (exclusiveMinimum is one more than it). */
+function bound(property, key, exclusive) {
+    const value = Number(property?.[key]);
+    if (Number.isFinite(value)) return value;
+    return Number.isFinite(exclusive) ? exclusive : undefined;
+}
+
+function schemaProperties(tool) {
+    const properties = tool?.inputSchema?.properties;
+    return properties && typeof properties === "object" && !Array.isArray(properties) ? properties : {};
+}
+
+/**
+ * The arguments for a tool, taken from the form: only the arguments its schema has (a value the chosen tool does
+ * not take is never sent), each in the type its schema gives, and only the ones the form holds a value for.
+ */
+export function mcpToolArguments(tool, values = {}) {
+    const properties = schemaProperties(tool);
     const args = {};
-    if ("question" in properties) args.question = question.trim();
-    if ("k" in properties && k !== "") args.k = Number(k);
-    if ("passageId" in properties && passageId !== "") args.passageId = passageId.trim();
+    for (const [name, property] of Object.entries(properties)) {
+        const value = argumentFor(property, values?.[name]);
+        if (value !== undefined) args[name] = value;
+    }
     return args;
+}
+
+/** One argument's value in the type its schema gives, or undefined when the form holds none to send. */
+function argumentFor(property, value) {
+    switch (property?.type) {
+        case "integer":
+        case "number": {
+            const text = String(value ?? "").trim();
+            if (text === "") return undefined;
+            const number = Number(text);
+            return Number.isFinite(number) ? number : undefined;
+        }
+        case "boolean":
+            // A checkbox holds an answer either way; an untouched one is "off", which is what it sends.
+            return value === true;
+        case "array": {
+            const items = Array.isArray(value) ? value : String(value ?? "").split(/\r?\n/);
+            const list = items.map((item) => String(item).trim()).filter((item) => item !== "");
+            return list.length > 0 ? list : undefined;
+        }
+        default: {
+            const text = String(value ?? "").trim();
+            return text === "" ? undefined : text;
+        }
+    }
+}
+
+/**
+ * How many file names one search may name: the number the schema itself states (`maxItems`) when it states one,
+ * else the server's own setting (`maxSearchFiles`, the panel's Settings > Apps & websites), else no cap.
+ */
+export function mcpDocumentsLimit(tool, serverLimit) {
+    const stated = Number(schemaProperties(tool)?.files?.maxItems);
+    if (Number.isFinite(stated) && stated > 0) return stated;
+    const setting = Number(serverLimit);
+    return Number.isFinite(setting) && setting > 0 ? setting : null;
+}
+
+/**
+ * The documents of the collection, as the list-documents call gives them for the search's documents field: the
+ * names in the answer's order, each shown as text and never as markup (a name is what whoever uploaded wrote),
+ * and the answer's own note when it has one (an empty collection, or names left out to keep the answer small).
+ */
+export function mcpDocumentList(result) {
+    const content = result?.structuredContent;
+    const documents = Array.isArray(content?.documents) ? content.documents : [];
+    const names = [...new Set(documents
+        .map((document) => (typeof document?.file === "string" ? document.file.trim() : ""))
+        .filter((name) => name !== ""))];
+    const note = typeof content?.note === "string" ? content.note : "";
+    const listed = Number(content?.fileCount);
+    return { names, note, fileCount: Number.isFinite(listed) ? listed : names.length };
+}
+
+/**
+ * The names that stay picked when more than the server takes are chosen: the first `limit` of them, in the list's
+ * own order. `dropped` says which were left out, so the field can say so instead of silently ignoring them.
+ */
+export function mcpCapDocumentChoice(chosen, limit) {
+    if (!Number.isFinite(limit) || limit <= 0 || chosen.length <= limit) return { kept: [...chosen], dropped: [] };
+    return { kept: chosen.slice(0, limit), dropped: chosen.slice(limit) };
 }
