@@ -192,13 +192,6 @@
         margin-left: auto;
     }
 
-    /* The bar is fixed to the bottom of the screen: the two scrolling areas make room for it while it is
-       up, so it hides nothing at the bottom of a long form. */
-    body.has-unsaved-bar main,
-    body.has-unsaved-bar #inspectorScroll {
-        padding-bottom: 5rem;
-    }
-
     /* --- Responsive: Table scroll on mobile --- */
     .table-responsive {
         overflow-x: auto;
@@ -333,6 +326,14 @@
 
 #jobsTableBody td:first-child {
     max-width: 140px;
+}
+
+/* --- Unsaved changes: the bar is fixed to the bottom of the screen, so the two scrolling areas make room
+   for it while it is up and it hides nothing at the bottom of a long form. Unlayered because the padding it
+   has to beat is on the same element as a utility (`.p-8` on main, `.p-6` on the inspector). --- */
+body.has-unsaved-bar main,
+body.has-unsaved-bar #inspectorScroll {
+    padding-bottom: 5rem;
 }
 
 /* --- Toast improvements --- */

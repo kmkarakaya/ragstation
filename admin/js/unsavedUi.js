@@ -159,7 +159,8 @@ function leaveDialog(dirty) {
     return new Promise((resolve) => {
         const previousFocus = document.activeElement;
         const overlay = createEl("div", "fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4");
-        const dialog = createEl("div", "w-full max-w-md rounded-xl bg-white p-6 shadow-2xl");
+        // Wide enough for the three answers to sit on one line; on a narrow screen they wrap.
+        const dialog = createEl("div", "w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl");
         dialog.setAttribute("role", "alertdialog");
         dialog.setAttribute("aria-modal", "true");
         const titleId = `unsaved-dialog-title-${Date.now()}`;
