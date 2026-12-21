@@ -1190,7 +1190,7 @@ Restores the built-in prompt as the default → `200`, the same shape as GET (`s
 
 ## Documents of a collection
 
-Upload, list, replace and delete the documents of a collection. Every collection's uploaded documents live in its own folder, `data/collections/<collection id>` (a collection can instead read a [server folder](#server-folders), read-only). The admin panel's Documents tab uses exactly these endpoints.
+Upload, list, open, replace and delete the documents of a collection. Every collection's uploaded documents live in its own folder, `data/collections/<collection id>` (a collection can instead read a [server folder](#server-folders), read-only). The admin panel's Documents tab uses exactly these endpoints.
 
 - After an upload (new or replaced document), the collection's `indexState` becomes `reindex_required` with `documentsChanged: true` until the next successful reindex (`POST /v1/admin/collections/:collectionId/reindex`). Until then, searches use the previous content.
 - A delete takes effect in search right away: the document's chunks are removed from the active index (vector and keyword index), so no reindex is needed (and the last document of a collection can be removed too).
@@ -1290,6 +1290,17 @@ Files that cannot be accepted are listed in `rejected` (`UNSUPPORTED_FILE` or `I
 Deletes one document and returns `204 No Content`. URL-encode the name (for example `my%20notes.md`). An unknown name returns `404 DOCUMENT_NOT_FOUND`.
 
 If the collection has an active index, the document's chunks are removed from it first, and the collection's `chunkCount` and `documentCount` are lowered accordingly and `indexedFileCount` by one; the document no longer appears in search results. If the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is deleted, so the request can be retried.
+
+### `GET /v1/admin/collections/:collectionId/file-content`
+
+Opens one document in its own bytes, streamed — the route behind the **Open** link of every row of the admin panel's [Documents tab](#documents-of-a-collection), which opens it in a new browser tab. Query: `name` (required), the file's name **exactly as the listing gives it**, URL-encoded; a [server folder](#server-folders) collection's subfolder names carry their `/` (`2026/leave.pdf`).
+
+- **Who:** the capability `read` — whoever may list the collection's files may open them, viewer included. No action token (a read). Signed-in panel users only: an access key gets nothing from this route (it is not under `/v1/rag`), and there is no MCP tool or chatbot path to it.
+- **What the browser gets:** PDF, PNG, JPEG and TXT/MD are shown in the tab (`Content-Disposition: inline`, a `Content-Type` the server chooses from the file's extension — `application/pdf`, `image/png`, `image/jpeg`, `text/plain; charset=utf-8`). **Every other supported type downloads** (`Content-Disposition: attachment`, `application/octet-stream`), HTML above all: an uploaded HTML file served inline from the panel's origin would be stored XSS with the admin's session. The type never comes from the file's content or from the client.
+- **Every answer of the route carries** `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` (errors included, the sign-in 401 and the capability 403 too). `Content-Disposition` names the file RFC 6266 encoded — `filename*` (RFC 5987) carries the exact name (quotes, Turkish letters, spaces, line breaks alike), `filename` an ASCII-safe fallback; only the file's own name goes in, never a path.
+- **Which files:** exactly the ones the [listing](#get-v1admincollectionscollectionidfiles) shows, found by the same folder walk: a name that is unknown, hidden (a leading dot, or under `node_modules`), unsupported (`supported: false`), a folder, a symlink, or one that would escape the collection's folder (`../`, an absolute path, a NUL) is `404 DOCUMENT_NOT_FOUND` — no path is ever built from the requested name. An unknown collection is `404 COLLECTION_NOT_FOUND`; another tenant's is `403 COLLECTION_FORBIDDEN`, like the listing. A missing `name` is `400 INVALID_REQUEST_BODY`.
+- **While the collection is busy:** reading is never refused while a reindex job runs or an upload goes on — the listing is not refused either, and opening changes nothing. The file is streamed, not read into memory; a file removed or replaced mid-stream ends the response cleanly (the connection stops after what was sent).
+- **Audit:** no row, like every read — the audit log records changes (an upload, a delete), not openings.
 
 ## Server folders
 

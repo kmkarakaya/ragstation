@@ -297,6 +297,40 @@ export async function findCollectionFile(folder: string, fileName: string): Prom
   }
 }
 
+/**
+ * The absolute path and size of a document the files API can open: exactly one the collection's file listing
+ * would show — the same walk, so hidden files, node_modules and symlinks are not in it — of a supported type.
+ * The requested name is compared to the listing's own names; no path is ever built from it, so a name that is
+ * unknown, hidden, unsupported, a folder, a symlink or an escape (`../`, an absolute path) is null: a 404.
+ */
+export async function findOpenableDocument(
+  folder: string,
+  name: string,
+): Promise<{ filePath: string; sizeBytes: number } | null> {
+  if (!name) return null;
+  let filePaths: string[];
+  try {
+    filePaths = await listSourceFilePaths(folder);
+  } catch (error) {
+    // A collection without a folder yet has no files to open (the listing answers []).
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  for (const filePath of filePaths) {
+    const relative = (path.relative(folder, filePath) || path.basename(filePath)).split(path.sep).join("/");
+    if (relative !== name) continue;
+    if (!sourceTypeForExtension(path.extname(filePath).toLowerCase())) return null;
+    const stats = await fs.stat(filePath);
+    if (!stats.isFile()) return null;
+    // Defence in depth for a server folder: even if the walk ever changed to follow links, the real path
+    // (symlinks resolved) must stay inside the real folder.
+    const [realFile, realFolder] = await Promise.all([fs.realpath(filePath), fs.realpath(folder)]);
+    if (!isInsideFolder(realFolder, realFile)) return null;
+    return { filePath, sizeBytes: stats.size };
+  }
+  return null;
+}
+
 /** Moves an uploaded temp file to its final name, replacing an existing file with that name. */
 export async function placeUploadedFile(folder: string, tempPath: string, name: string): Promise<void> {
   const target = path.join(folder, name);

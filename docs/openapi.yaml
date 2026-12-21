@@ -1792,6 +1792,90 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /v1/admin/collections/{collectionId}/file-content:
+    get:
+      tags: [Admin Collections]
+      operationId: getCollectionFileContent
+      summary: Open one document of a collection (the panel's Documents tab)
+      description: >-
+        Sends the file in its own bytes, streamed. PDF, PNG, JPEG and TXT/MD are shown in the browser
+        (Content-Disposition: inline, a Content-Type chosen by the server from the file's extension); every
+        other supported type — HTML above all, so an uploaded page can never run with the panel's session —
+        downloads (Content-Disposition: attachment, application/octet-stream). The file name in
+        Content-Disposition is RFC 6266 encoded (filename* per RFC 5987), quotes, non-ASCII and line breaks
+        alike. Every answer of this route carries Content-Security-Policy: sandbox,
+        X-Content-Type-Options: nosniff and Cache-Control: no-store, errors included. The name must be
+        exactly one the collection's file listing gives (GET .../files); anything else — unknown, hidden,
+        unsupported, a folder, a symlink, or a name that would escape the folder — is 404. Reading is never
+        blocked by a reindex job or an upload. Not audited, like every read. Access keys get nothing here:
+        the route is admin-session only, not under /v1/rag.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+        - name: name
+          in: query
+          required: true
+          description: >-
+            The file's name, exactly as the documents listing gives it, URL-encoded; a server-folder
+            collection's subfolder names carry their "/" (2026/leave.pdf).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The document, inline or as a download
+          headers:
+            Content-Disposition:
+              description: inline for PDF/PNG/JPEG/TXT/MD, attachment for every other supported type; the file name RFC 6266 encoded
+              schema:
+                type: string
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            text/plain:
+              schema:
+                type: string
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: INVALID_REQUEST_BODY (no name, or one that is not a single string)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          description: COLLECTION_FORBIDDEN (the collection belongs to another tenant) or FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: COLLECTION_NOT_FOUND or DOCUMENT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          $ref: "#/components/responses/ApiError"
   /v1/admin/jobs:
     get:
       tags: [Admin Jobs]

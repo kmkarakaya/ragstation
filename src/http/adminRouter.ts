@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import express from "express";
@@ -69,6 +70,7 @@ import {
   UPLOAD_TEMP_PREFIX,
   checkUploadName,
   findCollectionFile,
+  findOpenableDocument,
   listCollectionFiles,
   placeUploadedFile,
   removeCollectionFolder,
@@ -107,6 +109,34 @@ import { emitOperationalLog, OPERATIONAL_LOG_STATUSES, type OperationalLogStatus
 import { isActiveJob, summarizeJobProgress, type IndexJobProgressSummary } from "../indexing/jobProgress.js";
 
 type UploadRequest = Request & { uploadFolder?: string; rejectedUploads?: RejectedUpload[] };
+
+/**
+ * The route that opens one document (`GET /collections/:collectionId/file-content?name=...`, router-relative),
+ * matched to give its security headers before the sign-in check. The route itself is registered with the same
+ * path as a string literal (the OpenAPI route test reads those).
+ */
+const DOCUMENT_CONTENT_ROUTE_PATTERN = /^\/collections\/[^/]+\/file-content\/?$/;
+
+/** Characters RFC 5987 allows in a `filename*` value without percent-encoding. */
+const RFC5987_ATTR_CHAR = /^[A-Za-z0-9!#$&+.^_`|~-]$/;
+
+/**
+ * The `Content-Disposition` value of a document answer, safe for every name the listing can hold (RFC 6266):
+ * `filename*` carries the exact name percent-encoded per RFC 5987 (quotes, non-ASCII such as Turkish letters,
+ * line breaks and control characters alike), `filename` an ASCII-safe fallback for clients that ignore `*`.
+ * The name is the file's own — a subfolder name's last part — so a path never goes into the header.
+ */
+export function contentDispositionFor(fileName: string, type: "inline" | "attachment"): string {
+  const base = fileName.split("/").pop() || fileName;
+  const fallback = base.replace(/["\\]/g, "_").replace(/[^\x20-\x7e]/g, "_") || "document";
+  let encoded = "";
+  for (const char of base) {
+    encoded += RFC5987_ATTR_CHAR.test(char)
+      ? char
+      : Buffer.from(char, "utf8").toString("hex").replace(/../g, (hex) => `%${hex.toUpperCase()}`);
+  }
+  return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
 
 export const JOB_STATUS_VALUES = ["queued", "running", "succeeded", "failed", "cancelled"] as const satisfies readonly IndexJobStatus[];
 
@@ -562,6 +592,19 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
 
   // The first admin is created before anyone can sign in.
   registerSetupRoutes(router, adminAuth);
+
+  // The document route's security headers go on every answer of it, errors included — even the 401 and 403
+  // the sign-in and capability checks give before the route itself runs, which is why this is registered
+  // before the session check. The route answers only with a document the collection's listing shows; the
+  // sandbox CSP and nosniff are the belt to the inline/attachment rules' braces.
+  router.use((req, res, next) => {
+    if ((req.method === "GET" || req.method === "HEAD") && DOCUMENT_CONTENT_ROUTE_PATTERN.test(req.path)) {
+      res.setHeader("Content-Security-Policy", "sandbox");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+    }
+    next();
+  });
 
   router.use(requireSession);
   router.use((req, res, next) => {
@@ -1582,6 +1625,64 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
       res.locals.collectionId = collectionId;
       res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ---- Open one document of a collection (the panel's Documents tab, in a new browser tab) ----
+
+  /**
+   * The types the browser shows in the tab itself; every other supported type downloads. HTML above all: an
+   * uploaded HTML file served inline from the panel's origin would be stored XSS with the admin's session.
+   * The type is chosen from the file's extension by the server — never from its content or from the client.
+   */
+  const INLINE_DOCUMENT_CONTENT_TYPES: Record<string, string> = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+  };
+
+  router.get("/collections/:collectionId/file-content", requireRegistry, async (req, res, next) => {
+    try {
+      const collectionId = req.params.collectionId as string;
+      const context = res.locals.requestContext as RequestContext;
+      const name = req.query.name;
+      if (typeof name !== "string" || !name) {
+        throw new HttpError(400, "INVALID_REQUEST_BODY", "Send the file's name, exactly as the documents listing gives it, in the query parameter name.");
+      }
+      // Tenant-scoped like every registry query: unknown collection 404, another tenant's 403 (the listing's rule).
+      const collection = await requireVisibleCollection(context, collectionId);
+      const source = await resolveCollectionSource(runtimeConfig, collection);
+      // Only a file the collection's listing would show can be opened: the same walk, a supported type.
+      // Anything else — unknown, hidden, unsupported, a folder, a symlink, an escaping name — is 404.
+      // Reading is never refused while a job runs or an upload goes on: the listing is not either, and a
+      // file replaced mid-stream ends the response cleanly (below).
+      const document = await findOpenableDocument(source.folder, name);
+      if (!document) {
+        throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${name} was not found in this collection.`);
+      }
+
+      const extension = path.extname(document.filePath).toLowerCase();
+      const inlineType = INLINE_DOCUMENT_CONTENT_TYPES[extension];
+      res.setHeader("Content-Type", inlineType ?? "application/octet-stream");
+      res.setHeader("Content-Disposition", contentDispositionFor(name, inlineType ? "inline" : "attachment"));
+      res.setHeader("Content-Length", String(document.sizeBytes));
+      res.locals.collectionId = collectionId;
+
+      // Streamed, not read into memory. A file removed or replaced while it streams ends the response
+      // cleanly: after the first byte the connection just stops (nothing further is promised), and an error
+      // before the first byte is a normal error answer — which still carries the route's security headers.
+      const stream = createReadStream(document.filePath);
+      res.on("close", () => stream.destroy());
+      stream.on("error", (error) => {
+        if (res.headersSent) res.destroy();
+        else next(error);
+      });
+      stream.pipe(res);
     } catch (error) {
       next(error);
     }
