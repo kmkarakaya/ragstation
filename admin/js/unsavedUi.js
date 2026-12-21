@@ -299,6 +299,19 @@ export async function saveDirtyForms() {
 }
 
 /**
+ * Saves one form through its tracking, the way the bar's Save does: a form's own Save button and the bar must
+ * take the same path, or the two drift apart — one takes the saved values as the baseline and the other leaves
+ * the old ones, and the bar, the markers and the question stay on screen after a save that went through.
+ */
+export async function saveTrackedForm(id) {
+    const tracker = forms.get(id)?.tracker;
+    if (!tracker) return false;
+    const saved = await tracker.save();
+    sync();
+    return saved;
+}
+
+/**
  * What leaving does to the forms that hold unsaved changes: "Save and continue" saves them all and reports
  * "failed" when one refuses (the user stays and sees that form's error), "Discard and continue" puts the loaded
  * values back, "Stay on this page" does nothing. Returns "done", "stay" or "failed".

@@ -33,8 +33,8 @@ type Unsaved = {
   runGuard(options: { forms: Tracker[]; decide?(forms: Tracker[]): Promise<string>; proceed?(): Promise<void> }): Promise<string>;
 };
 
-/** One form: the values it holds, how often it was saved and whether its save fails. */
-type Harness = { values: Values; saves: number; fails: boolean; tracker: Tracker; asks: string[] };
+/** One form: the values it holds, how often it was saved, whether its save fails and what its save does after it. */
+type Harness = { values: Values; saves: number; fails: boolean; tracker: Tracker; asks: string[]; afterSave?: () => void };
 
 function settingsForm(overrides: Partial<Harness> = {}): Harness {
   const harness: Harness = { values: { displayName: "Sample", chunkSize: 800, ocr: false }, saves: 0, fails: false, asks: [], tracker: null as unknown as Tracker };
@@ -49,7 +49,9 @@ function settingsForm(overrides: Partial<Harness> = {}): Harness {
     },
     save: async () => {
       harness.saves += 1;
-      return !harness.fails;
+      const saved = !harness.fails;
+      if (saved) harness.afterSave?.();
+      return saved;
     },
   });
   return harness;
@@ -109,6 +111,20 @@ describe("admin panel unsaved changes", () => {
     assert.equal(await form.tracker.save(), false);
     assert.equal(form.tracker.isDirty(), true);
     assert.deepEqual(form.tracker.changed(), ["chunkSize"]);
+  });
+
+  it("reads the baseline again after a save that redrew the form", async () => {
+    // The chat choice (admin/js/views/chatSettings.js): a successful save redraws the form and puts what the
+    // server saved into the fields, so the baseline is what they hold afterwards — not what the person typed.
+    const form = settingsForm();
+    form.afterSave = () => {
+      form.values = { ...form.values, displayName: "Sample two" };
+    };
+    form.values.displayName = "  Sample two  ";
+    assert.equal(form.tracker.isDirty(), true);
+    assert.equal(await form.tracker.save(), true);
+    assert.deepEqual(form.tracker.baseline(), { displayName: "Sample two", chunkSize: 800, ocr: false });
+    assert.equal(form.tracker.isDirty(), false, "the redraw the save leaves behind is the new loaded state");
   });
 
   it("puts the loaded values back on discard", () => {

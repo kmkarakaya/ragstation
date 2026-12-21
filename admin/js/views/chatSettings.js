@@ -4,7 +4,7 @@ import { comboboxFor } from "../combobox.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, state } from "../state.js";
-import { disposeForm, registerForm } from "../unsavedUi.js";
+import { disposeForm, registerForm, saveTrackedForm } from "../unsavedUi.js";
 import { loadModelDiscovery, renderChatLlmStatus } from "./editor.js";
 import { isPromptDirty, loadDefaultPrompt, promptText, setPromptBadge, syncPromptMeta } from "./promptEditor.js";
 import { SERVICE_VIEWS, loadServices } from "./services.js";
@@ -382,15 +382,17 @@ async function restoreDefaultPrompt() {
 }
 
 export function bindChatSettingsEvents() {
+    // Both Save buttons of a card go through its tracking, so the saved values become the baseline whichever was
+    // pressed (admin/js/unsavedUi.js saveTrackedForm).
     dpEl("dpForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!dpEl("btnDpSave").disabled) void saveDefaultPrompt();
+        if (!dpEl("btnDpSave").disabled) void saveTrackedForm("default-prompt");
     });
     dpEl("dpText")?.addEventListener("input", () => syncDefaultPromptControls());
     dpEl("btnDpReset")?.addEventListener("click", () => void restoreDefaultPrompt());
     document.getElementById("csSettingsForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
-        saveChatSettings();
+        void saveTrackedForm("chat-settings");
     });
     document.getElementById("btnCsSettingsReset")?.addEventListener("click", () => resetChatSettings());
     document.getElementById("csSettingsService")?.addEventListener("change", () => syncChatSettingsModels());
