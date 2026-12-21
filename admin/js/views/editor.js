@@ -3,6 +3,7 @@ import { canAdminAction } from "../auth.js";
 import { comboboxFor } from "../combobox.js";
 import { clearNode, createEl, formatValidationFieldLabel, getStatusBadge, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, EDIT_FIELD_IDS, elements, loadTokens, state } from "../state.js";
+import { registerForm } from "../unsavedUi.js";
 import { describeChatSettings, syncChatSettingsModels } from "./chatSettings.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
 import { closeInspector, openInspector, renderCollectionValidation, renderReadinessData, setCollectionTabsEnabled, setInspectorActionsEnabled, syncSaveButtonAccess } from "./inspector.js";
@@ -413,8 +414,51 @@ export async function loadConfigDefaults() {
         syncNeighbourCreateDefault();
         syncOcrCreateDefault();
         syncConfigDefaultsPanel();
+        forgetCreateDefaults();
         renderChatLlmStatus();
     }
+}
+
+/** The tracking of the collection form while it is on screen (admin/js/unsavedUi.js). */
+let editorTracker = null;
+
+/** Whether a create-only box is still on what the server suggested (the person did not touch it). */
+function createFieldUntouched(key) {
+    return document.getElementById(EDIT_FIELD_IDS[key])?.dataset.touched !== "1";
+}
+
+/** The server defaults fill a new collection's boxes when they arrive; those are not the person's changes. */
+function forgetCreateDefaults() {
+    if (!editorTracker || elements.editId?.value) return;
+    const baseline = { ...editorTracker.baseline() };
+    const current = editorTracker.read();
+    ["hybridSearch", "neighbourPassages", "ocr", "ocrLanguages"].forEach((key) => {
+        if (createFieldUntouched(key)) baseline[key] = current[key];
+    });
+    editorTracker.setBaseline(baseline);
+}
+
+/**
+ * The collection form joins the panel's unsaved-changes tracking: the baseline is the snapshot taken when the form
+ * was filled (the saved collection, or the empty form of a new one), Save is the form's own Save button, and
+ * Discard fills the form again from what was loaded.
+ */
+function trackEditorForm(baseline) {
+    editorTracker = registerForm({
+        id: "collection-settings",
+        name: elements.editId?.value ? `the settings of ${elements.inspectorTitle?.textContent || elements.editId.value}` : "a new collection",
+        scope: "inspector",
+        root: elements.colEditForm,
+        read: readEditorValues,
+        baseline,
+        restore: () => {
+            if (elements.editId.value) setupEditorTab(state.selectedCollection);
+            else clearEditorForm();
+        },
+        save: () => saveCollection(),
+        dot: { tab: "editor" },
+        fields: () => Object.fromEntries(Object.entries(EDIT_FIELD_IDS).map(([key, id]) => [key, document.getElementById(id)])),
+    });
 }
 
 export async function loadModelDiscovery() {
@@ -479,6 +523,7 @@ export function clearEditorForm() {
     syncModelDiscoveryPanel();
     syncConfigDefaultsPanel();
     syncUnsavedNote();
+    trackEditorForm(readEditorValues());
 }
 
 const RERANK_STATE_LABELS = {
@@ -781,6 +826,7 @@ export function setupEditorTab(collection) {
     syncModelDiscoveryPanel();
     syncConfigDefaultsPanel();
     syncSaveButtonAccess();
+    trackEditorForm(state.editorInitialSnapshot);
 }
 
 export function readTrimmed(id) {
@@ -950,27 +996,28 @@ export function validateCollectionOnServer(mode, collectionId, payload = buildCo
     });
 }
 
+/** True when the collection was saved, so a guard knows whether it may go on. */
 export async function saveCollection() {
     const id = elements.editId.value;
     const mode = id ? "update" : "create";
     if (mode === "create" && !canAdminAction("createCollection")) {
         showToast("Your role cannot create collections.", "error");
-        return;
+        return false;
     }
     if (mode === "update" && !canAdminAction("updateCollection")) {
         showToast("Your role cannot change collections.", "error");
-        return;
+        return false;
     }
     const errors = validateCollectionForm(mode);
     if (errors.length > 0) {
         showToast(errors.join(" "), "error", { durationMs: 7000 });
-        return;
+        return false;
     }
 
     const payload = buildCollectionPayload(mode);
     if (mode === "update" && Object.keys(payload).length === 0) {
         showToast("No changes to save.", "info");
-        return;
+        return true;
     }
 
     try {
@@ -981,7 +1028,7 @@ export async function saveCollection() {
             showToast("Validation blocked the save.", "error", {
                 issues: validation.blockers,
             });
-            return;
+            return false;
         }
         const hasWarnings = hasValidationWarnings(validation);
         const hasImpact = Boolean(validation?.impact?.reindexRequired) ||
@@ -999,7 +1046,7 @@ export async function saveCollection() {
                 showToast(payload.sourceFolder
                     ? "Collection created. Re-index it to make its folder searchable."
                     : "Collection created. Add documents here, then re-index.", "success");
-                return;
+                return true;
             }
             showToast("Collection created.", "success");
         } else {
@@ -1020,12 +1067,14 @@ export async function saveCollection() {
                 showToast(validation.impact?.reindexRequired
                     ? "Collection saved. Re-index is required to apply indexed settings."
                     : "Collection saved. Immediate settings are now active. Review warnings if present.", "info");
-                return;
+                return true;
             }
         }
         closeInspector();
+        return true;
     } catch (error) {
         showErrorToast(error, "Save failed");
+        return false;
     } finally {
         setButtonLoading(elements.btnSave, false);
         syncSaveButtonAccess();

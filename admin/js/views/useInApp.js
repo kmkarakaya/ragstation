@@ -4,6 +4,7 @@ import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, copyToClipboard, createButton, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
+import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
 import { renderMcpTest, resetMcpConnection, setupMcpTest } from "./mcpTest.js";
 
@@ -180,12 +181,35 @@ function showKeyForm(key = null) {
     elements.btnUseKeySave.textContent = key ? "Save key" : "Create key";
     elements.useKeyForm.classList.remove("hidden");
     elements.btnUseKeyNew?.classList.add("hidden");
+    // The form is guarded from what it was filled with: an untouched key is not dirty.
+    registerForm({
+        id: "access-key",
+        name: `the access key${key ? ` "${key.name}"` : ""}`,
+        scope: "inspector",
+        root: elements.useKeyForm,
+        read: readKeyForm,
+        baseline: readKeyForm(),
+        restore: (values) => {
+            elements.useKeyName.value = values.name ?? "";
+            elements.useKeyOrigins.value = values.origins ?? "";
+            elements.useKeyLimit.value = values.limit ?? "";
+        },
+        save: () => saveAccessKey(),
+        dot: { tab: "use" },
+        fields: () => ({ name: elements.useKeyName, origins: elements.useKeyOrigins, limit: elements.useKeyLimit }),
+    });
     elements.useKeyName.focus();
 }
 
 function hideKeyForm() {
+    disposeForm("access-key");
     elements.useKeyForm?.classList.add("hidden");
     if (canManageKeys()) elements.btnUseKeyNew?.classList.remove("hidden");
+}
+
+/** An open key form belongs to one collection: another one opening closes it (as the other tabs do). */
+export function resetAccessKeyForm() {
+    hideKeyForm();
 }
 
 /** Lines (or commas) of the websites box; the server checks and normalizes them. */
@@ -193,10 +217,19 @@ function readOrigins() {
     return elements.useKeyOrigins.value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
 }
 
+/** What the key form holds now (the websites as the lines typed, so one line at a time is a change). */
+function readKeyForm() {
+    return {
+        name: elements.useKeyName.value,
+        origins: elements.useKeyOrigins.value,
+        limit: elements.useKeyLimit.value,
+    };
+}
+
 export async function saveAccessKey(event) {
     event?.preventDefault();
     const collectionId = state.useInApp.collectionId;
-    if (!collectionId) return;
+    if (!collectionId) return false;
     const keyId = elements.useKeyEditId.value;
     const body = { name: elements.useKeyName.value.trim(), allowedOrigins: readOrigins() };
     if (elements.useKeyLimit.value !== "") body.maxRequestsPerMinute = Number(elements.useKeyLimit.value);
@@ -212,8 +245,10 @@ export async function saveAccessKey(event) {
         // The keys and the code again. A key is created and deleted in this tab, and the AI
         // assistants tab loads what it shows when it is opened (its samples of a key that is gone are dropped above).
         await loadUseInAppTab();
+        return true;
     } catch (error) {
         showErrorToast(error, "Could not save the access key");
+        return false;
     } finally {
         setButtonLoading(elements.btnUseKeySave, false);
     }
@@ -364,7 +399,10 @@ function downloadSnippet() {
 
 export function setupUseInAppTab() {
     elements.btnUseKeyNew?.addEventListener("click", () => showKeyForm());
-    elements.btnUseKeyCancel?.addEventListener("click", hideKeyForm);
+    // Cancel closes the key form; with unsaved values it asks first, like any other way of leaving it.
+    elements.btnUseKeyCancel?.addEventListener("click", () => {
+        void guardNavigation(async () => hideKeyForm());
+    });
     elements.useKeyForm?.addEventListener("submit", saveAccessKey);
     elements.useCodeKey?.addEventListener("change", () => {
         state.useInApp.keyId = elements.useCodeKey.value;

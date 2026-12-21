@@ -3,6 +3,7 @@ import { initializeDashboard, resetDashboardState, stopDashboardPolling, syncHea
 import { formDialog } from "./dialog.js";
 import { formatDateTime, setButtonLoading, showErrorToast, showToast } from "./dom.js";
 import { elements, state } from "./state.js";
+import { guardNavigation } from "./unsavedUi.js";
 import { syncSaveButtonAccess } from "./views/inspector.js";
 
 // Sign-in is always on. Users come from the server (admin panel: Users); the first admin is created on this page
@@ -248,7 +249,12 @@ export function handleSessionExpired() {
     elements.authUsername?.focus();
 }
 
+/** Signing out leaves the panel, so unsaved changes are asked about first. */
 export async function logoutAdmin() {
+    await guardNavigation(signOut);
+}
+
+async function signOut() {
     try {
         setButtonLoading(elements.authLogoutButton, true, "Signing out...");
         await apiRequest(adminAuthLogoutUrl(), { method: "POST" });

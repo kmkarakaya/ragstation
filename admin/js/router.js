@@ -1,6 +1,7 @@
 import { switchView } from "./dashboard.js";
 import { showToast } from "./dom.js";
 import { state } from "./state.js";
+import { hasUnsavedChanges, leaveUnsavedChanges } from "./unsavedUi.js";
 import { loadCollections } from "./views/collections.js";
 import { activateTab, closeInspector, openInspector, requestCloseInspector } from "./views/inspector.js";
 import { changeJobsStatusFilter, closeJobDetail, openJobDetail } from "./views/jobs.js";
@@ -63,9 +64,24 @@ function parseRoute(hash) {
     return { view };
 }
 
+/**
+ * The URL now names another place than the one on screen (back, forward, an address typed in) while a form holds
+ * unsaved changes: it asks first, as every other way of leaving does. Staying puts the address back to the place
+ * that is on screen, so the URL never lies about what the panel shows.
+ */
+async function guardRouteChange() {
+    if (!hasUnsavedChanges()) return true;
+    const onScreen = routeFromState();
+    if (location.hash === onScreen) return true;
+    if ((await leaveUnsavedChanges()) === "done") return true;
+    history.replaceState(null, "", onScreen);
+    return false;
+}
+
 /** Shows the place the URL names. */
 export async function applyRoute() {
     if (!state.dashboardReady) return;
+    if (!(await guardRouteChange())) return;
     const route = parseRoute(location.hash);
     applying = true;
     try {

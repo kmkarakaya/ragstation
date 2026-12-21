@@ -2,6 +2,7 @@ import { adminCollectionUrl, apiRequest, normalizeError } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { appendChildren, clearNode, createEl, formatCount, formatDateTime, getCollectionCardStatusBadge, getCollectionCardStatusNote, renderApiErrorContent, showErrorToast } from "../dom.js";
 import { API, elements, state } from "../state.js";
+import { guardNavigation } from "../unsavedUi.js";
 import { normalizeAuditCollectionValues, renderAuditFilterControls } from "./audit.js";
 import { findReadinessIssue, openInspector, renderCollectionIndexStateBanner, syncInspectorStatusBadge } from "./inspector.js";
 
@@ -123,7 +124,10 @@ export function renderCollections() {
     state.collections.forEach((collection) => {
         const card = createEl("button", "group relative rounded-lg border border-slate-200 bg-white p-6 text-left shadow-xs transition-all hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600");
         card.type = "button";
-        card.addEventListener("click", () => openInspector(collection.id));
+        // Opening another collection leaves this one: unsaved changes are asked about first.
+        card.addEventListener("click", () => {
+            void guardNavigation(() => openInspector(collection.id));
+        });
 
         const icon = createEl("div", "mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-100 font-bold text-indigo-600", (collection.displayName || "?").charAt(0).toUpperCase());
         const statusBadge = getCollectionCardStatusBadge(collection.status, collection.indexState);
@@ -190,7 +194,9 @@ export function renderGettingStarted() {
     if (canAdminAction("createCollection")) {
         const create = createEl("button", "mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-indigo-700", "New collection");
         create.type = "button";
-        create.addEventListener("click", () => { location.hash = "#/collections/new"; });
+        create.addEventListener("click", () => {
+            void guardNavigation(() => { location.hash = "#/collections/new"; });
+        });
         box.appendChild(create);
     } else {
         box.appendChild(createEl("p", "mt-5 text-xs text-slate-500", "Your role can view collections but not create them."));

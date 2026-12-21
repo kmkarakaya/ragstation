@@ -5,6 +5,7 @@ import { initializeDashboard, runHeaderAction, switchView } from "./dashboard.js
 import { onWatchedJobFinished } from "./jobWatch.js";
 import { bindRouter } from "./router.js";
 import { elements, state } from "./state.js";
+import { guardNavigation } from "./unsavedUi.js";
 import { applyAuditLogFilters, auditAnswerOptions, auditChannelOptions, auditOperationOptions, auditStatusOptions, clearAuditLogFilters, closeAuditPickers, getAuditVisibleCollections, goToNextAuditLogPage, goToPreviousAuditLogPage, openAuditLogForCollection, refreshAuditLog, renderAuditAccessKeyPickerList, renderAuditCollectionPickerList, renderAuditFilterControls, renderAuditOperationPickerList, setAuditAccessKeyFilterValues, setAuditAnswerFilterValues, setAuditChannelFilterValues, setAuditCollectionFilterValues, setAuditOperationFilterValues, setAuditStatusFilterValues, toggleAuditPicker } from "./views/audit.js";
 import { chatSettingsModelOptions } from "./views/chatSettings.js";
 import { loadCollections } from "./views/collections.js";
@@ -60,10 +61,12 @@ export function bindEvents() {
     elements.authPasswordButton?.addEventListener("click", () => {
         void changeOwnPassword();
     });
+    // Every way of changing the place in the panel goes through the guard, so a form with unsaved changes is
+    // asked about before it is left (admin/js/unsavedUi.js).
     elements.navItems.forEach((item) => {
         item.addEventListener("click", (event) => {
             event.preventDefault();
-            switchView(item.dataset.view);
+            void guardNavigation(() => switchView(item.dataset.view));
         });
     });
 
@@ -306,7 +309,9 @@ export function bindEvents() {
     elements.btnPgRun.addEventListener("click", runPlayground);
 
     elements.tabBtns.forEach((button) => {
-        button.addEventListener("click", () => activateTab(button.dataset.tab));
+        button.addEventListener("click", () => {
+            void guardNavigation(() => activateTab(button.dataset.tab));
+        });
         button.addEventListener("keydown", (event) => {
             if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
             const tabs = [...elements.tabBtns].filter((tab) => !tab.disabled && !tab.classList.contains("hidden"));
@@ -314,8 +319,10 @@ export function bindEvents() {
             const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
             if (!next) return;
             event.preventDefault();
-            activateTab(next.dataset.tab);
-            next.focus();
+            void guardNavigation(() => {
+                activateTab(next.dataset.tab);
+                next.focus();
+            });
         });
     });
     elements.pgQuestion?.addEventListener("keydown", (event) => {

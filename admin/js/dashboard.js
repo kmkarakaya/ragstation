@@ -4,6 +4,7 @@ import { syncViewHelp } from "./help.js";
 import { pollWatchedJobs } from "./jobWatch.js";
 import { applyRoute, leaveLoginAddress, recordRoute } from "./router.js";
 import { loadServerInfo } from "./serverInfo.js";
+import { disposeScope, guardNavigation } from "./unsavedUi.js";
 import { elements, state } from "./state.js";
 import { closeAuditPickers, loadAuditAccessKeys, loadAuditLog, loadAuditOperations, renderAuditFilterControls } from "./views/audit.js";
 import { emptyChatSettingsState, loadChatServicesView, loadChatSettings, resetDefaultPromptCard } from "./views/chatSettings.js";
@@ -65,6 +66,8 @@ export function startDashboardPolling() {
 }
 
 export function resetDashboardState() {
+    // Every form goes with the session: no bar, no dots and no guard after a sign-out or a sign-in.
+    disposeScope("*");
     // The inspector closes for good (no route recorded, no unsaved-changes question).
     state.inspectorOpen = false;
     state.inspectorReturnFocus = null;
@@ -251,5 +254,7 @@ export function syncHeaderAction() {
 
 export function runHeaderAction() {
     const action = HEADER_ACTIONS[state.currentView];
-    if (action && canAdminAction(action.capability)) action.run();
+    if (!action || !canAdminAction(action.capability)) return;
+    // Opening a new form or a new collection leaves whatever is on screen: unsaved changes are asked about first.
+    void guardNavigation(action.run);
 }
