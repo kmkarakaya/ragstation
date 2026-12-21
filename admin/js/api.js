@@ -29,6 +29,11 @@ export function adminCollectionFilesUrl(id, fileName) {
     return fileName === undefined ? base : `${base}/${encodeURIComponent(fileName)}`;
 }
 
+/** The route that opens one document in a new browser tab (GET /v1/admin/collections/:id/file-content?name=...). */
+export function adminCollectionFileContentUrl(id, fileName) {
+    return `${API.admin}/collections/${encodeURIComponent(id)}/file-content?name=${encodeURIComponent(fileName)}`;
+}
+
 /** The subfolders of a server folder (empty path: the root the server owner shared). */
 export function adminSourceFoldersUrl(path) {
     const base = `${API.admin}/source-folders`;

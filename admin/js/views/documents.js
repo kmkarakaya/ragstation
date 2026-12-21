@@ -1,4 +1,4 @@
-import { adminCollectionFilesUrl, adminMutationRequest, adminUploadRequest, apiRequest, normalizeError } from "../api.js";
+import { adminCollectionFileContentUrl, adminCollectionFilesUrl, adminMutationRequest, adminUploadRequest, apiRequest, normalizeError } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
 import { SLOW_SERVER_TEXT, appendChildren, appendText, clearNode, createBadge, createButton, createEl, formatBytes, formatCount, formatDateTime, showErrorToast, showToast, startSlowNotice } from "../dom.js";
@@ -330,10 +330,19 @@ export function renderCollectionFiles() {
         row.appendChild(createEl("td", "px-3 py-2 text-slate-500 whitespace-nowrap", formatBytes(file.sizeBytes)));
         row.appendChild(createEl("td", "px-3 py-2 text-slate-500 whitespace-nowrap", formatDateTime(file.modifiedAt)));
         const actionCell = createEl("td", "px-3 py-2 text-right");
+        // Open: the document itself in a new browser tab (the route streams the file with its own security
+        // headers — inline for PDF/PNG/JPEG/TXT/MD, a download for everything else). Every role that may
+        // list the files may open them, so the link has no capability gate of its own, like the tab itself.
+        const openLink = createEl("a", "text-indigo-600 hover:text-indigo-800 text-xs font-bold whitespace-nowrap", "Open");
+        openLink.href = adminCollectionFileContentUrl(data.collectionId, file.name);
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.title = `Open ${file.name} in a new tab`;
+        actionCell.appendChild(openLink);
         if (canManage && writable) {
             actionCell.appendChild(createButton(
                 "Delete",
-                "text-red-500 hover:text-red-700 text-xs font-bold",
+                "ml-2 text-red-500 hover:text-red-700 text-xs font-bold",
                 () => deleteCollectionDocument(file.name),
                 { title: `Delete ${file.name}` },
             ));
