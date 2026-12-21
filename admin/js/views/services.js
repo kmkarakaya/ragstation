@@ -5,6 +5,7 @@ import { confirmDialog } from "../dialog.js";
 import { clearNode, createButton, createEl, formatCount, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { findServicePreset } from "../serverInfo.js";
 import { API, elements, state } from "../state.js";
+import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { bindChatSettingsEvents, loadChatSettings } from "./chatSettings.js";
 import { loadModelDiscovery, reconcileEmbeddingModelField, syncModelDiscoveryPanel } from "./editor.js";
 import { requestCloseInspector } from "./inspector.js";
@@ -166,6 +167,22 @@ export function renderServices(view) {
     });
 }
 
+/** The id of the unsaved-changes tracking of this view's form (its edit and its create are the same form). */
+export function serviceFormId(view) {
+    return `service-form-${view.stateKey}`;
+}
+
+/** What the form holds now: the values the bottom bar, the field dots and Discard work with. */
+function readServiceForm(view) {
+    return {
+        name: serviceEl(view, "Name").value,
+        baseUrl: serviceEl(view, "BaseUrl").value,
+        apiKey: serviceEl(view, "ApiKey").value,
+        clearKey: serviceEl(view, "ClearKey").checked,
+        maxParallelRequests: serviceEl(view, "MaxParallel").value,
+    };
+}
+
 export function openServiceForm(view, service = null) {
     if (!canAdminAction(view.capability)) {
         showToast(`Your role cannot manage ${view.noun}s.`, "error");
@@ -184,12 +201,39 @@ export function openServiceForm(view, service = null) {
     serviceEl(view, "ClearKeyRow").classList.toggle("hidden", !service?.apiKeyConfigured);
     serviceEl(view, "MaxParallel").value = String(service?.maxParallelRequests ?? 1);
     setServiceTestResult(view, null);
+    // The baseline is what the form was just filled with: a service that was not touched is not dirty, and the
+    // stored API key (never shown again) counts as empty until a new one is typed.
+    registerForm({
+        id: serviceFormId(view),
+        name: `the ${view.noun}`,
+        scope: "view",
+        root: serviceEl(view, "Form"),
+        read: () => readServiceForm(view),
+        baseline: readServiceForm(view),
+        restore: (values) => {
+            serviceEl(view, "Name").value = values.name ?? "";
+            serviceEl(view, "BaseUrl").value = values.baseUrl ?? "";
+            serviceEl(view, "ApiKey").value = values.apiKey ?? "";
+            serviceEl(view, "ClearKey").checked = values.clearKey === true;
+            serviceEl(view, "MaxParallel").value = values.maxParallelRequests ?? "";
+        },
+        save: () => saveService(view),
+        dot: { view: view.stateKey === "embeddingServices" ? "embedding-services" : "chat-services" },
+        fields: () => ({
+            name: serviceEl(view, "Name"),
+            baseUrl: serviceEl(view, "BaseUrl"),
+            apiKey: serviceEl(view, "ApiKey"),
+            clearKey: serviceEl(view, "ClearKey"),
+            maxParallelRequests: serviceEl(view, "MaxParallel"),
+        }),
+    });
     serviceEl(view, "Name").focus();
 }
 
 export function closeServiceForm(view) {
     const form = serviceEl(view, "Form");
     if (!form) return;
+    disposeForm(serviceFormId(view));
     form.classList.add("hidden");
     serviceEl(view, "FormId").value = "";
     serviceEl(view, "ApiKey").value = "";
@@ -262,7 +306,7 @@ export async function saveService(view) {
     if (maxParallel) body.maxParallelRequests = Number(maxParallel);
     if (!body.name || !body.baseUrl) {
         showToast("Name and base URL are required.", "error");
-        return;
+        return false;
     }
     const services = state[view.stateKey];
     const saveButton = serviceButton(view, "Save");
@@ -280,8 +324,10 @@ export async function saveService(view) {
             .forEach((warning) => showToast(warning, "info", { durationMs: 10000 }));
         closeServiceForm(view);
         await Promise.all([loadServices(view), view.afterChange()]);
+        return true;
     } catch (error) {
         showErrorToast(error, `Saving the ${view.noun} failed`);
+        return false;
     } finally {
         services.saving = false;
         setButtonLoading(saveButton, false);
@@ -312,7 +358,10 @@ export async function deleteServiceAction(view, service) {
 
 export function bindServiceViewEvents(view) {
     document.getElementById(view.addButtonId)?.addEventListener("click", () => openServiceForm(view));
-    serviceButton(view, "Cancel")?.addEventListener("click", () => closeServiceForm(view));
+    // Cancel closes the form; with unsaved values it asks first, like any other way of leaving it.
+    serviceButton(view, "Cancel")?.addEventListener("click", () => {
+        void guardNavigation(async () => closeServiceForm(view));
+    });
     serviceButton(view, "Test")?.addEventListener("click", () => testServiceForm(view));
     serviceEl(view, "Form")?.addEventListener("submit", (event) => {
         event.preventDefault();
@@ -336,16 +385,19 @@ export function bindEmbeddingServicesEvents() {
         syncModelDiscoveryPanel();
         reconcileEmbeddingModelField();
     });
+    // A link to another view: whatever the panel holds unsaved is asked about before the view changes.
     elements.linkEmbeddingServices?.addEventListener("click", (event) => {
         event.preventDefault();
-        requestCloseInspector().then((closed) => {
-            if (closed) switchView("embedding-services");
+        void guardNavigation(async () => {
+            if (!(await requestCloseInspector())) return;
+            switchView("embedding-services");
         });
     });
     document.getElementById("linkChatServices")?.addEventListener("click", (event) => {
         event.preventDefault();
-        requestCloseInspector().then((closed) => {
-            if (closed) switchView("chat-services");
+        void guardNavigation(async () => {
+            if (!(await requestCloseInspector())) return;
+            switchView("chat-services");
         });
     });
 }

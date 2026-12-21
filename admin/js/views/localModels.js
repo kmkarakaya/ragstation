@@ -3,6 +3,7 @@ import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, createButton, createEl, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, state } from "../state.js";
+import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 
 // Retrieval models (admins): the models that run inside the backend. A client of /v1/admin/retrieval-models: the catalog,
 // the download status, who uses a model and what a check finds all come from the API.
@@ -220,6 +221,27 @@ async function removeLocalModel(model) {
 
 // ---- The Add model form ----
 
+/** The tracking of the Add model form while it is open (null when it is closed). */
+let localModelTracker = null;
+
+/** What the form holds now; the baseline of the unsaved-changes tracking. */
+function readLocalModelForm() {
+    return {
+        model: lmEl("lmModelId").value,
+        kind: lmEl("lmKind").value,
+        pooling: lmEl("lmPooling").value,
+        queryPrefix: lmEl("lmQueryPrefix").value,
+        documentPrefix: lmEl("lmDocumentPrefix").value,
+    };
+}
+
+/** The check fills the three suggestion fields; they are the server's, not the user's, so they stop counting. */
+function forgetSuggestedValues() {
+    if (!localModelTracker) return;
+    const values = localModelTracker.read();
+    localModelTracker.setBaseline({ ...localModelTracker.baseline(), pooling: values.pooling, queryPrefix: values.queryPrefix, documentPrefix: values.documentPrefix });
+}
+
 export function openLocalModelForm() {
     if (!canAdminAction("manageRetrievalModels")) {
         showToast("Your role cannot manage retrieval models.", "error");
@@ -230,13 +252,35 @@ export function openLocalModelForm() {
     form.classList.remove("hidden");
     lmEl("lmModelId").value = "";
     lmEl("lmKind").value = "embedding";
+    localModelTracker = null;
     setLocalModelCheck(null);
+    // A half-filled Add model form is guarded like the others; its baseline is the empty form.
+    localModelTracker = registerForm({
+        id: "new-retrieval-model",
+        name: "the new retrieval model",
+        scope: "view",
+        root: form,
+        read: readLocalModelForm,
+        baseline: readLocalModelForm(),
+        restore: (values) => {
+            lmEl("lmModelId").value = values.model ?? "";
+            lmEl("lmKind").value = values.kind ?? "embedding";
+            lmEl("lmPooling").value = values.pooling ?? "mean";
+            lmEl("lmQueryPrefix").value = values.queryPrefix ?? "";
+            lmEl("lmDocumentPrefix").value = values.documentPrefix ?? "";
+        },
+        save: () => addLocalModel(),
+        dot: { view: "retrieval-models" },
+        fields: () => ({ model: lmEl("lmModelId"), kind: lmEl("lmKind"), pooling: lmEl("lmPooling"), queryPrefix: lmEl("lmQueryPrefix"), documentPrefix: lmEl("lmDocumentPrefix") }),
+    });
     lmEl("lmModelId").focus();
 }
 
 export function closeLocalModelForm() {
     const form = lmEl("lmForm");
     if (!form) return;
+    disposeForm("new-retrieval-model");
+    localModelTracker = null;
     form.classList.add("hidden");
     lmEl("lmModelId").value = "";
     setLocalModelCheck(null);
@@ -280,6 +324,7 @@ export function setLocalModelCheck(check) {
         lmEl("lmDocumentPrefix").value = check.documentPrefix ?? "";
         const from = check.suggestionsFrom ? `Suggested from ${check.suggestionsFrom}. ` : "";
         lmEl("lmSuggestNote").textContent = `${from}RAGStation tests these after the download and switches to better settings if the test finds them. They cannot be changed afterwards; to change them, remove the model and add it again.`;
+        forgetSuggestedValues();
     }
 }
 
@@ -314,9 +359,10 @@ async function checkLocalModel() {
     }
 }
 
+/** True when the model was added, so a guard knows whether to go on. */
 async function addLocalModel() {
     const check = state.localModels.check;
-    if (!check || state.localModels.adding) return;
+    if (!check || state.localModels.adding) return false;
     const body = { model: check.model, kind: check.kind };
     if (check.kind === "embedding") {
         // Only what the admin changed is sent (compared exactly, newlines included): the rest is the server's own
@@ -336,8 +382,10 @@ async function addLocalModel() {
         showToast(`Downloading ${check.model}…`, "info");
         closeLocalModelForm();
         await loadLocalModels();
+        return true;
     } catch (error) {
         showErrorToast(error, "Adding the model failed");
+        return false;
     } finally {
         state.localModels.adding = false;
         setButtonLoading(button, false);
@@ -348,7 +396,10 @@ async function addLocalModel() {
 
 export function bindLocalModelsEvents() {
     lmEl("btnLmCheck")?.addEventListener("click", () => void checkLocalModel());
-    lmEl("btnLmCancel")?.addEventListener("click", () => closeLocalModelForm());
+    // Cancel closes the form; with unsaved values it asks first, like the service and key forms' Cancel.
+    lmEl("btnLmCancel")?.addEventListener("click", () => {
+        void guardNavigation(async () => closeLocalModelForm());
+    });
     lmEl("lmForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
         void addLocalModel();

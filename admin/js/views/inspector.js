@@ -7,14 +7,15 @@ import { syncTabHelp } from "../help.js";
 import { formatJobCounts, jobRoute, watchJob } from "../jobWatch.js";
 import { recordRoute } from "../router.js";
 import { API, elements, state } from "../state.js";
+import { disposeScope, guardNavigation } from "../unsavedUi.js";
 import { chatServiceName, loadChatSettings } from "./chatSettings.js";
-import { hasUnsavedChatbotChanges, loadChatbotTab, resetChatbotTab } from "./chatbot.js";
+import { loadChatbotTab, resetChatbotTab } from "./chatbot.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
 import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
-import { loadAssistantsTab, loadUseInAppTab } from "./useInApp.js";
+import { loadAssistantsTab, loadUseInAppTab, resetAccessKeyForm } from "./useInApp.js";
 
 export const VALIDATION_DEPENDENCY_BLOCKERS = new Set([
     "VECTOR_STORE_UNREACHABLE",
@@ -322,6 +323,7 @@ export async function openInspector(id, options = {}) {
         clearEditorForm();
         resetFilesTab();
         resetChatbotTab();
+        resetAccessKeyForm();
         elements.inspectorTitle.textContent = "New collection";
         clearNode(elements.inspectorStatusBadge);
         elements.inspectorStatusBadge.classList.add("hidden");
@@ -354,6 +356,7 @@ export async function openInspector(id, options = {}) {
     elements.btnSave.textContent = "Save changes";
     resetFilesTab();
     resetChatbotTab();
+    resetAccessKeyForm();
     resetReadinessAndPlayground("Readiness has not been loaded yet.");
     resetPhysicalCollectionsSection({ message: "Loading the index versions..." });
     renderCollectionIndexStateBanner();
@@ -396,6 +399,8 @@ export async function openInspector(id, options = {}) {
 }
 
 export function closeInspector() {
+    // The forms of the collection go with it: no bar, no tab dot and no guard for a collection no longer open.
+    disposeScope("inspector");
     state.inspectorOpen = false;
     recordRoute();
     // Closed: out of the tab order and hidden from assistive tech; focus goes back where it was.
@@ -417,22 +422,15 @@ export function handleOverlayClick(event) {
     if (event.target === elements.inspectorOverlay) void requestCloseInspector();
 }
 
-/** Closes the inspector the user asked to close; asks first when the settings form has unsaved changes. */
+/**
+ * Closes the inspector the user asked to close. Whatever the panel holds unsaved — this collection's settings,
+ * its prompt, an open key form, another view's form — is asked about first: save it, throw it away, or stay
+ * (admin/js/unsavedUi.js). True when the inspector closed.
+ */
 export async function requestCloseInspector() {
     if (!state.inspectorOpen) return true;
-    const dirty = state.selectedCollection ? hasUnsavedCollectionChanges() || hasUnsavedChatbotChanges() : Boolean(elements.editDisplayName?.value.trim());
-    if (dirty) {
-        const discard = await confirmDialog({
-            title: "Discard your changes?",
-            message: "The settings you changed have not been saved.",
-            confirmLabel: "Discard changes",
-            cancelLabel: "Keep editing",
-            danger: true,
-        });
-        if (!discard) return false;
-    }
-    closeInspector();
-    return true;
+    const outcome = await guardNavigation(() => closeInspector());
+    return outcome === "done";
 }
 
 /** Switches to a tab and loads what it shows. */
@@ -660,10 +658,13 @@ export function renderPhysicalCollectionsData(records) {
         createSummaryChip("Failed", summary.failed, summary.failed > 0 ? "failed_build" : "muted"),
     ]);
 
+    // Another view: whatever the panel holds unsaved is asked about before it changes (admin/js/unsavedUi.js).
     const cleanupButton = createButton("View cleanup backlog", "inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50", () => {
-        switchView("health");
-        requestAnimationFrame(() => {
-            document.querySelector(".health-cleanup-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        void guardNavigation(() => {
+            switchView("health");
+            requestAnimationFrame(() => {
+                document.querySelector(".health-cleanup-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
         });
     });
     elements.physicalCollectionsActions.appendChild(cleanupButton);

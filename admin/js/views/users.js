@@ -3,6 +3,7 @@ import { canAdminAction, loadAdminSession } from "../auth.js";
 import { confirmDialog, formDialog } from "../dialog.js";
 import { clearNode, createButton, createEl, formatDateTime, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
+import { registerForm } from "../unsavedUi.js";
 
 // Users (admins): who may sign in and with which role. A client of GET/POST/PATCH/DELETE /v1/admin/users: the roles
 // and what each may do, and the password and username rules, come from the API.
@@ -115,6 +116,23 @@ export function renderUsers() {
     });
     add.appendChild(form);
     grid.appendChild(add);
+    // A half-filled "Add a user" is guarded like a settings form: its baseline is the empty form.
+    registerForm({
+        id: "new-user",
+        name: "the new user",
+        scope: "session",
+        root: form,
+        read: () => ({ username: username.value.trim(), password: password.value, role: role.value }),
+        baseline: { username: "", password: "", role: role.value },
+        restore: (values) => {
+            username.value = values.username || "";
+            password.value = values.password || "";
+            role.value = values.role || "viewer";
+        },
+        save: () => addUser({ username: username.value.trim(), password: password.value, role: role.value }, form),
+        dot: { view: "users" },
+        fields: () => ({ username, password, role }),
+    });
 
     const roles = createEl("section", CARD);
     roles.appendChild(createEl("h3", `mb-3 ${CARD_TITLE}`, "What each role may do"));
@@ -124,14 +142,17 @@ export function renderUsers() {
     grid.appendChild(roles);
 }
 
+/** True when the user was added, so a guard knows whether to go on. */
 async function addUser(input, form) {
     try {
         await adminMutationRequest(adminUsersUrl(), { method: "POST", body: JSON.stringify(input) });
         showToast(`User ${input.username.toLowerCase()} added.`, "success");
         form.reset();
         await loadUsers();
+        return true;
     } catch (error) {
         showErrorToast(error, "Could not add the user");
+        return false;
     }
 }
 

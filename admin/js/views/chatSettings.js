@@ -4,6 +4,7 @@ import { comboboxFor } from "../combobox.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, state } from "../state.js";
+import { disposeForm, registerForm, saveTrackedForm } from "../unsavedUi.js";
 import { loadModelDiscovery, renderChatLlmStatus } from "./editor.js";
 import { isPromptDirty, loadDefaultPrompt, promptText, setPromptBadge, syncPromptMeta } from "./promptEditor.js";
 import { SERVICE_VIEWS, loadServices } from "./services.js";
@@ -56,6 +57,11 @@ export function renderChatSettings() {
     const settings = state.chatSettings;
     const data = settings.data;
     const canManage = canAdminAction("manageChatServices");
+    // What the two fields hold before this redraw: whatever the code puts in below is not a change of the user's.
+    const held = {
+        serviceId: document.getElementById("csSettingsService").value,
+        model: document.getElementById("csSettingsModel").value,
+    };
 
     const sourceLabel = document.getElementById("csSettingsSource");
     sourceLabel.textContent = !data ? "" : {
@@ -105,6 +111,7 @@ export function renderChatSettings() {
     const modelInput = document.getElementById("csSettingsModel");
     if (!modelInput.dataset.touched) modelInput.value = data?.model || "";
     syncChatSettingsModels();
+    trackChatSettingsForm(held);
 
     [select, modelInput, document.getElementById("btnCsSettingsSave")].forEach((control) => {
         control.disabled = !canManage || choices.length === 0;
@@ -116,6 +123,50 @@ export function renderChatSettings() {
     saveButton.classList.toggle("opacity-50", saveButton.disabled);
     if (!canManage) saveButton.title = "Your role cannot choose the chat LLM.";
     else saveButton.removeAttribute("title");
+}
+
+/** The tracking of the chat choice form (null until the view is drawn once). */
+let chatSettingsTracker = null;
+
+function readChatSettingsForm() {
+    return {
+        serviceId: document.getElementById("csSettingsService").value,
+        model: document.getElementById("csSettingsModel").value.trim(),
+    };
+}
+
+/**
+ * The chat choice joins the panel's unsaved-changes tracking. It is registered once and every redraw takes as
+ * baseline what the code itself put into the fields (`held` is what they held before), so only what the person
+ * typed or picked is a change of theirs.
+ */
+function trackChatSettingsForm(held) {
+    if (!chatSettingsTracker) {
+        chatSettingsTracker = registerForm({
+            id: "chat-settings",
+            name: "the chat choice",
+            scope: "session",
+            root: document.getElementById("csSettingsForm"),
+            read: readChatSettingsForm,
+            baseline: readChatSettingsForm(),
+            restore: (values) => {
+                const select = document.getElementById("csSettingsService");
+                select.value = values.serviceId ?? "";
+                const model = document.getElementById("csSettingsModel");
+                model.value = values.model ?? "";
+                delete model.dataset.touched;
+                syncChatSettingsModels();
+            },
+            save: () => saveChatSettings(),
+            dot: { view: "chat-services" },
+            fields: () => ({ serviceId: document.getElementById("csSettingsService"), model: document.getElementById("csSettingsModel") }),
+        });
+    }
+    const filled = readChatSettingsForm();
+    const baseline = { ...chatSettingsTracker.baseline() };
+    if (filled.serviceId !== held.serviceId) baseline.serviceId = filled.serviceId;
+    if (filled.model !== held.model) baseline.model = filled.model;
+    chatSettingsTracker.setBaseline(baseline);
 }
 
 /** The chat service chosen in the chat settings form, as GET /v1/admin/models chatServices lists it. */
@@ -146,12 +197,13 @@ export function syncChatSettingsModels() {
                 : "This service does not list its models; type the model name.";
 }
 
+/** True when the chat choice was saved, so a guard knows whether it may go on. */
 export async function saveChatSettings() {
     const serviceId = document.getElementById("csSettingsService").value;
     const model = document.getElementById("csSettingsModel").value.trim();
     if (!serviceId || !model) {
         showToast("Choose a chat service and type a model.", "error");
-        return;
+        return false;
     }
     const saveButton = document.getElementById("btnCsSettingsSave");
     state.chatSettings.saving = true;
@@ -165,13 +217,16 @@ export async function saveChatSettings() {
             .filter((warning) => !state.chatServices.warnings.includes(warning))
             .forEach((warning) => showToast(warning, "info", { durationMs: 10000 }));
         await loadServices(SERVICE_VIEWS.chat);
+        return true;
     } catch (error) {
         const available = Array.isArray(error?.details?.availableModels) ? error.details.availableModels : [];
         if (error?.code === "CHAT_MODEL_MISSING" && available.length > 0) {
             showToast(`${error.message} Offered: ${available.slice(0, 10).join(", ")}${available.length > 10 ? ", ..." : ""}`, "error", { durationMs: 10000 });
         } else {
+            // Every failed save says why; only a missing model with a list to offer has its own message.
             showErrorToast(error, "Saving the chat choice failed");
         }
+        return false;
     } finally {
         state.chatSettings.saving = false;
         setButtonLoading(saveButton, false);
@@ -206,6 +261,35 @@ export async function resetChatSettings() {
 
 const dpEl = (id) => document.getElementById(id);
 
+/** The tracking of the default prompt editor (null until the card is drawn once). */
+let defaultPromptTracker = null;
+
+/**
+ * The default prompt joins the panel's unsaved-changes tracking. The card keeps what the server holds in
+ * `dataset.saved`, so that — and nothing else — is the baseline: text the person typed stays dirty across a
+ * redraw, and a card that was only filled is clean.
+ */
+function trackDefaultPromptForm(text) {
+    if (!defaultPromptTracker) {
+        defaultPromptTracker = registerForm({
+            id: "default-prompt",
+            name: "the default prompt",
+            scope: "session",
+            root: dpEl("dpForm"),
+            read: () => ({ prompt: promptText(dpEl("dpText")) }),
+            baseline: { prompt: String(text.dataset.saved ?? "").trim() },
+            restore: (values) => {
+                dpEl("dpText").value = values.prompt ?? "";
+                syncDefaultPromptControls();
+            },
+            save: () => saveDefaultPrompt(),
+            dot: { view: "chat-services" },
+            fields: () => ({ prompt: dpEl("dpText") }),
+        });
+    }
+    defaultPromptTracker.setBaseline({ prompt: String(text.dataset.saved ?? "").trim() });
+}
+
 /** Fills the card from the loaded prompt; the text is kept while the user has unsaved edits of it. */
 export function renderDefaultPrompt() {
     const text = dpEl("dpText");
@@ -216,6 +300,7 @@ export function renderDefaultPrompt() {
         text.dataset.ready = "1";
         text.dataset.saved = data.systemPrompt;
     }
+    trackDefaultPromptForm(text);
     syncDefaultPromptControls();
     const errorBox = dpEl("dpError");
     errorBox.textContent = error && !data ? "Could not load the default prompt." : "";
@@ -248,16 +333,19 @@ function syncDefaultPromptControls() {
 export function resetDefaultPromptCard() {
     const text = dpEl("dpText");
     if (!text) return;
+    defaultPromptTracker = null;
+    disposeForm("default-prompt");
     text.value = "";
     delete text.dataset.ready;
     delete text.dataset.saved;
 }
 
+/** True when the prompt was saved, so a guard knows whether it may go on. */
 async function saveDefaultPrompt() {
     const value = promptText(dpEl("dpText"));
     if (!value) {
         showToast("The prompt cannot be empty. Use Restore RAGStation default to follow the built-in prompt.", "error");
-        return;
+        return false;
     }
     const button = dpEl("btnDpSave");
     setButtonLoading(button, true, "Saving...");
@@ -265,8 +353,10 @@ async function saveDefaultPrompt() {
         state.defaultPrompt.data = await adminMutationRequest(adminChatSystemPromptUrl(), { method: "PUT", body: JSON.stringify({ systemPrompt: value }) });
         dpEl("dpText").value = state.defaultPrompt.data.systemPrompt;
         showToast("Default prompt saved. Collections without their own prompt use it from the next question.", "success");
+        return true;
     } catch (error) {
         showErrorToast(error, "Saving the default prompt failed");
+        return false;
     } finally {
         setButtonLoading(button, false);
         renderDefaultPrompt();
@@ -295,15 +385,17 @@ async function restoreDefaultPrompt() {
 }
 
 export function bindChatSettingsEvents() {
+    // Both Save buttons of a card go through its tracking, so the saved values become the baseline whichever was
+    // pressed (admin/js/unsavedUi.js saveTrackedForm).
     dpEl("dpForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!dpEl("btnDpSave").disabled) void saveDefaultPrompt();
+        if (!dpEl("btnDpSave").disabled) void saveTrackedForm("default-prompt");
     });
     dpEl("dpText")?.addEventListener("input", () => syncDefaultPromptControls());
     dpEl("btnDpReset")?.addEventListener("click", () => void restoreDefaultPrompt());
     document.getElementById("csSettingsForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
-        saveChatSettings();
+        void saveTrackedForm("chat-settings");
     });
     document.getElementById("btnCsSettingsReset")?.addEventListener("click", () => resetChatSettings());
     document.getElementById("csSettingsService")?.addEventListener("change", () => syncChatSettingsModels());

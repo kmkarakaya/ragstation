@@ -6,6 +6,7 @@ import { setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { state } from "../state.js";
 import { loadChatSettings } from "./chatSettings.js";
 import { loadAdminCollectionDetail, mergeCollectionIntoState } from "./collections.js";
+import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { activateTab, requestCloseInspector } from "./inspector.js";
 import { isPromptDirty, loadDefaultPrompt, promptText, setPromptBadge, syncPromptMeta } from "./promptEditor.js";
 
@@ -20,9 +21,35 @@ const el = (id) => document.getElementById(id);
 /** Forget what the editor shows (a different collection is opened). */
 export function resetChatbotTab() {
     shownCollectionId = null;
+    disposeForm("collection-prompt");
     const text = el("cbText");
-    if (text) text.value = "";
+    if (text) {
+        text.value = "";
+        delete text.dataset.saved;
+    }
     el("cbError")?.classList.add("hidden");
+}
+
+/**
+ * The prompt editor joins the panel's unsaved-changes tracking. Its baseline is the prompt the tab shows as
+ * saved (the same one its own "Unsaved changes" note compares against), so a tab that was only opened is clean.
+ */
+function trackChatbotForm(text) {
+    registerForm({
+        id: "collection-prompt",
+        name: "the collection's prompt",
+        scope: "inspector",
+        root: el("cbForm"),
+        read: () => ({ prompt: promptText(el("cbText")) }),
+        baseline: { prompt: String(text.dataset.saved ?? "").trim() },
+        restore: (values) => {
+            el("cbText").value = values.prompt ?? "";
+            syncChatbotControls();
+        },
+        save: () => saveChatbotPrompt(),
+        dot: { tab: "chatbot" },
+        fields: () => ({ prompt: el("cbText") }),
+    });
 }
 
 function savedPrompt() {
@@ -56,6 +83,7 @@ export function renderChatbotTab() {
     }
     shownCollectionId = collection.id;
     text.dataset.saved = savedPrompt();
+    trackChatbotForm(text);
     syncChatbotControls();
 }
 
@@ -140,6 +168,7 @@ async function patchPrompt(body, successMessage, button, busyLabel) {
     }
 }
 
+/** True when the prompt was saved, so a guard knows whether it may go on. */
 async function saveChatbotPrompt() {
     const text = el("cbText");
     const value = promptText(text);
@@ -162,11 +191,12 @@ async function backToDefault() {
 }
 
 async function tryInPlayground() {
-    // Unsaved edits are saved first, so the Playground tries what is on screen.
+    // Unsaved edits of this prompt are saved first, so the Playground tries what is on screen.
     if (hasUnsavedChatbotChanges() && !el("btnCbSave").disabled) {
         if (!(await saveChatbotPrompt())) return;
     }
-    activateTab("playground");
+    // The tab is another place in the panel, and the collection's other forms may still hold changes.
+    void guardNavigation(() => activateTab("playground"));
 }
 
 export function setupChatbotTab() {
@@ -177,10 +207,12 @@ export function setupChatbotTab() {
     el("cbText")?.addEventListener("input", () => syncChatbotControls());
     el("btnCbReset")?.addEventListener("click", () => void backToDefault());
     el("btnCbPlayground")?.addEventListener("click", () => void tryInPlayground());
+    // A link to another view: whatever the panel holds unsaved is asked about before the view changes.
     el("linkChatbotChatServices")?.addEventListener("click", (event) => {
         event.preventDefault();
-        requestCloseInspector().then((closed) => {
-            if (closed) switchView("chat-services");
+        void guardNavigation(async () => {
+            if (!(await requestCloseInspector())) return;
+            switchView("chat-services");
         });
     });
 }

@@ -2,6 +2,7 @@ import { adminMutationRequest, adminSettingsUrl, apiRequest } from "../api.js";
 import { canAdminAction } from "../auth.js";
 import { clearNode, createButton, createEl, formatDateTime, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { elements, state } from "../state.js";
+import { registerForm } from "../unsavedUi.js";
 
 // Settings: the server's settings (GET/PUT /v1/admin/settings). Every label, description, limit, default and option
 // comes from the API; a saved value applies at once. Only the machine (port, vector database address, folders, CPU
@@ -69,6 +70,15 @@ function inputFor(setting, disabled) {
     if (setting.optional) input.placeholder = "Empty: the default";
     input.disabled = disabled;
     return input;
+}
+
+/** Puts a value back into an input (Discard), in the setting's type. */
+function setControlValue(input, setting, value) {
+    if (setting.type === "boolean") {
+        input.checked = value === true;
+        return;
+    }
+    input.value = value === null || value === undefined ? "" : String(value);
 }
 
 /** The value an input holds, in the setting's type; null for an empty optional field. */
@@ -151,24 +161,55 @@ export function renderSettings() {
         form.appendChild(actions);
         form.addEventListener("submit", (event) => {
             event.preventDefault();
-            // Only what changed is sent; the server checks the whole result.
-            const changed = {};
-            fields.forEach(({ setting, input }) => {
-                const value = valueOf(setting, input);
-                if (JSON.stringify(value) !== JSON.stringify(setting.value)) changed[setting.key] = value;
-            });
+            const changed = changedSettings(fields);
             if (Object.keys(changed).length === 0) {
                 showToast("Nothing changed.", "info");
                 return;
             }
             void saveSettings(changed, save);
         });
+        trackSettingsForm(form, fields);
     }
     grid.appendChild(form);
 }
 
+/**
+ * The bottom bar, the field dots and the question before leaving, for the settings on screen (admin/js/unsavedUi.js).
+ * The baseline is what the inputs hold just after they were drawn, so a form nobody touched is never dirty; the
+ * redraw after a save registers the new inputs the same way, which makes the saved values the new baseline.
+ */
+function trackSettingsForm(form, fields) {
+    const read = () => Object.fromEntries(fields.map(({ setting, input }) => [setting.key, valueOf(setting, input)]));
+    registerForm({
+        id: "server-settings",
+        name: "the server settings",
+        scope: "session",
+        root: form,
+        read,
+        baseline: read(),
+        restore: (values) => fields.forEach(({ setting, input }) => setControlValue(input, setting, values[setting.key])),
+        save: async () => {
+            const changed = changedSettings(fields);
+            return Object.keys(changed).length === 0 ? true : saveSettings(changed);
+        },
+        dot: { view: "settings" },
+        fields: () => Object.fromEntries(fields.map(({ setting, input }) => [setting.key, input])),
+    });
+}
+
+/** Only what differs from what the server holds is sent; the server checks the whole result. */
+function changedSettings(fields) {
+    const changed = {};
+    fields.forEach(({ setting, input }) => {
+        const value = valueOf(setting, input);
+        if (JSON.stringify(value) !== JSON.stringify(setting.value)) changed[setting.key] = value;
+    });
+    return changed;
+}
+
+/** True when the save went through, so a guard knows whether to go on. */
 async function saveSettings(values, button = null) {
-    if (state.settings.saving) return;
+    if (state.settings.saving) return false;
     state.settings.saving = true;
     if (button) setButtonLoading(button, true, "Saving...");
     try {
@@ -176,8 +217,10 @@ async function saveSettings(values, button = null) {
         state.settings.data = data;
         showToast(`Saved: ${(data.changed || []).length} setting${(data.changed || []).length === 1 ? "" : "s"}. It applies at once.`, "success");
         renderSettings();
+        return true;
     } catch (error) {
         showErrorToast(error, "Could not save the settings");
+        return false;
     } finally {
         state.settings.saving = false;
         if (button) setButtonLoading(button, false, "Save settings");
