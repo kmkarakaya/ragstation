@@ -222,6 +222,9 @@ export async function saveChatSettings() {
         const available = Array.isArray(error?.details?.availableModels) ? error.details.availableModels : [];
         if (error?.code === "CHAT_MODEL_MISSING" && available.length > 0) {
             showToast(`${error.message} Offered: ${available.slice(0, 10).join(", ")}${available.length > 10 ? ", ..." : ""}`, "error", { durationMs: 10000 });
+        } else {
+            // Every failed save says why; only a missing model with a list to offer has its own message.
+            showErrorToast(error, "Saving the chat choice failed");
         }
         return false;
     } finally {
