@@ -33,9 +33,11 @@ import {
  *   this file takes it out again and gives the chunk its own id back.
  * - **The dimension at the first write.** A Qdrant collection needs its vector size when it is created, which
  *   `createCollection` is not told. It creates the collection with a 1-dimensional placeholder vector and the
- *   metric; the first write of an empty collection with another dimension recreates it with the right size
- *   (`fixDimensions`), once, under an in-process lock, because index jobs write slices at once. An empty collection
- *   answers a search with nothing, whatever the query's dimension.
+ *   metric; the first write of an empty collection with another dimension recreates it with the right size. That
+ *   write's own read of the collection is part of the same one-step-per-collection step as the re-creation
+ *   (`ensureDimensions`), because index jobs write slices at once and a writer that read the collection while it
+ *   was dropped and made again would be told it does not exist. An empty collection answers a search with nothing,
+ *   whatever the query's dimension.
  * - **Scores.** Qdrant returns the Euclidean distance for `Euclid` (squared here) and a similarity for `Cosine` and
  *   `Dot` (1 − it here), so every distance leaving this file is on the `canonicalDistance` scale. Qdrant normalises
  *   the vectors of a `Cosine` collection when it stores them, so the index reader gives unit vectors there (their
@@ -192,7 +194,8 @@ type CollectionInfo = { collection: string; metric: DistanceMetric; dimensions: 
 type QdrantState = {
   client: QdrantClient;
   describe(name: string): Promise<CollectionInfo>;
-  fixDimensions(name: string, dimensions: number): Promise<CollectionInfo>;
+  /** The collection's info with the dimension of this write, under one step per collection (`ensureDimensions`). */
+  ensureDimensions(name: string, dimensions: number): Promise<CollectionInfo>;
 };
 
 /**
@@ -227,8 +230,8 @@ export class RagstationQdrantVectorStore extends QdrantVectorStore {
     if (vectors.length === 0) return;
     if (vectors.length !== documents.length) throw new Error("Vectors and documents must have the same length");
     const name = this.physicalName;
-    let info = await qdrantCall(name, () => this.state.describe(name));
-    if (info.dimensions === null) info = await qdrantCall(name, () => this.state.fixDimensions(name, vectors[0]!.length));
+    // One step for the read and, on an empty collection, the re-creation: a concurrent writer waits on this one.
+    const info = await qdrantCall(name, () => this.state.ensureDimensions(name, vectors[0]!.length));
     for (const vector of vectors) {
       if (vector.length !== info.dimensions) throw new EmbeddingDimensionMismatchError(info.dimensions!, vector.length);
     }
@@ -276,8 +279,9 @@ export class RagstationQdrantVectorStore extends QdrantVectorStore {
 export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): VectorStoreAdapter {
   if (!runtimeConfig.qdrantUrl) throw new Error("The Qdrant store needs RAG_QDRANT_URL.");
   const client = createQdrantClient(runtimeConfig.qdrantUrl);
-  /** Collections whose dimension is fixed (they hold points); their info never changes, so it is kept. */
+  /** Collections whose dimension is known (they hold points); their info never changes, so it is kept. */
   const fixed = new Map<string, CollectionInfo>();
+  /** The step running for a collection: the writers of that collection wait on it (see `ensureDimensions`). */
   const fixing = new Map<string, Promise<CollectionInfo>>();
 
   async function createWithIndexes(collection: string, metric: DistanceMetric, size: number): Promise<void> {
@@ -304,11 +308,16 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
   }
 
   /**
-   * Gives an empty collection the dimension of its first write: recreated with that vector size (and its payload
-   * indexes) unless it already has it. One at a time per collection in this process; a second writer waits and
-   * finds it fixed.
+   * The collection's info and its dimension: read, and on an empty collection given — the collection is recreated
+   * with that vector size (and its payload indexes) unless it already has it.
+   *
+   * The read and the re-creation are **one step per collection**, and every writer of that collection waits on the
+   * step that is running. Qdrant has no other way to change a vector's size, so a collection that holds no point
+   * is dropped and made again, and a writer that read it in between would be told it does not exist; index jobs
+   * write their slices at once (`runSlices`), so the writers share the step: the first makes the collection, the
+   * rest wait and find it fixed.
    */
-  function fixDimensions(name: string, dimensions: number): Promise<CollectionInfo> {
+  function ensureDimensions(name: string, dimensions: number): Promise<CollectionInfo> {
     const running = fixing.get(name);
     if (running) return running;
     const work = (async () => {
@@ -328,7 +337,7 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
     return work;
   }
 
-  const state: QdrantState = { client, describe, fixDimensions };
+  const state: QdrantState = { client, describe, ensureDimensions };
 
   /** Every point of a collection matching a filter, page by page (payload only, no vectors). */
   async function scrollAll(collection: string, filter: Schemas["Filter"] | undefined, withPayload: string[]) {
