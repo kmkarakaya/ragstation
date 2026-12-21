@@ -66,7 +66,7 @@ services:
   # Optional: only with `--profile qdrant` (see the top of this file). Its REST port is published on this computer's
   # loopback only (QDRANT_HOST_PORT, default 6333).
   qdrant:
-    image: qdrant/qdrant:v1.20.0
+    image: qdrant/qdrant:v1.20.4
     profiles: ["qdrant"]
     ports:
       - "127.0.0.1:${QDRANT_HOST_PORT:-6333}:6333"
