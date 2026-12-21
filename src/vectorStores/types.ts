@@ -252,7 +252,10 @@ export type VectorStoreAdapter = {
    * carry paths this server does not have" from "there is nothing here" (see `filesStoredUnderAnotherRoot` in
    * src/documents/searchFiles.ts). That caller gives the whole read one deadline (`timeoutMs` with a `signal`), so
    * a huge index stops the read rather than the request; a read that stops answers the search as it would have
-   * without the check. A search that finds chunks never pays for it.
+   * without the check. A paged adapter spends that budget on the **whole** read and not on each page of it
+   * (`readAllPages` in src/vectorStores/pagedRead.ts is where the pages and the deadline live), and stops asking
+   * for pages when it runs out, so it does not carry on through the collection in the background. A search that
+   * finds chunks never pays for it.
    */
   distinctSourcePaths(input: {
     collectionName: string;

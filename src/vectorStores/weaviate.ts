@@ -6,6 +6,7 @@ import { WeaviateStore } from "@langchain/weaviate";
 import weaviate, { configure, dataType, tokenization, vectors, type FilterValue, type WeaviateClient } from "weaviate-client";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
+import { readAllPages } from "./pagedRead.js";
 import { chunkUuid, toSearchedMetadata, toStoredMetadata } from "./storedMetadata.js";
 import {
   CHUNK_DISTANCE_KEY,
@@ -476,30 +477,34 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
 
     async distinctSourcePaths(input) {
       const name = input.collectionName;
+      const timeoutMs = input.timeoutMs ?? runtimeConfig.ragTimeoutMs;
+      const label = `Weaviate stored paths of ${name}`;
       // Weaviate can group by the property (`aggregate.groupBy`), but it answers at most a fixed number of groups
       // and a collection with more documents than that would come back looking complete. The objects are read page
       // by page with the `sourcePath` property only and the distinct paths kept here, so every object is looked
-      // at; the whole read runs under the caller's deadline (see the adapter interface).
-      const paths = await weaviateCall(name, async () => {
-        const found = new Set<string>();
-        let after: string | undefined;
-        for (;;) {
-          const handle = await collectionOf(name);
-          const { objects } = await handle.query.fetchObjects({
-            limit: INDEX_READ_PAGE_SIZE,
-            after,
-            returnProperties: ["sourcePath"],
-          });
+      // at; one deadline for the whole read (readAllPages), the budget this check has (see the adapter interface).
+      const paths = await readAllPages<string, string>({
+        readPage: async (cursor) => {
+          const { objects } = await weaviateCall(name, async () => {
+            const handle = await collectionOf(name);
+            return handle.query.fetchObjects({
+              limit: INDEX_READ_PAGE_SIZE,
+              after: cursor ?? undefined,
+              returnProperties: ["sourcePath"],
+            });
+          }, { label });
+          const found: string[] = [];
           for (const object of objects) {
             const sourcePath = readMetadata(object.properties).sourcePath;
-            if (typeof sourcePath === "string") found.add(sourcePath);
+            if (typeof sourcePath === "string") found.push(sourcePath);
           }
-          if (objects.length < INDEX_READ_PAGE_SIZE) break;
-          after = objects[objects.length - 1]!.uuid;
-        }
-        return found;
-      }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Weaviate stored paths of ${name}`, abortSignal: input.signal });
-      return [...paths];
+          return { items: found, next: objects.length < INDEX_READ_PAGE_SIZE ? null : objects[objects.length - 1]!.uuid };
+        },
+        timeoutMs,
+        label,
+        abortSignal: input.signal,
+      });
+      return [...new Set(paths)];
     },
 
     async deleteSourceChunks(input) {

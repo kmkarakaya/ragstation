@@ -6,6 +6,7 @@ import { QdrantVectorStore } from "@langchain/qdrant";
 import { QdrantClient, type Schemas } from "@qdrant/js-client-rest";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
+import { readAllPages } from "./pagedRead.js";
 import { chunkUuid, toSearchedMetadata, toStoredMetadata } from "./storedMetadata.js";
 import {
   CHUNK_DISTANCE_KEY,
@@ -357,7 +358,7 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
 
     async createCollection(input) {
       // The collection's own database configuration (Chroma's `{ hnsw: { space } }`) names nothing Qdrant needs
-      // beyond the metric, which comes as distanceMetric. The 1-dimensional vector is a placeholder (see fixDimensions).
+      // beyond the metric, which comes as distanceMetric. The 1-dimensional vector is a placeholder (see ensureDimensions).
       await qdrantCall(input.name, () => createWithIndexes(qdrantCollectionName(input.name), input.distanceMetric, 1));
     },
 
@@ -444,29 +445,34 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
 
     async distinctSourcePaths(input) {
       const name = input.collectionName;
+      const collection = qdrantCollectionName(name);
+      const timeoutMs = input.timeoutMs ?? runtimeConfig.ragTimeoutMs;
+      const label = `Qdrant stored paths of ${name}`;
       // Qdrant has no distinct values of a payload key either, so the points are scrolled page by page, payload
-      // only and no vectors, and the distinct paths are kept here: every point is looked at. The whole read runs
-      // under the caller's deadline, so a huge collection stops the read and not the request that asked for it.
-      const paths = await qdrantCall(name, async () => {
-        const found = new Set<string>();
-        let offset: string | number | undefined;
-        do {
-          const page = await client.scroll(qdrantCollectionName(name), {
+      // only and no vectors, and the distinct paths are kept here: every point is looked at. One deadline for the
+      // whole read (readAllPages), the budget this check has (see the adapter interface), so a huge collection
+      // stops the read and not the request that asked for it.
+      const paths = await readAllPages<string | number, string>({
+        readPage: async (cursor) => {
+          const page = await qdrantCall(name, () => client.scroll(collection, {
             limit: INDEX_READ_PAGE_SIZE,
-            offset,
+            offset: cursor ?? undefined,
             with_payload: ["metadata.sourcePath"],
             with_vector: false,
-          });
+          }));
+          const found: string[] = [];
           for (const point of page.points) {
             const sourcePath = readMetadata(point.payload).sourcePath;
-            if (typeof sourcePath === "string") found.add(sourcePath);
+            if (typeof sourcePath === "string") found.push(sourcePath);
           }
           const next = page.next_page_offset;
-          offset = typeof next === "string" || typeof next === "number" ? next : undefined;
-        } while (offset !== undefined);
-        return found;
-      }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `Qdrant stored paths of ${name}`, abortSignal: input.signal });
-      return [...paths];
+          return { items: found, next: typeof next === "string" || typeof next === "number" ? next : null };
+        },
+        timeoutMs,
+        label,
+        abortSignal: input.signal,
+      });
+      return [...new Set(paths)];
     },
 
     async deleteSourceChunks(input) {

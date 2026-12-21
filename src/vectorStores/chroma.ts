@@ -6,6 +6,7 @@ import { ChromaClient, type ChromaClientArgs } from "chromadb";
 import type { ResolvedConfig } from "../config.js";
 import { assertValidChromaCollectionName } from "../collections/ids.js";
 import { isTimeoutOrAbortError, withTimeoutAndAbort } from "../observability/timeout.js";
+import { readAllPages } from "./pagedRead.js";
 import {
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
@@ -494,22 +495,28 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       });
       // Chroma has no distinct values of a metadata key, so the collection is read page by page, metadata only,
       // and the distinct paths are kept here: every chunk is looked at, whichever ones the database gives first.
-      const paths = new Set<string>();
-      for (let offset = 0; ; offset += INDEX_READ_PAGE_SIZE) {
-        const page = await chromaCall({
-          collectionName,
-          promise: collection.get({ include: ["metadatas" as any], limit: INDEX_READ_PAGE_SIZE, offset }),
-          timeoutMs,
-          label: `Chroma stored paths of ${collectionName}`,
-          abortSignal: input.signal,
-        });
-        for (const metadata of page.metadatas ?? []) {
-          const sourcePath = (metadata as Record<string, unknown> | null)?.sourcePath;
-          if (typeof sourcePath === "string") paths.add(sourcePath);
-        }
-        if (page.ids.length < INDEX_READ_PAGE_SIZE) break;
-      }
-      return [...paths];
+      // One deadline for the whole read (readAllPages), the budget this check has (see the adapter interface).
+      const label = `Chroma stored paths of ${collectionName}`;
+      const paths = await readAllPages<number, string>({
+        readPage: async (cursor) => {
+          const offset = cursor ?? 0;
+          const page = await chromaCall({
+            collectionName,
+            promise: collection.get({ include: ["metadatas" as any], limit: INDEX_READ_PAGE_SIZE, offset }),
+            label,
+          });
+          const found: string[] = [];
+          for (const metadata of page.metadatas ?? []) {
+            const sourcePath = (metadata as Record<string, unknown> | null)?.sourcePath;
+            if (typeof sourcePath === "string") found.push(sourcePath);
+          }
+          return { items: found, next: page.ids.length < INDEX_READ_PAGE_SIZE ? null : offset + INDEX_READ_PAGE_SIZE };
+        },
+        timeoutMs,
+        label,
+        abortSignal: input.signal,
+      });
+      return [...new Set(paths)];
     },
 
     async deleteSourceChunks(input) {
