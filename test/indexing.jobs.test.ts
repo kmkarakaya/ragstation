@@ -5,13 +5,21 @@ import { describe, it, before, after } from "node:test";
 import { createSqliteCollectionRegistry } from "../src/collections/sqliteRegistry.js";
 import { startReindexJob, runIndexJob } from "../src/indexing/jobs.js";
 import { addMetadataToChunks, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
-import { config } from "../src/config.js";
+import type { ResolvedConfig } from "../src/config.js";
 import type { CollectionRegistry } from "../src/collections/types.js";
+import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
 import { Document } from "@langchain/core/documents";
 
 describe("indexing jobs", () => {
   let registry: CollectionRegistry;
+  /**
+   * Project root, uploads folder and registry of these tests in a temp folder (makeTestRuntimeConfig): a test that
+   * writes a collection's documents never writes into the repository's own data/ folder. Removed after the suite,
+   * also when a test fails.
+   */
+  let runtimeConfig: ResolvedConfig;
+  let removeTempFolder: () => Promise<void>;
 
   async function createCollection(context: { tenantId: string; userId: string; requestId: string }, displayName: string) {
     return registry.createCollection(context, {
@@ -25,12 +33,14 @@ describe("indexing jobs", () => {
     });
   }
 
-  before(() => {
+  before(async () => {
     registry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
+    ({ runtimeConfig, cleanup: removeTempFolder } = await makeTestRuntimeConfig());
   });
 
-  after(() => {
+  after(async () => {
     registry.close?.();
+    await removeTempFolder();
   });
 
   it("prevents a second queued or running job for the same collection", async () => {
@@ -38,11 +48,11 @@ describe("indexing jobs", () => {
 
     const collection = await createCollection(context, "Test Collection");
 
-    const job1 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job1 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     assert.equal(job1.status, "queued");
 
     try {
-      await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+      await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
       assert.fail("Should have thrown an error");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -55,7 +65,7 @@ describe("indexing jobs", () => {
     const context = { tenantId: "tenant", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "Valid Name");
 
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     assert.match(job.targetPhysicalCollection, /^rag_tenant_valid-name-[a-z0-9]+_[0-9]{8}t[0-9]{6}_[0-9]{3}z$/);
   });
 
@@ -64,8 +74,8 @@ describe("indexing jobs", () => {
     const collectionA = await createCollection(context, "Parallel A");
     const collectionB = await createCollection(context, "Parallel B");
 
-    const jobA = await startReindexJob({ registry, collectionId: collectionA.id, context, runtimeConfig: config });
-    const jobB = await startReindexJob({ registry, collectionId: collectionB.id, context, runtimeConfig: config });
+    const jobA = await startReindexJob({ registry, collectionId: collectionA.id, context, runtimeConfig });
+    const jobB = await startReindexJob({ registry, collectionId: collectionB.id, context, runtimeConfig });
 
     assert.equal(jobA.status, "queued");
     assert.equal(jobB.status, "queued");
@@ -82,7 +92,7 @@ describe("indexing jobs", () => {
       status: "ready",
     });
 
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     
     await registry.failIndexJob(job.id, "Simulated failure");
 
@@ -129,7 +139,7 @@ describe("indexing jobs", () => {
     globalThis.Date = FixedDate as unknown as DateConstructor;
 
     try {
-      const queuedJob1 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+      const queuedJob1 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
       const runningJob1 = await registry.markIndexJobRunning(queuedJob1.id);
       await registry.createPhysicalCollectionRecord({
         name: runningJob1.targetPhysicalCollection,
@@ -154,7 +164,7 @@ describe("indexing jobs", () => {
         distanceMetric: "cosine"
       });
 
-      const job2 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+      const job2 = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
       const target2 = job2.targetPhysicalCollection;
 
       assert.notEqual(target1, target2, "New index job should target a new physical collection name due to versioning.");
@@ -354,7 +364,7 @@ describe("indexing jobs", () => {
     await runIndexJob({
       registry: fakeRegistry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async () => {
@@ -370,13 +380,13 @@ describe("indexing jobs", () => {
   it("runIndexJob marks the created physical record active on success", async () => {
     const context = { tenantId: "tenant-success", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "Successful Build");
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     const logEvents: OperationalLogEvent[] = [];
 
     await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       logEvent: (event) => {
         logEvents.push(event);
@@ -426,12 +436,12 @@ describe("indexing jobs", () => {
   it("runIndexJob persists a stage timeline for queued, running, build, and success events", async () => {
     const context = { tenantId: "tenant-events", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "Event Timeline");
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
 
     await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async (input) => {
@@ -502,12 +512,12 @@ describe("indexing jobs", () => {
       activeVersion: "v1",
     });
 
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
 
     await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async () => {
@@ -538,12 +548,12 @@ describe("indexing jobs", () => {
       activeVersion: "v_old",
     });
 
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
 
     await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async () => {
@@ -566,8 +576,8 @@ describe("indexing jobs", () => {
   it("runIndexJob keeps what the build learned about the OCR of the collection's documents", async () => {
     const context = { tenantId: "tenant-ocr", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "OCR Knowledge");
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
-    const folder = path.join(config.uploadsDir, collection.id);
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+    const folder = path.join(runtimeConfig.uploadsDir, collection.id);
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, "scan.pdf"), "a scanned page");
     // What the last index knew: nothing yet.
@@ -577,7 +587,7 @@ describe("indexing jobs", () => {
     await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async (input) => {
@@ -595,11 +605,11 @@ describe("indexing jobs", () => {
     ]);
 
     // The next job of the collection is told what is known, by the path its chunks carry.
-    const next = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const next = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     await runIndexJob({
       registry,
       jobId: next.id,
-      runtimeConfig: config,
+      runtimeConfig,
       log: () => {},
       deps: {
         buildPhysicalCollection: async (input) => {
@@ -614,7 +624,7 @@ describe("indexing jobs", () => {
   it("runIndexJob returns cancelled status and does not emit failure log when aborted", async () => {
     const context = { tenantId: "tenant-abort", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "Abort Test");
-    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig: config });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     const logEvents: OperationalLogEvent[] = [];
 
     const controller = new AbortController();
@@ -623,7 +633,7 @@ describe("indexing jobs", () => {
     const result = await runIndexJob({
       registry,
       jobId: job.id,
-      runtimeConfig: config,
+      runtimeConfig,
       signal: controller.signal,
       log: () => {},
       logEvent: (event) => {
