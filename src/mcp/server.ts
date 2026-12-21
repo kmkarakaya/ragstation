@@ -263,7 +263,8 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
   server.registerTool(MCP_TOOL_NAMES.search, {
     title: "Search documents",
     description: `Searches ${collectionLabel(keyCollection)} for the passages that best match a question (semantic `
-      + "search with the collection's own settings). Returns each passage's text with its file, its location (page, "
+      + "search with the collection's own settings). To search only some documents, name them in `files`; a document's "
+      + "name never goes into `question`. Returns each passage's text with its file, its location (page, "
       + "slide, section, sheet and rows) and its distance from the question, best first. Writes no answer: answer "
       + "from the passages and cite them. No passages means nothing in the documents is close enough to the question. "
       + `Each passage the index can locate carries a passageId: ${MCP_TOOL_NAMES.readAround} reads the passages around it with. `
@@ -271,7 +272,8 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
     // The same rules as POST /retrieve (question, k, files); no collection: the key has one.
     inputSchema: z.strictObject({
       question: z.string().trim().min(1)
-        .describe("What to look for, in plain language: a question or a short description, in the documents' language when known."),
+        .describe("What to look for in the documents, in plain language: a question or a short description, in the documents' language when known. "
+          + "The content question only: a document's own name belongs in `files`, not here."),
       k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional()
         .describe(`How many passages to return, 1-${MAX_RETRIEVAL_K}; ${defaultK ? `the collection's own number (${defaultK})` : "the collection's own number"} when left out.`),
       files: z.array(z.string().trim().min(1)).min(1).optional()
