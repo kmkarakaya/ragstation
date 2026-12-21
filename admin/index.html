@@ -187,7 +187,8 @@
         </header>
 
         <!-- View Container -->
-        <main class="p-8 overflow-y-auto relative">
+        <!-- #mainContent and #inspectorScroll make room for the unsaved-changes bar (admin/admin.css). -->
+        <main id="mainContent" class="p-8 overflow-y-auto relative">
             <!-- Collections View -->
             <div id="view-collections" class="view-container space-y-6">
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" id="collectionsGrid">
@@ -754,7 +755,7 @@
             </button>
         </div>
 
-        <div class="flex-grow overflow-y-auto p-6">
+        <div id="inspectorScroll" class="flex-grow overflow-y-auto p-6">
             <div id="collectionIndexState" class="hidden mb-6 rounded-lg border p-4" role="status">
                 <div id="collectionIndexStateTitle" class="text-sm font-semibold"></div>
                 <div id="collectionIndexStateSummary" class="mt-1 text-sm"></div>
