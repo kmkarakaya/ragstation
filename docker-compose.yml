@@ -48,7 +48,7 @@ services:
   # Optional: only with `--profile pgvector` (see the top of this file). Not reachable from other machines: its port
   # is published on this computer's loopback only (PGVECTOR_HOST_PORT, default 5432).
   pgvector:
-    image: pgvector/pgvector:0.8.1-pg17
+    image: pgvector/pgvector:1.0.0-pg17
     profiles: ["pgvector"]
     environment:
       POSTGRES_USER: ragstation
