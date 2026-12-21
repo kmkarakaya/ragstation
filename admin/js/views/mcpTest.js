@@ -125,6 +125,8 @@ function resetTools() {
     mcp.values = {};
     mcp.documents = null;
     mcp.loadingDocuments = false;
+    // A document list still on its way belongs to the connection being dropped: loadDocuments checks this.
+    mcp.documentsGeneration = (mcp.documentsGeneration || 0) + 1;
     renderTools();
     mcp.passages = [];
     renderPassageChoice();
@@ -397,19 +399,24 @@ function renderDocuments() {
 
 /** The collection's documents, once per connection: what the list-documents tool answers for the key's collection. */
 async function loadDocuments() {
+    const generation = mcp.documentsGeneration;
     mcp.loadingDocuments = true;
     renderDocuments();
+    let documents;
     try {
         const result = await rpc("tools/call", { name: DOCUMENTS_TOOL, arguments: {} });
         // A tool error (the server's own sentence for it) is not an empty collection: the field says what happened.
-        mcp.documents = result?.isError
+        documents = result?.isError
             ? { names: [], note: "", fileCount: 0, error: toolErrorText(result) || "the tool returned an error" }
             : { ...mcpDocumentList(result), error: "" };
     } catch (error) {
-        mcp.documents = { names: [], note: "", fileCount: 0, error: error.message };
-    } finally {
-        mcp.loadingDocuments = false;
+        documents = { names: [], note: "", fileCount: 0, error: error.message };
     }
+    // The connection changed while the list was on its way (another key, lost, connected again): the answer is the
+    // old collection's, so it is dropped and the new connection loads its own.
+    if (generation !== mcp.documentsGeneration) return;
+    mcp.documents = documents;
+    mcp.loadingDocuments = false;
     // The field may be gone by now (another tool chosen, the connection lost): renderDocuments does nothing then.
     renderDocuments();
 }
