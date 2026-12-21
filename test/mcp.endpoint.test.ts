@@ -14,6 +14,7 @@ import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { serverInstructions } from "../src/mcp/server.js";
+import { applySettings, effectiveSettings } from "../src/settings.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
 import { MAX_READ_AROUND_CHUNKS, passageIdFor } from "../src/mcp/toolResults.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
@@ -262,6 +263,34 @@ describe("the MCP endpoint", () => {
     assert.equal(searches[0]!.options.k, 5);
     assert.equal(searches[0]!.options.collectionVerified, true);
     assert.equal(searches[0]!.options.context?.accessKey?.collectionId, own.id);
+  });
+
+  it("says in the tool texts where a document's name goes, and follows the Files per search setting", async () => {
+    const { registry: reg, runtimeConfig } = await start();
+    const { bearer } = await seed(reg);
+
+    /** The two texts an assistant reads before it calls: `tools/list`, as the clients read it. */
+    const listed = async () => {
+      const answer = await legacy("tools/list", {}, bearer, 2);
+      const tools = answer.message.result.tools as any[];
+      return { search: tools.find((tool) => tool.name === SEARCH), documents: tools.find((tool) => tool.name === DOCUMENTS) };
+    };
+
+    const first = await listed();
+    // The tool description and `question` both say the document's name goes in `files`, never into the question.
+    assert.match(first!.search.description, /To search only some documents, name them in `files`; a document's name never goes into `question`\./);
+    assert.match(first!.search.inputSchema.properties.question.description, /The content question only: a document's own name belongs in `files`, not here\./);
+    assert.match(first!.documents.description, /Its names are what ragstation_search takes in `files` to search only those documents\./);
+    // Examples reach the assistant through the schema, and they are neutral names, never a collection's own.
+    assert.deepEqual(first!.search.inputSchema.properties.files.examples, [["example.pdf"], ["reports/q1.md", "example.pdf"]]);
+    // The number in the text is the server's setting, and a change in the panel applies without a restart.
+    assert.match(first!.search.inputSchema.properties.files.description, /at most 20 of them/);
+    applySettings(runtimeConfig, effectiveSettings([{ key: "maxSearchFiles", value: 7, updatedAt: "", updatedBy: "admin" }]));
+    const second = await listed();
+    assert.match(second!.search.inputSchema.properties.files.description, /at most 7 of them/);
+    assert.doesNotMatch(second!.search.inputSchema.properties.files.description, /at most 20 of them/);
+    // The schema itself carries no limit of its own, so the refusal of too many names stays the search's own error.
+    assert.equal(second!.search.inputSchema.properties.files.maxItems, undefined);
   });
 
   it("serves a 2026-07-28 client: server/discover, tools/list and a search with its own k", async () => {
