@@ -3,7 +3,7 @@ import { canAdminAction } from "../auth.js";
 import { confirmDialog } from "../dialog.js";
 import { clearNode, createButton, createEl, setButtonLoading, showErrorToast, showToast } from "../dom.js";
 import { API, state } from "../state.js";
-import { disposeForm, registerForm } from "../unsavedUi.js";
+import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 
 // Retrieval models (admins): the models that run inside the backend. A client of /v1/admin/retrieval-models: the catalog,
 // the download status, who uses a model and what a check finds all come from the API.
@@ -396,7 +396,10 @@ async function addLocalModel() {
 
 export function bindLocalModelsEvents() {
     lmEl("btnLmCheck")?.addEventListener("click", () => void checkLocalModel());
-    lmEl("btnLmCancel")?.addEventListener("click", () => closeLocalModelForm());
+    // Cancel closes the form; with unsaved values it asks first, like the service and key forms' Cancel.
+    lmEl("btnLmCancel")?.addEventListener("click", () => {
+        void guardNavigation(async () => closeLocalModelForm());
+    });
     lmEl("lmForm")?.addEventListener("submit", (event) => {
         event.preventDefault();
         void addLocalModel();

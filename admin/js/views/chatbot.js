@@ -191,11 +191,12 @@ async function backToDefault() {
 }
 
 async function tryInPlayground() {
-    // Unsaved edits are saved first, so the Playground tries what is on screen.
+    // Unsaved edits of this prompt are saved first, so the Playground tries what is on screen.
     if (hasUnsavedChatbotChanges() && !el("btnCbSave").disabled) {
         if (!(await saveChatbotPrompt())) return;
     }
-    activateTab("playground");
+    // The tab is another place in the panel, and the collection's other forms may still hold changes.
+    void guardNavigation(() => activateTab("playground"));
 }
 
 export function setupChatbotTab() {

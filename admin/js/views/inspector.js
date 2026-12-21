@@ -658,10 +658,13 @@ export function renderPhysicalCollectionsData(records) {
         createSummaryChip("Failed", summary.failed, summary.failed > 0 ? "failed_build" : "muted"),
     ]);
 
+    // Another view: whatever the panel holds unsaved is asked about before it changes (admin/js/unsavedUi.js).
     const cleanupButton = createButton("View cleanup backlog", "inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50", () => {
-        switchView("health");
-        requestAnimationFrame(() => {
-            document.querySelector(".health-cleanup-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        void guardNavigation(() => {
+            switchView("health");
+            requestAnimationFrame(() => {
+                document.querySelector(".health-cleanup-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
         });
     });
     elements.physicalCollectionsActions.appendChild(cleanupButton);
