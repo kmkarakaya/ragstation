@@ -4434,9 +4434,13 @@ components:
       description: >-
         The documents a search reads: names as the collection's document list gives them, the name relative to the
         collection's own folder with "/" separators (a file in a folder collection's sub-folder is
-        "hr/policies/leave.pdf"). At most the setting `maxSearchFiles` (Apps & websites; default 20, at most 200):
-        more is 400 SEARCH_FILES_TOO_MANY. A name that is not a document of the collection is 400
-        SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
+        "hr/policies/leave.pdf"). A name ending in "/" is a folder: it stands for every document under it,
+        recursively ("reports/2026/" covers "reports/2026/sub/q2.pdf" and never "reports/2026-other/x.pdf"), and
+        files and folders mix freely. The setting `maxSearchFiles` (Apps & websites; default 20, at most 200)
+        counts the documents the search reads, so a folder counts every document under it: more is 400
+        SEARCH_FILES_TOO_MANY (details carry `given` for too many entries, `documents` for what the entries expand
+        to). A name that is not a document of the collection, or a folder the collection holds no document in, is
+        400 SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
         suggestions. When the search finds no chunk of the named documents because the collection's index stores
         them under the paths of the root it was indexed in (an index copied from another machine or root), the
         request is 409 SEARCH_FILES_ROOT_MISMATCH, whose message says a re-index writes those paths again. The

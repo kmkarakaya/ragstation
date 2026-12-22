@@ -282,7 +282,10 @@ describe("the MCP endpoint", () => {
     assert.match(first!.search.inputSchema.properties.question.description, /The content question only: a document's own name belongs in `files`, not here\./);
     assert.match(first!.documents.description, /Its names are what ragstation_search takes in `files` to search only those documents\./);
     // Examples reach the assistant through the schema, and they are neutral names, never a collection's own.
-    assert.deepEqual(first!.search.inputSchema.properties.files.examples, [["example.pdf"], ["reports/q1.md", "example.pdf"]]);
+    assert.deepEqual(first!.search.inputSchema.properties.files.examples, [["example.pdf"], ["reports/q1.md", "example.pdf"], ["reports/2026/"]]);
+    // The folder syntax is in the text an assistant reads: a trailing slash searches every document under it.
+    assert.match(first!.search.inputSchema.properties.files.description, /trailing slash \(reports\/2026\/\) searches every document under it/);
+    assert.match(first!.documents.description, /folders the names share .* can be searched too, with a trailing slash/);
     // The number in the text is the server's setting, and a change in the panel applies without a restart.
     assert.match(first!.search.inputSchema.properties.files.description, /at most 20 of them/);
     applySettings(runtimeConfig, effectiveSettings([{ key: "maxSearchFiles", value: 7, updatedAt: "", updatedBy: "admin" }]));
@@ -1365,6 +1368,17 @@ describe("the MCP endpoint", () => {
         path.join(folder, "policies", "leave.md"),
         path.join(folder, "çalışan raporu 2026.md"),
       ], "the stored path of each named document");
+      // A folder with its trailing slash: every document under it, and the echo is the folder as it was named.
+      const foldered = await legacy("tools/call", {
+        name: SEARCH,
+        arguments: { question: "How many leave days?", files: ["policies/"] },
+      }, bearer);
+      assert.equal(foldered.message.result.isError, undefined);
+      assert.deepEqual(foldered.message.result.structuredContent.files, ["policies/"]);
+      assert.deepEqual(searches.at(-1)!.options.sourceFiles?.documents.map((document) => document.sourcePath), [
+        path.join(folder, "policies", "leave.md"),
+      ], "the folder expanded to the documents under it");
+
       // A call that names nothing searches the whole collection, as before.
       await legacy("tools/call", { name: SEARCH, arguments: { question: "q" } }, bearer);
       assert.equal(searches.at(-1)!.options.sourceFiles, undefined);
