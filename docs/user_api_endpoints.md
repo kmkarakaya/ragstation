@@ -646,7 +646,7 @@ operator can tell a search of two documents from a search of the whole collectio
   `suggestions` is an empty list and the message points at the document list.
 - **Chunks the index holds under another root are found, not answered with silence or an error.**
   A name is turned into a path of the collection's folder on this server; an index built under another root —
-  Docker's `/app/...` read from a checkout or the reverse, a folder that moved or was renamed, a data folder reached
+  Docker's `/app/...` read from a checkout or the reverse, a data folder that moved or whose parent folders were renamed, a data folder reached
   through a symlink — keeps the paths of the root it was built in, so this server's own filter finds none of those
   chunks. When a search of the named documents comes back empty, the server reads every distinct path the index does
   store — every one of them, however many chunks the index holds — and searches again on the union of this server's

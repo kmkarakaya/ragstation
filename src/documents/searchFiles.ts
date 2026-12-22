@@ -237,8 +237,8 @@ function pathSegments(value: string): string[] {
  * everything behind it is the document's name and is compared in full. A document may only ever be answered by a
  * path that is its own: a namesake one sub-folder down (`hr/notes.md` for a search of `notes.md`) has a part
  * between the collection's folder and the name, which is not the collection's, so it is refused — under this
- * server's root as much as under another one, and the path this server itself builds for another document of the
- * collection is refused by the first line. What the rule cannot tell apart is two *different* folders that happen
+ * server's root as much as under another one. The path this server itself builds for another document of the
+ * collection is refused by the same folder rule, and `storedAsAnotherDocument` settles the rest. What the rule cannot tell apart is two *different* folders that happen
  * to end the same way and hold the same document name; both would be this collection's documents, and answering
  * either is the collection's own chunk rather than another collection's, because the stored paths read here are
  * the ones of this collection's physical collection alone.
