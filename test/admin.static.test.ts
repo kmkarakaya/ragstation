@@ -157,6 +157,31 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Add one under Embedding services in the left menu"));
   });
 
+  it("names the collection's eight tabs in order, and the bar wraps instead of scrolling", async () => {
+    const html = await readAdminFile("index.html");
+    const bar = html.slice(html.indexOf('<div role="tablist"'), html.indexOf("</div>", html.indexOf('data-tab="editor"')));
+    const buttons = [...bar.matchAll(/<button[^>]*data-tab="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map((match) => ({
+      tab: match[1],
+      label: match[2].trim(),
+      controls: /aria-controls="([^"]+)"/.exec(match[0])?.[1],
+    }));
+
+    assert.deepEqual(buttons.map((button) => button.label),
+      ["Status", "Documents", "Try it", "Access keys", "Code samples", "MCP", "Chatbot prompt", "Settings"],
+      "the tabs, in the order the bar shows them");
+    // The ids are the panel's own, and the names behind the addresses in admin/js/router.js.
+    assert.deepEqual(buttons.map((button) => button.tab),
+      ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"]);
+    for (const button of buttons) {
+      assert.equal(button.controls, `tab-${button.tab}`, `the ${button.label} tab selects its own panel`);
+      assert.ok(html.includes(`id="tab-${button.tab}" role="tabpanel"`), `the ${button.label} panel is in the page`);
+    }
+    // The bar wraps, so a tab that does not fit on the first line goes to the next and none is scrolled out of
+    // sight (the inspector is full width under `md`); the arrow keys walk `elements.tabBtns` whatever its shape.
+    assert.match(bar, /role="tablist"[^>]*class="[^"]*\bflex-wrap\b/);
+    assert.doesNotMatch(bar, /overflow-x-auto/, "and it does not scroll sideways");
+  });
+
   it("offers the collection's access keys in their own tab and the server's generated code in another", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const view = await readAdminFile("js/views/useInApp.js");
