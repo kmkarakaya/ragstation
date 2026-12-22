@@ -1100,6 +1100,33 @@
                     </section>
 
                     <section class="space-y-3 border-t border-slate-100 pt-4">
+                        <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">JSON records</h4>
+                        <p class="text-xs text-slate-500">JSON and JSON Lines files are read as records. Choose which field holds each record's text, which field identifies it in citations, and which fields are kept as record metadata. This runs at indexing time; after a change the next re-index reads only JSON files again.</p>
+                        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div>
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="editJsonTextField">Text field</label>
+                                <input type="text" id="editJsonTextField" autocomplete="off" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="text">
+                                <p class="mt-1 text-xs text-slate-500">A dot-separated field path such as <span class="font-mono">ticket.body</span>. Records without text there are skipped with a warning.</p>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="editJsonIdField">Record id field</label>
+                                <input type="text" id="editJsonIdField" autocomplete="off" class="w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="id">
+                                <p class="mt-1 text-xs text-slate-500">Empty means no id field. Records without an id are still cited by their array position or JSON Lines line number.</p>
+                            </div>
+                            <div class="md:col-span-2">
+                                <label class="block text-xs font-medium text-slate-500 mb-1" for="editJsonMetadataMode">Record metadata</label>
+                                <select id="editJsonMetadataMode" class="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white">
+                                    <option value="all">Every primitive top-level field</option>
+                                    <option value="custom">Only the fields below</option>
+                                    <option value="none">No record metadata</option>
+                                </select>
+                                <input type="text" id="editJsonMetadataFields" autocomplete="off" class="mt-2 w-full p-2 border border-slate-200 rounded-lg text-sm" placeholder="status, severity, author.name">
+                                <p id="editJsonMappingLimits" class="mt-1 text-xs text-slate-500">Comma-separated field paths. Arrays inside records are not traversed.</p>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="space-y-3 border-t border-slate-100 pt-4">
                         <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Embedding Model</h4>
                         <p class="text-xs text-slate-500">The model that turns documents and questions into vectors. Changing it later needs a re-index.</p>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

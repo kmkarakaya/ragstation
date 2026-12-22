@@ -1,0 +1,22 @@
+[
+  {
+    "id": "alert-temperature",
+    "severity": "critical",
+    "text": "The TEMP-HIGH alert means the cargo compartment has been above 8 degrees Celsius for fifteen minutes. The driver must move the affected cargo into the shaded bay and call the cold-chain desk before the route continues."
+  },
+  {
+    "id": "alert-door",
+    "severity": "warning",
+    "text": "The DOOR-OPEN alert pages the duty fleet controller when a trailer door stays open for more than five minutes. The controller calls the driver and the customer before the vehicle may leave the stop."
+  },
+  {
+    "id": "alert-battery",
+    "severity": "maintenance",
+    "text": "When the BATTERY-LOW alert repeats for two consecutive nights, the installer replaces the beacon battery at the next depot visit instead of waiting for the monthly inspection."
+  },
+  {
+    "id": "alert-shock",
+    "severity": "critical",
+    "text": "A SHOCK-HARD alert over 12 g marks the delivery as a fragile-handling incident, and the claims team receives photographs of the packaging within one hour."
+  }
+]

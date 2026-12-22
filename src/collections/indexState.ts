@@ -2,6 +2,7 @@ import type { DistanceMetric } from "../config.js";
 import { isEmbeddingProvider, type EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";
 import { DEFAULT_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
+import { normalizeJsonMapping, parseJsonMapping, type JsonMapping } from "../ingestion/jsonMapping.js";
 import type { CollectionIndexReason, CollectionIndexSnapshot, CollectionIndexState, RagCollection } from "./types.js";
 
 const INDEX_SNAPSHOT_FIELDS = [
@@ -13,6 +14,7 @@ const INDEX_SNAPSHOT_FIELDS = [
   "embeddingServiceId",
   "ocr",
   "ocrLanguages",
+  "jsonMapping",
   "sourceFolder",
   "vectorStore",
 ] as const satisfies Array<keyof CollectionIndexSnapshot>;
@@ -34,6 +36,7 @@ export function buildCollectionIndexSnapshot(collection: Pick<
   sourceFolder?: string | null;
   ocr?: boolean;
   ocrLanguages?: readonly string[] | null;
+  jsonMapping?: JsonMapping | null;
   vectorStore?: string;
 }): CollectionIndexSnapshot {
   const ocr = collection.ocr === true;
@@ -48,6 +51,7 @@ export function buildCollectionIndexSnapshot(collection: Pick<
     // does not ask for a re-index (they have no effect yet).
     ocr,
     ocrLanguages: ocr ? normalizeOcrLanguages(collection.ocrLanguages) : null,
+    jsonMapping: normalizeJsonMapping(collection.jsonMapping),
     sourceFolder: collection.sourceFolder ?? null,
     vectorStore: collection.vectorStore ?? DEFAULT_VECTOR_STORE,
   };
@@ -77,6 +81,16 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
       return null;
     }
   }
+  let jsonMapping: JsonMapping;
+  if (value.jsonMapping === undefined) {
+    // Snapshots from before JSON records mean the default mapping (the only one that version had).
+    jsonMapping = normalizeJsonMapping(null);
+  } else {
+    const parsed = parseJsonMapping(value.jsonMapping);
+    if (!parsed) return null;
+    jsonMapping = parsed;
+  }
+
   const ocr = value.ocr === true;
   let parsedLanguages: string[];
   try {
@@ -104,6 +118,7 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
     // Snapshots from before OCR have none: OCR off.
     ocr,
     ocrLanguages: ocr ? parsedLanguages : null,
+    jsonMapping,
     // Snapshots from before folder collections have none: uploaded documents.
     sourceFolder: typeof value.sourceFolder === "string" && value.sourceFolder ? value.sourceFolder : null,
     // Snapshots from before it was recorded: Chroma, the only database there was.
@@ -121,7 +136,7 @@ export function buildCollectionIndexState(
   collection: Pick<
     RagCollection,
     "distanceMetric" | "chunkSize" | "chunkOverlap" | "embeddingProvider" | "embeddingModel" | "activePhysicalCollection"
-  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null; ocr?: boolean; ocrLanguages?: readonly string[] | null; vectorStore?: string },
+  > & { documentsChanged?: boolean; embeddingServiceId?: string | null; sourceFolder?: string | null; ocr?: boolean; ocrLanguages?: readonly string[] | null; jsonMapping?: JsonMapping | null; vectorStore?: string },
   activeSnapshot: CollectionIndexSnapshot | null,
   currentFormatVersion: number = INDEX_FORMAT_VERSION,
   /** The database the server is switching away from (RAG_VECTOR_STORE_PREVIOUS), when it is. */
@@ -198,11 +213,14 @@ function snapshotFieldValue(snapshot: CollectionIndexSnapshot, field: keyof Coll
     return snapshot.ocrLanguages ?? [...DEFAULT_OCR_LANGUAGES];
   }
   if (field === "vectorStore") return snapshot.vectorStore ?? DEFAULT_VECTOR_STORE;
+  if (field === "jsonMapping") return snapshot.jsonMapping ?? normalizeJsonMapping(null);
   return snapshot[field] ?? null;
 }
 
 function sameSnapshotValue(left: unknown, right: unknown): boolean {
   if (Array.isArray(left) || Array.isArray(right)) return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+  // The snapshot objects here are normalized with stable key order (currently jsonMapping).
+  if (left && right && typeof left === "object" && typeof right === "object") return JSON.stringify(left) === JSON.stringify(right);
   return left === right;
 }
 

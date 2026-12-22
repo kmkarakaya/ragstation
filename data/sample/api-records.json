@@ -1,0 +1,17 @@
+[
+  {
+    "id": "json-record-mapping",
+    "category": "ingestion",
+    "text": "A JSON file is read as records: each object in the array becomes one searchable document. The collection's JSON record mapping chooses the text field, the record id field and the metadata fields."
+  },
+  {
+    "id": "json-default-mapping",
+    "category": "ingestion",
+    "text": "By default RAGStation reads the field named text as a JSON record's content and the field named id as its record id. A record without an id is cited by its position in the array."
+  },
+  {
+    "id": "json-nested-fields",
+    "category": "configuration",
+    "text": "A JSON field path uses dots for nested object fields, such as author.name. Arrays inside a record are not traversed by a field path."
+  }
+]

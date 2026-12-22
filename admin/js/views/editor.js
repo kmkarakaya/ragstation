@@ -175,6 +175,7 @@ export function syncEmbeddingReindexNote() {
         ? REINDEX_FIELDS.filter((key) => current[key] !== saved[key]
             && !(key === "ocrLanguages" && saved.ocr !== true && current.ocr !== true))
         : [];
+    if (saved && JSON.stringify(jsonMappingFromEditorValues(current)) !== JSON.stringify(jsonMappingFromEditorValues(saved))) changed.push("jsonMapping");
     note.classList.toggle("hidden", changed.length === 0);
     note.textContent = changed.length === 0
         ? ""
@@ -349,6 +350,7 @@ export function syncConfigDefaultsPanel() {
         `Chunk size/overlap: ${formatConfigDefault(collectionDefaults.chunkSize)}/${formatConfigDefault(collectionDefaults.chunkOverlap)}`,
         `Retrieval K: ${formatConfigDefault(collectionDefaults.retrievalK)}`,
         `Threshold: ${formatConfigDefault(collectionDefaults.retrievalDistanceThreshold)}`,
+        `JSON text/id fields: ${formatConfigDefault(collectionDefaults.jsonMapping?.textField)} / ${formatConfigDefault(collectionDefaults.jsonMapping?.idField)}`,
         `Embedding: ${formatConfigDefault(modelDefaults.embeddingProvider)} / ${formatConfigDefault(modelDefaults.embeddingModel)}`,
     ];
 
@@ -394,6 +396,9 @@ export async function loadConfigDefaults() {
                 neighbourPassages: data?.collectionDefaults?.neighbourPassages === true,
                 ocr: data?.collectionDefaults?.ocr === true,
                 ocrLanguages: Array.isArray(data?.collectionDefaults?.ocrLanguages) ? data.collectionDefaults.ocrLanguages : [],
+                jsonMapping: data?.collectionDefaults?.jsonMapping && typeof data.collectionDefaults.jsonMapping === "object"
+                    ? data.collectionDefaults.jsonMapping
+                    : null,
             },
             modelDefaults: {
                 embeddingProvider: typeof data?.modelDefaults?.embeddingProvider === "string" ? data.modelDefaults.embeddingProvider : "",
@@ -413,6 +418,7 @@ export async function loadConfigDefaults() {
         syncHybridCreateDefault();
         syncNeighbourCreateDefault();
         syncOcrCreateDefault();
+        syncJsonCreateDefault();
         syncConfigDefaultsPanel();
         forgetCreateDefaults();
         renderChatLlmStatus();
@@ -432,7 +438,7 @@ function forgetCreateDefaults() {
     if (!editorTracker || elements.editId?.value) return;
     const baseline = { ...editorTracker.baseline() };
     const current = editorTracker.read();
-    ["hybridSearch", "neighbourPassages", "ocr", "ocrLanguages"].forEach((key) => {
+    ["hybridSearch", "neighbourPassages", "ocr", "ocrLanguages", "jsonTextField", "jsonIdField", "jsonMetadataMode", "jsonMetadataFields"].forEach((key) => {
         if (createFieldUntouched(key)) baseline[key] = current[key];
     });
     editorTracker.setBaseline(baseline);
@@ -518,6 +524,7 @@ export function clearEditorForm() {
     syncHybridFields(null);
     syncNeighbourFields(null);
     syncOcrFields(null);
+    syncJsonFields(null);
     syncSourceFields(null);
 
     syncModelDiscoveryPanel();
@@ -711,6 +718,121 @@ export function syncOcrCreateDefault() {
     }
 }
 
+/** Canonical form of the metadata input: comma-separated paths, duplicates removed and sorted like the server. */
+export function parseJsonMetadataInput(value) {
+    return [...new Set(String(value || "").split(",").map((field) => field.trim()).filter(Boolean))].sort();
+}
+
+export function formatJsonMetadataFields(fields) {
+    return (Array.isArray(fields) ? fields.filter((field) => typeof field === "string") : []).join(", ");
+}
+
+/** The default mapping from the API: the collection defaults first, server-info as the same server's fallback. */
+function defaultJsonMapping() {
+    return state.configDefaults?.collectionDefaults?.jsonMapping ?? state.serverInfo?.jsonMapping?.defaultMapping ?? null;
+}
+
+function normalizeJsonMappingForForm(mapping) {
+    const source = mapping && typeof mapping === "object" ? mapping : {};
+    const metadataFields = Array.isArray(source.metadataFields)
+        ? source.metadataFields.filter((field) => typeof field === "string")
+        : null;
+    return {
+        textField: typeof source.textField === "string" ? source.textField : "",
+        idField: typeof source.idField === "string" ? source.idField : "",
+        metadataMode: metadataFields === null ? "all" : metadataFields.length === 0 ? "none" : "custom",
+        metadataFields: formatJsonMetadataFields(metadataFields),
+    };
+}
+
+/** The bounds come from GET /v1/admin/server-info (jsonMapping); the panel keeps no copy. */
+export function syncJsonOptions() {
+    const facts = state.serverInfo?.jsonMapping;
+    const maxPath = Number.isFinite(facts?.maxFieldPathLength) ? facts.maxFieldPathLength : null;
+    for (const input of [elements.editJsonTextField, elements.editJsonIdField]) {
+        if (input && maxPath !== null) input.maxLength = maxPath;
+    }
+    if (elements.editJsonMappingLimits) {
+        const pathText = maxPath === null ? "Field paths have the server's length limit" : `Each field path may be up to ${maxPath} characters`;
+        const countText = Number.isFinite(facts?.maxMetadataFields) ? `; at most ${facts.maxMetadataFields} metadata fields` : "";
+        elements.editJsonMappingLimits.textContent = `Comma-separated field paths. ${pathText}${countText}. Arrays inside records are not traversed.`;
+    }
+    syncJsonMetadataInputState();
+}
+
+/** The metadata path box only edits something in "Only the fields below" mode. */
+export function syncJsonMetadataInputState() {
+    const mode = elements.editJsonMetadataMode?.value || "all";
+    const input = elements.editJsonMetadataFields;
+    if (!input) return;
+    const custom = mode === "custom";
+    input.disabled = !custom;
+    input.classList.toggle("bg-slate-50", !custom);
+    input.classList.toggle("text-slate-500", !custom);
+    input.placeholder = custom
+        ? "status, severity, author.name"
+        : mode === "none"
+            ? "No record metadata is kept"
+            : "Every primitive top-level field is kept";
+}
+
+function fillJsonMappingFields(mapping) {
+    const values = normalizeJsonMappingForForm(mapping);
+    if (elements.editJsonTextField) {
+        delete elements.editJsonTextField.dataset.touched;
+        elements.editJsonTextField.value = values.textField;
+    }
+    if (elements.editJsonIdField) {
+        delete elements.editJsonIdField.dataset.touched;
+        elements.editJsonIdField.value = values.idField;
+    }
+    if (elements.editJsonMetadataMode) {
+        delete elements.editJsonMetadataMode.dataset.touched;
+        elements.editJsonMetadataMode.value = values.metadataMode;
+    }
+    if (elements.editJsonMetadataFields) {
+        delete elements.editJsonMetadataFields.dataset.touched;
+        elements.editJsonMetadataFields.value = values.metadataFields;
+    }
+    syncJsonMetadataInputState();
+}
+
+/** Fills the JSON record mapping fields from a collection (null: a new collection, from the server defaults). */
+export function syncJsonFields(collection) {
+    syncJsonOptions();
+    fillJsonMappingFields(collection?.jsonMapping ?? defaultJsonMapping());
+}
+
+/** A new collection shows the server defaults until the person changes them (the defaults may arrive late). */
+export function syncJsonCreateDefault() {
+    if (elements.editId?.value) return;
+    const values = normalizeJsonMappingForForm(defaultJsonMapping());
+    if (elements.editJsonTextField && elements.editJsonTextField.dataset.touched !== "1") elements.editJsonTextField.value = values.textField;
+    if (elements.editJsonIdField && elements.editJsonIdField.dataset.touched !== "1") elements.editJsonIdField.value = values.idField;
+    if (elements.editJsonMetadataMode && elements.editJsonMetadataMode.dataset.touched !== "1") elements.editJsonMetadataMode.value = values.metadataMode;
+    if (elements.editJsonMetadataFields && elements.editJsonMetadataFields.dataset.touched !== "1") elements.editJsonMetadataFields.value = values.metadataFields;
+    syncJsonMetadataInputState();
+}
+
+/** The API object the visible mapping fields describe (metadata paths canonicalized, an empty id field = null). */
+export function jsonMappingFromEditorValues(values) {
+    const metadataMode = values.jsonMetadataMode || "all";
+    return {
+        textField: values.jsonTextField,
+        idField: values.jsonIdField || null,
+        metadataFields: metadataMode === "all"
+            ? null
+            : metadataMode === "none"
+                ? []
+                : parseJsonMetadataInput(values.jsonMetadataFields),
+    };
+}
+
+function jsonMappingTouched() {
+    return ["jsonTextField", "jsonIdField", "jsonMetadataMode", "jsonMetadataFields"]
+        .some((key) => document.getElementById(EDIT_FIELD_IDS[key])?.dataset.touched === "1");
+}
+
 /** Same box as the reranker's: what it means on the left, a badge on the right. Only a collection with an index has one. */
 function renderKeywordIndexStatus(collection) {
     const box = elements.editKeywordIndexStatus;
@@ -813,6 +935,7 @@ export function setupEditorTab(collection) {
     syncHybridFields(collection);
     syncNeighbourFields(collection);
     syncOcrFields(collection);
+    syncJsonFields(collection);
     syncSourceFields(collection);
     if (elements.editEmbeddingProvider) {
         elements.editEmbeddingProvider.value = collection.embeddingProvider || "";
@@ -867,6 +990,12 @@ export function readEditorValues() {
         neighbourWindow: readOptionalNumber(EDIT_FIELD_IDS.neighbourWindow),
         ocr: document.getElementById(EDIT_FIELD_IDS.ocr)?.checked === true,
         ocrLanguages: parseOcrLanguageInput(document.getElementById(EDIT_FIELD_IDS.ocrLanguages)?.value).join(", "),
+        jsonTextField: readTrimmed(EDIT_FIELD_IDS.jsonTextField),
+        jsonIdField: readTrimmed(EDIT_FIELD_IDS.jsonIdField),
+        jsonMetadataMode: document.getElementById(EDIT_FIELD_IDS.jsonMetadataMode)?.value || "all",
+        jsonMetadataFields: (document.getElementById(EDIT_FIELD_IDS.jsonMetadataMode)?.value || "all") === "custom"
+            ? parseJsonMetadataInput(document.getElementById(EDIT_FIELD_IDS.jsonMetadataFields)?.value).join(", ")
+            : "",
         embeddingProvider: readTrimmed(EDIT_FIELD_IDS.embeddingProvider),
         embeddingServiceId: readTrimmed(EDIT_FIELD_IDS.embeddingServiceId),
         embeddingModel: readTrimmed(EDIT_FIELD_IDS.embeddingModel),
@@ -923,6 +1052,8 @@ export function buildCollectionPayload(mode) {
         if (elements.editOcr?.dataset.touched === "1") payload.ocr = values.ocr;
         const createOcrLanguages = parseOcrLanguageInput(values.ocrLanguages);
         if (values.ocr && createOcrLanguages.length > 0) payload.ocrLanguages = createOcrLanguages;
+        // The mapping is one object on the API: when any of its fields is chosen, send all the visible ones.
+        if (jsonMappingTouched()) payload.jsonMapping = jsonMappingFromEditorValues(values);
         addIfText(payload, "embeddingProvider", values.embeddingProvider);
         addIfText(payload, "embeddingModel", values.embeddingModel);
         if (selectedEmbeddingProvider() === "openai-compatible") addIfText(payload, "embeddingServiceId", values.embeddingServiceId);
@@ -966,12 +1097,16 @@ export function buildCollectionPayload(mode) {
     if (values.neighbourPassages !== initial.neighbourPassages) payload.neighbourPassages = values.neighbourPassages;
     if (!Number.isNaN(values.neighbourWindow) && values.neighbourWindow !== initial.neighbourWindow) payload.neighbourWindow = values.neighbourWindow ?? null;
 
-    // OCR and its languages shape the index; the server turns a change into a full re-index.
+    // OCR and its languages shape the files that need OCR; the next incremental re-index reads those files again.
     if (values.ocr !== initial.ocr) payload.ocr = values.ocr;
     if (values.ocrLanguages !== initial.ocrLanguages) {
         const languages = parseOcrLanguageInput(values.ocrLanguages);
         payload.ocrLanguages = languages.length > 0 ? languages : null;
     }
+
+    // The mapping is replaced as a whole on the API, so any visible difference sends the whole visible object.
+    const jsonMapping = jsonMappingFromEditorValues(values);
+    if (JSON.stringify(jsonMapping) !== JSON.stringify(jsonMappingFromEditorValues(initial))) payload.jsonMapping = jsonMapping;
 
     return payload;
 }

@@ -1576,7 +1576,9 @@ paths:
           Optional. Without a body (or with {}) the mode is "auto": files whose bytes did not change since the
           active index (same path and SHA-256) are copied from it with their vectors instead of being read and
           embedded again, when the embedding, chunk settings, distance metric and index format are unchanged;
-          otherwise everything is rebuilt and the job's fullReason says why. "full" always rebuilds everything.
+          otherwise everything is rebuilt and the job's fullReason says why. When only the OCR settings or the
+          JSON record mapping changed, the job stays incremental too and re-reads only the files those settings
+          shape (OCR files, or JSON/JSON Lines files). "full" always rebuilds everything.
         content:
           application/json:
             schema:
@@ -3196,7 +3198,7 @@ components:
         enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
     AdminServerInfoResponse:
       type: object
-      required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders, ocr]
+      required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders, ocr, jsonMapping]
       properties:
         release:
           type: object
@@ -3293,6 +3295,18 @@ components:
               items:
                 type: string
               description: Supported tesseract.js-data language codes (for example eng and tur).
+        jsonMapping:
+          type: object
+          description: >-
+            JSON/JSON Lines ingestion: the default record mapping and the bounds clients need for its form.
+          required: [defaultMapping, maxFieldPathLength, maxMetadataFields]
+          properties:
+            defaultMapping:
+              $ref: "#/components/schemas/JsonMapping"
+            maxFieldPathLength:
+              type: integer
+            maxMetadataFields:
+              type: integer
         builtinThreads:
           type: integer
           description: >-
@@ -3337,7 +3351,7 @@ components:
                     type: array
                     items:
                       type: string
-                      enum: [pageNumber, pageEnd, slideNumber, section, sheet, rowStart, rowEnd]
+                      enum: [pageNumber, pageEnd, slideNumber, section, sheet, rowStart, rowEnd, recordId]
             maxFileSizeBytes:
               type: integer
             maxFilesPerRequest:
@@ -4025,7 +4039,7 @@ components:
       enum: [building, failed_build, active, retired, delete_pending, deleted, cleanup_failed]
     CollectionIndexSnapshot:
       type: object
-      required: [distanceMetric, chunkSize, chunkOverlap, embeddingProvider, embeddingModel, embeddingServiceId, ocr, ocrLanguages, sourceFolder, vectorStore]
+      required: [distanceMetric, chunkSize, chunkOverlap, embeddingProvider, embeddingModel, embeddingServiceId, ocr, ocrLanguages, jsonMapping, sourceFolder, vectorStore]
       properties:
         distanceMetric:
           $ref: "#/components/schemas/DistanceMetric"
@@ -4054,7 +4068,14 @@ components:
             type: string
           description: >-
             The normalized OCR languages of the index (tesseract.js-data codes, sorted); null when ocr is false.
-            A change while OCR is on rebuilds everything. Absent in snapshots from before OCR means ocr false.
+            A change while OCR is on makes indexState reindex_required; the next re-index stays incremental and
+            reads only the files that need OCR. Absent in snapshots from before OCR means ocr false.
+        jsonMapping:
+          $ref: "#/components/schemas/JsonMapping"
+          description: >-
+            How records of JSON/JSON Lines files were read into this index. Absent in snapshots from before JSON
+            records means the default mapping. A change makes indexState reindex_required; the next re-index stays
+            incremental, reads only JSON/JSON Lines files again and copies unchanged files of every other format.
         sourceFolder:
           type: [string, "null"]
           description: >-
@@ -4407,7 +4428,7 @@ components:
         section:
           type: string
           description: >-
-            Markdown, DOCX, HTML and PPTX (the slide title). The headings the passage is under, outermost first, joined with " > "
+            Markdown, DOCX, HTML, EPUB and PPTX (the slide title). The headings the passage is under, outermost first, joined with " > "
             (for example "Benefits > Leave"). Left out when the passage is under no heading.
         sheet:
           type: string
@@ -4420,6 +4441,11 @@ components:
           type: integer
           minimum: 1
           description: CSV and XLSX. The last data row of the passage.
+        recordId:
+          type: string
+          description: >-
+            JSON and JSON Lines only. The record the passage comes from: its configured id, or its 1-based array
+            position / line number as a string when the record has no id.
         ocr:
           type: boolean
           description: True when the passage's text came from OCR (a scanned PDF page or an image).
@@ -4997,6 +5023,65 @@ components:
           $ref: "#/components/schemas/NeighbourInfo"
         timings:
           $ref: "#/components/schemas/QueryTimings"
+    JsonMappingInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        How records of .json and .jsonl files become documents. Field paths use dots for nested object fields
+        (author.name); arrays are not traversed, and a key that itself contains a dot cannot be addressed. Every
+        segment must be non-empty; control characters and the object-prototype names __proto__, prototype and
+        constructor are rejected. An omitted part takes the default shown in server-info jsonMapping.defaultMapping.
+        On update the object is replaced as a whole: it is not merged with the previous mapping. jsonMapping: null
+        resets it to the default.
+      properties:
+        textField:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Field path of each record's text; default "text". Records without non-empty text there are skipped with a file warning.
+        idField:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+          description: >-
+            Field path of each record's stable id, exposed on passages as recordId; default "id". A string or finite
+            number is used; a record without one is identified by its array position or JSON Lines line number.
+            null means no record id field is read.
+        metadataFields:
+          type: [array, "null"]
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: >-
+            Primitive string/finite number/boolean fields copied into index metadata under stable database-safe keys.
+            null or omitted copies every primitive top-level field except the text, id and recordId fields;
+            [] copies none. Explicit paths may point into nested objects. The keys are implementation details;
+            consumers read the original paths from jsonMapping.
+    JsonMapping:
+      type: object
+      additionalProperties: false
+      required: [textField, idField, metadataFields]
+      description: >-
+        The normalized JSON/JSON Lines record mapping. metadataFields is sorted and deduplicated; omitted input
+        parts have been filled with the defaults.
+      properties:
+        textField:
+          type: string
+          minLength: 1
+          maxLength: 128
+        idField:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+        metadataFields:
+          type: [array, "null"]
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
     CreateCollectionRequest:
       type: object
       required: [displayName]
@@ -5082,6 +5167,13 @@ components:
             tesseract.js-data language codes such as eng or tur; lower-cased, duplicates removed and sorted by the
             server. null or omitted = the default list (server-info ocr.defaultLanguages). It only affects the index
             while ocr is true; changing it then is reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
+        jsonMapping:
+          allOf:
+            - $ref: "#/components/schemas/JsonMappingInput"
+          description: >-
+            How records of .json and .jsonl files become documents. Omitted = the default in server-info
+            jsonMapping.defaultMapping. Reindex-bound; changing it re-reads only JSON/JSON Lines files at the next
+            (incremental) re-index.
         embeddingProvider:
           allOf:
             - $ref: "#/components/schemas/EmbeddingProvider"
@@ -5208,6 +5300,13 @@ components:
             server. Omitted leaves them unchanged; null resets them to the default list
             (server-info ocr.defaultLanguages). They only affect the index while ocr is true; changing them then is
             reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
+        jsonMapping:
+          allOf:
+            - $ref: "#/components/schemas/JsonMappingInput"
+          description: >-
+            How records of .json and .jsonl files become documents. Omitted leaves it unchanged; null resets it to
+            the default. The object is replaced as a whole, not merged. Reindex-bound; changing it re-reads only
+            JSON/JSON Lines files at the next (incremental) re-index.
         embeddingProvider:
           allOf:
             - $ref: "#/components/schemas/EmbeddingProvider"
@@ -5277,6 +5376,7 @@ components:
         - neighbourPassages
         - ocr
         - ocrLanguages
+        - jsonMapping
         - createdBy
         - createdAt
         - updatedAt
@@ -5381,6 +5481,12 @@ components:
           items:
             type: string
           description: Normalized OCR languages (tesseract.js-data codes, sorted). Kept while ocr is false, but only used when it is true.
+        jsonMapping:
+          $ref: "#/components/schemas/JsonMapping"
+          description: >-
+            The normalized JSON/JSON Lines record mapping the next re-index uses. Reindex-bound. It is not a
+            top-level field of the public collection DTO; the public indexState snapshots carry it like the other
+            index-shaping settings.
         rerankModelState:
           type: object
           description: Admin routes only, and only when rerankModel is set.
@@ -5510,7 +5616,7 @@ components:
       properties:
         collectionDefaults:
           type: object
-          required: [distanceMetric, chunkSize, chunkOverlap, retrievalK, retrievalDistanceThreshold, hybridSearch, neighbourPassages, ocr, ocrLanguages]
+          required: [distanceMetric, chunkSize, chunkOverlap, retrievalK, retrievalDistanceThreshold, hybridSearch, neighbourPassages, ocr, ocrLanguages, jsonMapping]
           properties:
             distanceMetric:
               $ref: "#/components/schemas/DistanceMetric"
@@ -5534,6 +5640,9 @@ components:
               items:
                 type: string
               description: Default OCR languages of a new collection.
+            jsonMapping:
+              $ref: "#/components/schemas/JsonMapping"
+              description: Default JSON/JSON Lines record mapping of a new collection.
         modelDefaults:
           type: object
           description: >-
@@ -7176,7 +7285,8 @@ components:
             FILE_HAS_NO_TEXT for a file without readable text (for example a scanned PDF while OCR is off),
             FILE_NOT_UTF8 for a text file that is not valid UTF-8, FILE_ENCRYPTED_PARTS when part of an e-book is
             encrypted and could not be read, FILE_OCR_INCOMPLETE when some scanned pages or an image could not be
-            OCR'd, or FILE_OCR_LOW_CONFIDENCE when OCR text may contain mistakes). At most 50 of
+            OCR'd, FILE_OCR_LOW_CONFIDENCE when OCR text may contain mistakes, or FILE_RECORDS_SKIPPED when some
+            JSON/JSON Lines records were not objects or had no text in the configured field). At most 50 of
             these events per job; SOURCE_ANALYSIS_COMPLETED still counts every unsupported or skipped file.
         level:
           type: string

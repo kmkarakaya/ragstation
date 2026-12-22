@@ -1,0 +1,3 @@
+{"id":"event-loaded","stage":"loading","text":"The loading stage of an indexing job reads each JSON Lines record from its own non-empty line. A malformed line makes the file unreadable and the job reports it."}
+{"id":"event-chunked","stage":"chunking","text":"The chunking stage can split a long JSON Lines record into overlapping chunks, and every chunk keeps the record id of the line it came from."}
+{"id":"event-cited","stage":"retrieval","text":"A passage from JSON Lines carries recordId in its source location, so an application can cite the exact record that answered the question."}

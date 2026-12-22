@@ -16,6 +16,7 @@ import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { applyLocalModels } from "../src/localModels/catalog.js";
 import type { LocalModelRecord } from "../src/localModels/types.js";
 import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../src/ocr/settings.js";
+import { DEFAULT_JSON_MAPPING, JSON_FIELD_PATH_MAX_LENGTH, JSON_METADATA_FIELDS_MAX } from "../src/ingestion/jsonMapping.js";
 
 const stubJobRunner = { start: () => {}, abort: () => false, drain: async () => {}, shutdown: async () => {} } as unknown as IndexJobRunner;
 const packageVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -96,6 +97,7 @@ describe("server facts for API clients", () => {
       ".txt": [], ".md": ["section"], ".pdf": ["pageNumber", "pageEnd"], ".png": [], ".jpg": [], ".jpeg": [], ".doc": [], ".docx": ["section"],
       ".pptx": ["slideNumber", "section"], ".html": ["section"], ".htm": ["section"], ".epub": ["section"],
       ".csv": ["rowStart", "rowEnd"], ".xlsx": ["sheet", "rowStart", "rowEnd"],
+      ".json": ["recordId"], ".jsonl": ["recordId"],
     });
     assert.deepEqual(body.uploads.formats.map((format: any) => format.extension), body.uploads.extensions);
     assert.ok(body.uploads.formats.every((format: any) => typeof format.label === "string" && format.label.length > 0));
@@ -116,6 +118,11 @@ describe("server facts for API clients", () => {
     assert.deepEqual(body.neighbourPassages, { defaultWindow: 1, minWindow: 1, maxWindow: 3 });
     assert.deepEqual(body.ocr, { defaultLanguages: DEFAULT_OCR_LANGUAGES, maxLanguages: MAX_OCR_LANGUAGES, languages: OCR_LANGUAGE_CODES });
     assert.ok(body.ocr.languages.includes("tur"));
+    assert.deepEqual(body.jsonMapping, {
+      defaultMapping: DEFAULT_JSON_MAPPING,
+      maxFieldPathLength: JSON_FIELD_PATH_MAX_LENGTH,
+      maxMetadataFields: JSON_METADATA_FIELDS_MAX,
+    });
     assert.match(body.generation.note, /LLM server/);
     assert.match(body.generation.note, /maxParallelRequests/);
     const ollama = body.servicePresets.find((preset: any) => preset.id === "ollama");

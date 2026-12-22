@@ -83,4 +83,21 @@ describe("docs/openapi.yaml", () => {
     assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_OCR_INCOMPLETE/);
     assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_OCR_LOW_CONFIDENCE/);
   });
+
+  it("documents the JSON record mapping, its server facts and the record location", async () => {
+    const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
+    const spec = parseDocument(text).toJS() as any;
+    const schemas = spec.components.schemas;
+    assert.ok(schemas.JsonMappingInput);
+    assert.ok(schemas.JsonMapping);
+    for (const name of ["CreateCollectionRequest", "UpdateCollectionRequest", "RagCollection", "CollectionIndexSnapshot"]) {
+      assert.ok(schemas[name].properties.jsonMapping, `${name}.jsonMapping`);
+    }
+    assert.deepEqual(schemas.AdminServerInfoResponse.properties.jsonMapping.required, ["defaultMapping", "maxFieldPathLength", "maxMetadataFields"]);
+    assert.ok(schemas.AdminConfigDefaultsResponse.properties.collectionDefaults.properties.jsonMapping);
+    assert.ok(schemas.RagSource.properties.recordId);
+    const locationEnum = schemas.AdminServerInfoResponse.properties.uploads.properties.formats.items.properties.locations.items.enum;
+    assert.ok(locationEnum.includes("recordId"));
+    assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_RECORDS_SKIPPED/);
+  });
 });

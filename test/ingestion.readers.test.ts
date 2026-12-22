@@ -9,10 +9,11 @@ import JSZip from "jszip";
 import { loadFileDocuments, type LoadedFile } from "../src/ingestion/pipeline.js";
 import { fileFormatFor, FILE_FORMATS } from "../src/ingestion/formats.js";
 import { loadZipFile, ZIP_MAX_ENTRIES, ZIP_MAX_UNCOMPRESSED_BYTES } from "../src/ingestion/readers/zipFile.js";
+import { jsonMetadataKey } from "../src/ingestion/jsonMapping.js";
 
 const CORPUS = path.resolve("test/eval/corpus");
 
-type Question = { id: string; expect: null | { file: string; contains?: string; section?: string; slide?: number; sheet?: string } };
+type Question = { id: string; expect: null | { file: string; contains?: string; section?: string; slide?: number; sheet?: string; record?: string } };
 
 let tempDir: string;
 before(async () => {
@@ -67,7 +68,7 @@ describe("format registry", () => {
   it("lists the formats in the documented order", () => {
     assert.deepEqual(
       FILE_FORMATS.map((format) => format.extension),
-      [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx"],
+      [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx", ".json", ".jsonl"],
     );
   });
 });
@@ -90,7 +91,8 @@ describe("corpus files", () => {
 
       const candidates = documents.filter((document) =>
         (expected.slide === undefined || document.metadata.slideNumber === expected.slide)
-        && (expected.sheet === undefined || document.metadata.sheet === expected.sheet));
+        && (expected.sheet === undefined || document.metadata.sheet === expected.sheet)
+        && (expected.record === undefined || document.metadata.recordId === expected.record));
       assert.ok(candidates.length > 0, "a document with the expected location exists");
       if (expected.contains) {
         assert.ok(
@@ -209,6 +211,134 @@ describe("Excel", () => {
     }
     assert.match(documents[0].pageContent, /^City: Tallinn \(headquarters\); Country: Estonia; Headcount: 212;/);
     assert.match(documents[1].pageContent, /^Date: 2027-01-01; Holiday: New Year;/m);
+  });
+});
+
+
+describe("JSON and JSON Lines", () => {
+  it("reads a JSON array as one document per record, with default text, id and metadata fields", async () => {
+    const filePath = await writeTemp("records.json", JSON.stringify([
+      {
+        id: "KB-001",
+        text: "Restart the Beacon relay before replacing its fuse.",
+        category: "hardware",
+        severity: 2,
+        published: true,
+        recordId: "not copied by default",
+        nested: { owner: "not copied by default" },
+      },
+      { id: 42, text: "Reset the network gateway after a firmware upgrade.", category: "network" },
+      "not an object",
+      { id: "empty", text: "   " },
+      { id: "missing-text", category: "network" },
+    ]));
+    const { documents, warnings } = await load(filePath);
+    assert.equal(documents.length, 2);
+    assert.deepEqual(documents.map((document) => document.pageContent), [
+      "Restart the Beacon relay before replacing its fuse.",
+      "Reset the network gateway after a firmware upgrade.",
+    ]);
+    assert.deepEqual(documents.map((document) => document.metadata.recordId), ["KB-001", "42"]);
+    assert.equal(documents[0].metadata[jsonMetadataKey("category")], "hardware");
+    assert.equal(documents[0].metadata[jsonMetadataKey("severity")], 2);
+    assert.equal(documents[0].metadata[jsonMetadataKey("published")], true);
+    assert.equal(documents[0].metadata.nested, undefined);
+    assert.equal(documents[0].metadata[jsonMetadataKey("text")], undefined, "the text itself is not duplicated as metadata");
+    assert.equal(documents[0].metadata[jsonMetadataKey("id")], undefined, "the id is the record location, not duplicated metadata");
+    assert.equal(documents[0].metadata[jsonMetadataKey("recordId")], undefined, "a field named recordId is not duplicated by default");
+    assert.ok(documents.every((document) => document.metadata.chunking === "text" && document.metadata.sourceType === "json"));
+    assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_RECORDS_SKIPPED"]);
+    assert.match(warnings[0].message, /3 JSON records skipped/);
+  });
+
+  it("reads one JSON object as one record and follows a custom nested mapping", async () => {
+    const filePath = await writeTemp("nested.json", JSON.stringify({
+      ticket: { body: "Escalate incident A-17 to the network duty officer.", number: "A-17" },
+      meta: { owner: "Ozge" },
+      rating: 4.5,
+      active: true,
+      recordId: "inside-metadata",
+    }));
+    const format = fileFormatFor(".json")!;
+    const { documents, warnings } = await loadFileDocuments({
+      filePath,
+      extension: ".json",
+      sourceType: format.sourceType,
+      jsonMapping: {
+        textField: "ticket.body",
+        idField: "ticket.number",
+        metadataFields: ["meta.owner", "rating", "active", "recordId", "missing"],
+      },
+    });
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.equal(documents[0].pageContent, "Escalate incident A-17 to the network duty officer.");
+    assert.equal(documents[0].metadata.recordId, "A-17");
+    assert.equal(documents[0].metadata[jsonMetadataKey("meta.owner")], "Ozge");
+    assert.equal(documents[0].metadata[jsonMetadataKey("rating")], 4.5);
+    assert.equal(documents[0].metadata[jsonMetadataKey("active")], true);
+    assert.equal(documents[0].metadata[jsonMetadataKey("recordId")], "inside-metadata", "an explicit field named recordId is copied under its generated key");
+    assert.equal(documents[0].metadata.recordId, "A-17", "the location still comes from the id field");
+    assert.equal(documents[0].metadata[jsonMetadataKey("missing")], undefined);
+  });
+
+  it("reads JSON Lines one record per non-empty line and uses the line as a record's fallback id", async () => {
+    const filePath = await writeTemp("events.jsonl", [
+      JSON.stringify({ text: "First line without an id.", kind: "alpha" }),
+      "",
+      JSON.stringify({ text: "Third line without an id.", kind: "beta" }),
+      JSON.stringify({ label: "no text" }),
+    ].join("\n"));
+    const { documents, warnings } = await load(filePath);
+    assert.deepEqual(documents.map((document) => document.metadata.recordId), ["1", "3"]);
+    assert.deepEqual(documents.map((document) => document.pageContent), [
+      "First line without an id.",
+      "Third line without an id.",
+    ]);
+    assert.equal(documents[0].metadata[jsonMetadataKey("kind")], "alpha");
+    assert.deepEqual(warnings.map((warning) => warning.code), ["FILE_RECORDS_SKIPPED"]);
+    assert.match(warnings[0].message, /1 JSON record skipped/);
+  });
+
+  it("lets a collection choose no record id field, without losing a citeable position", async () => {
+    const filePath = await writeTemp("position.json", JSON.stringify([
+      { text: "The first positional record." },
+      { text: "The second positional record." },
+    ]));
+    const format = fileFormatFor(".json")!;
+    const { documents } = await loadFileDocuments({
+      filePath,
+      extension: ".json",
+      sourceType: format.sourceType,
+      jsonMapping: { textField: "text", idField: null, metadataFields: [] },
+    });
+    assert.deepEqual(documents.map((document) => document.metadata.recordId), ["1", "2"]);
+    assert.equal(documents[0].metadata[jsonMetadataKey("text")], undefined);
+    assert.equal(Object.keys(documents[0].metadata).some((key) => key.startsWith("json_")), false);
+  });
+
+  it("stores record metadata under database-safe keys that cannot collide with index metadata", async () => {
+    for (const field of ["category", "author.name", "customer-id"]) {
+      const key = jsonMetadataKey(field);
+      assert.match(key, /^json_[A-Za-z0-9_]+_[0-9a-f]{10}$/);
+      assert.ok(key.length <= 100);
+      assert.notEqual(key, field);
+    }
+    assert.notEqual(jsonMetadataKey("author.name"), jsonMetadataKey("author/name"));
+    assert.equal(jsonMetadataKey("author.name"), jsonMetadataKey("author.name"));
+  });
+
+  it("does not store a non-finite number as metadata", async () => {
+    const filePath = await writeTemp("non-finite.json", '{"id":"n","text":"A finite metadata test.","rating":1e999}');
+    const { documents, warnings } = await load(filePath);
+    assert.deepEqual(warnings, []);
+    assert.equal(documents.length, 1);
+    assert.equal(documents[0].metadata[jsonMetadataKey("rating")], undefined);
+  });
+
+  it("rejects malformed JSON and malformed JSON Lines as unreadable files", async () => {
+    await assert.rejects(load(await writeTemp("broken.json", "{ not json")), /Invalid JSON/);
+    await assert.rejects(load(await writeTemp("broken.jsonl", '{"text":"ok"}\n{"text":')), /Invalid JSON on line 2/);
   });
 });
 

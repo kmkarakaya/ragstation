@@ -381,6 +381,15 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes('elements.editOcrLanguages?.addEventListener("input"'));
     assert.ok(js.includes('payload.ocrLanguages = createOcrLanguages'));
     assert.ok(js.includes('payload.ocrLanguages = languages.length > 0 ? languages : null'));
+    assert.ok(html.includes('id="editJsonTextField"'));
+    assert.ok(html.includes('id="editJsonIdField"'));
+    assert.ok(html.includes('id="editJsonMetadataMode"'));
+    assert.ok(html.includes('id="editJsonMetadataFields"'));
+    assert.ok(js.includes('state.serverInfo?.jsonMapping'));
+    assert.ok(js.includes('syncJsonOptions();'));
+    assert.ok(js.includes('elements.editJsonTextField?.addEventListener("input"'));
+    assert.ok(js.includes('payload.jsonMapping = jsonMappingFromEditorValues(values)'));
+    assert.ok(js.includes('payload.jsonMapping = jsonMapping;'));
     assert.ok(js.includes("function renderCollectionIndexStateBanner()"));
     // The status box shows only when something needs attention; saved vs indexed settings live in Settings.
     assert.ok(js.includes('elements.collectionIndexState.classList.add("hidden");'));

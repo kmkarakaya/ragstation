@@ -256,12 +256,13 @@ describe("repeated passages in search results", () => {
 
 describe("source locations", () => {
   it("keeps valid fields and describes them", () => {
-    assert.deepEqual(sourceLocation({ pageNumber: 4, pageEnd: 4, slideNumber: 2, section: " A > B ", sheet: "", rowStart: 5, rowEnd: 5 }), {
-      pageNumber: 4, slideNumber: 2, section: "A > B", rowStart: 5, rowEnd: 5,
+    assert.deepEqual(sourceLocation({ pageNumber: 4, pageEnd: 4, slideNumber: 2, section: " A > B ", sheet: "", rowStart: 5, rowEnd: 5, recordId: " KB-001 " }), {
+      pageNumber: 4, slideNumber: 2, section: "A > B", rowStart: 5, rowEnd: 5, recordId: "KB-001",
     });
     assert.equal(describeSourceLocation({ pageNumber: 4 }), "page 4");
     assert.equal(describeSourceLocation({ slideNumber: 7, section: "Intro" }), "slide 7, section Intro");
     assert.equal(describeSourceLocation({ rowStart: 5, rowEnd: 5 }), "row 5");
+    assert.equal(describeSourceLocation({ recordId: "KB-001" }), "record KB-001");
     assert.equal(describeSourceLocation({}), undefined);
   });
 });

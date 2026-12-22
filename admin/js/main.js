@@ -13,7 +13,7 @@ import { bindDocumentsTabEvents } from "./views/documents.js";
 import { bindSourceFolderEvents } from "./views/sourceFolder.js";
 import { setupChatbotTab } from "./views/chatbot.js";
 import { setupUseInAppTab } from "./views/useInApp.js";
-import { embeddingModelHint, embeddingModelOptions, loadModelDiscovery, reconcileEmbeddingModelField, saveCollection, syncEmbeddingReindexNote, syncModelDiscoveryPanel } from "./views/editor.js";
+import { embeddingModelHint, embeddingModelOptions, loadModelDiscovery, reconcileEmbeddingModelField, saveCollection, syncEmbeddingReindexNote, syncJsonMetadataInputState, syncModelDiscoveryPanel } from "./views/editor.js";
 import { loadHealth } from "./views/health.js";
 import { activateTab, deleteCollection, handleOverlayClick, reindexCollection, requestCloseInspector, updateReadinessTab } from "./views/inspector.js";
 import { changeJobsStatusFilter, closeJobDetail, getVisibleSelectableJobIds, goToNextJobsPage, goToPreviousJobsPage, loadJobs, refreshJobsList, removeSelectedJobs, renderJobs } from "./views/jobs.js";
@@ -287,6 +287,20 @@ export function bindEvents() {
     });
     elements.editOcrLanguages?.addEventListener("input", () => {
         elements.editOcrLanguages.dataset.touched = "1";
+    });
+    // Same for the JSON record mapping: untouched, a new collection takes the server default.
+    elements.editJsonTextField?.addEventListener("input", () => {
+        elements.editJsonTextField.dataset.touched = "1";
+    });
+    elements.editJsonIdField?.addEventListener("input", () => {
+        elements.editJsonIdField.dataset.touched = "1";
+    });
+    elements.editJsonMetadataFields?.addEventListener("input", () => {
+        elements.editJsonMetadataFields.dataset.touched = "1";
+    });
+    elements.editJsonMetadataMode?.addEventListener("change", () => {
+        elements.editJsonMetadataMode.dataset.touched = "1";
+        syncJsonMetadataInputState();
     });
     elements.btnCreateCollection.addEventListener("click", () => runHeaderAction());
     elements.btnCloseInspector.addEventListener("click", () => void requestCloseInspector());

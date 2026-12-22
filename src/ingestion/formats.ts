@@ -8,9 +8,11 @@ import { readPptx } from "./readers/pptx.js";
 import { readEpub } from "./readers/epub.js";
 import { readCsv } from "./readers/csv.js";
 import { readXlsx } from "./readers/xlsx.js";
+import { readJson, readJsonLines } from "./readers/json.js";
 import { readImage } from "./readers/image.js";
 import type { OcrReadOptions } from "../ocr/tesseract.js";
 import type { OcrNeed } from "./ocrNeed.js";
+import type { JsonMapping } from "./jsonMapping.js";
 
 /**
  * The file formats RAGStation reads: one entry per extension. Everything else derives from this list: the upload
@@ -25,14 +27,15 @@ import type { OcrNeed } from "./ocrNeed.js";
  * - `rowNumbers` (string, chunking "rows" only): one document per table or sheet, one row per line of its text (no
  *   line breaks inside a row), and `rowNumbers` lists the data row of each line, comma-separated, in order
  *   (1 = the first row after the header). Chunks get `rowStart` / `rowEnd`.
+ * - `recordId` (string): the id of a JSON/JSON Lines record, or its position when the record has none.
  * Other primitive metadata is kept; objects are dropped.
  */
 
 /** Source fields (RagSource) a passage of a format can carry. */
-export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd";
+export type LocationField = "pageNumber" | "pageEnd" | "slideNumber" | "section" | "sheet" | "rowStart" | "rowEnd" | "recordId";
 
 /** Something about a file that is indexed but may need attention (a FILE_WARNING job event). */
-export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_ENCRYPTED_PARTS" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE";
+export type FileWarningCode = "FILE_HAS_NO_TEXT" | "FILE_NOT_UTF8" | "FILE_ENCRYPTED_PARTS" | "FILE_OCR_INCOMPLETE" | "FILE_OCR_LOW_CONFIDENCE" | "FILE_RECORDS_SKIPPED";
 export type FileWarning = { code: FileWarningCode; message: string };
 
 /**
@@ -58,6 +61,8 @@ export type FileReadResult = {
 export type FileReadOptions = {
   /** OCR of scanned PDF pages and image files; absent = pixels are never turned into text. */
   ocr?: OcrReadOptions;
+  /** JSON/JSON Lines record mapping; absent = the default mapping (`text`, `id`, primitive top-level metadata). */
+  jsonMapping?: JsonMapping;
 };
 
 export type FileFormat = {
@@ -198,6 +203,22 @@ export const FILE_FORMATS: readonly FileFormat[] = [
     locations: ["sheet", "rowStart", "rowEnd"],
     chunking: "rows",
     read: readXlsx,
+  },
+  {
+    extension: ".json",
+    sourceType: "json",
+    label: "JSON records",
+    locations: ["recordId"],
+    chunking: "text",
+    read: readJson,
+  },
+  {
+    extension: ".jsonl",
+    sourceType: "jsonl",
+    label: "JSON Lines records",
+    locations: ["recordId"],
+    chunking: "text",
+    read: readJsonLines,
   },
 ];
 

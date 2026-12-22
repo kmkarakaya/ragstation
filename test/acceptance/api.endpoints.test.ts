@@ -24,6 +24,7 @@ import type { RateLimitInput, RequestRateLimiter } from "../../src/http/rateLimi
 import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { RagQueryError } from "../../src/rag.js";
 import { INDEX_FORMAT_VERSION } from "../../src/ingestion/chunking.js";
+import { DEFAULT_JSON_MAPPING } from "../../src/ingestion/jsonMapping.js";
 import { writeCollectionFiles } from "../helpers/collections.js";
 import { addTestEmbeddingService, chooseTestChat } from "../helpers/chatChoice.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
@@ -1846,6 +1847,67 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(publicBody.collection.ocr, undefined);
   });
 
+  it("JSON mapping: create normalization, replacement on PATCH, validation and reindex impact", async () => {
+    const send = (method: string, path: string, body: unknown) => request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const createResponse = await send("POST", "/v1/admin/collections", {
+      displayName: "JSON Mapping Collection",
+      embeddingProvider: "builtin",
+      jsonMapping: {
+        textField: "payload.body",
+        idField: "payload.key",
+        metadataFields: ["rating", "author.name", "rating"],
+      },
+    });
+    const created = await createResponse.json() as any;
+    assert.equal(createResponse.status, 201);
+    const url = `/v1/admin/collections/${created.collection.id}`;
+    const detail = (await (await request(url)).json() as any).collection;
+    assert.deepEqual(detail.jsonMapping, {
+      textField: "payload.body",
+      idField: "payload.key",
+      metadataFields: ["author.name", "rating"],
+    });
+
+    const impact = await (await send("POST", `${url}/validate`, { jsonMapping: { textField: "body" } })).json() as any;
+    assert.deepEqual(impact.impact.reindexFields, ["jsonMapping"]);
+    const unchanged = await (await send("POST", `${url}/validate`, { jsonMapping: detail.jsonMapping })).json() as any;
+    assert.deepEqual(unchanged.impact.reindexFields, []);
+
+    // The object is replaced as a whole: parts it does not name are the defaults, not the previous custom values.
+    const replaced = await send("PATCH", url, { jsonMapping: { textField: "body" } });
+    const replacedBody = await replaced.json() as any;
+    assert.equal(replaced.status, 200);
+    assert.deepEqual(replacedBody.collection.jsonMapping, { textField: "body", idField: "id", metadataFields: null });
+    const reset = await send("PATCH", url, { jsonMapping: null });
+    const resetBody = await reset.json() as any;
+    assert.equal(reset.status, 200);
+    assert.deepEqual(resetBody.collection.jsonMapping, DEFAULT_JSON_MAPPING);
+
+    const tooManyMetadataFields = Array.from({ length: 33 }, (_value, index) => `field${index}`);
+    for (const bad of [
+      { jsonMapping: [] },
+      { jsonMapping: { unknown: "x" } },
+      { jsonMapping: { textField: "" } },
+      { jsonMapping: { textField: "a..b" } },
+      { jsonMapping: { textField: "__proto__" } },
+      { jsonMapping: { idField: false } },
+      { jsonMapping: { metadataFields: "category" } },
+      { jsonMapping: { metadataFields: tooManyMetadataFields } },
+    ]) {
+      const response = await send("PATCH", url, bad);
+      assert.equal(response.status, 400, JSON.stringify(bad));
+      assert.equal(((await response.json()) as any).code, "INVALID_REQUEST_BODY");
+    }
+
+    const publicBody = await (await request(`/v1/rag/collections/${created.collection.id}`, { headers: { "x-tenant-id": "default", "x-user-id": "local-dev" } })).json() as any;
+    assert.equal(publicBody.collection.jsonMapping, undefined);
+    assert.deepEqual(publicBody.collection.indexState?.desiredSnapshot?.jsonMapping, DEFAULT_JSON_MAPPING, "the public index state carries it like the other index-shaping settings");
+  });
+
   it("hybrid search: the retrieve and query handlers get the collection's hybrid settings and the keyword index", async () => {
     const send = (method: string, path: string, body: unknown) => request(path, {
       method,
@@ -2004,6 +2066,7 @@ describe("v1 admin and rag api endpoints", () => {
       neighbourPassages: true,
       ocr: false,
       ocrLanguages: ["eng"],
+      jsonMapping: DEFAULT_JSON_MAPPING,
     });
     // New collections use the built-in model unless they name an embedding service.
     assert.deepEqual(body.modelDefaults, {
@@ -2315,6 +2378,7 @@ describe("v1 admin and rag api endpoints", () => {
           embeddingEndpoint: null,
           ocr: false,
           ocrLanguages: null,
+          jsonMapping: DEFAULT_JSON_MAPPING,
         },
       });
       const indexed = await registry.getVisibleCollection(preflightCtx, collection.id);

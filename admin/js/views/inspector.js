@@ -1123,5 +1123,14 @@ export function describeIndexedValue(field, value) {
     if (value === undefined || value === null || value === "") return field === "embeddingServiceId" ? "server default" : "-";
     if (field === "embeddingProvider") return providerName(value);
     if (field === "embeddingServiceId") return embeddingServiceName(value);
+    if (field === "jsonMapping" && typeof value === "object") {
+        const mapping = value;
+        const metadata = mapping.metadataFields === null
+            ? "all primitive fields"
+            : Array.isArray(mapping.metadataFields) && mapping.metadataFields.length > 0
+                ? mapping.metadataFields.join(", ")
+                : "none";
+        return `text ${mapping.textField || "-"}, id ${mapping.idField || "position"}, metadata ${metadata}`;
+    }
     return String(value);
 }

@@ -17,6 +17,7 @@ import { describeEmbeddingReadiness } from "../readiness.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import { normalizeOcrLanguages, sameOcrLanguages } from "../ocr/settings.js";
+import { normalizeJsonMapping, sameJsonMapping, type JsonMapping } from "../ingestion/jsonMapping.js";
 import { recommendedActionFor, unique } from "../readiness.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { vectorStoreDisplayUrl } from "../vectorStores/index.js";
@@ -72,6 +73,7 @@ export type CollectionValidationDraft = {
   neighbourWindow?: number | null;
   ocr?: boolean;
   ocrLanguages?: string[] | null;
+  jsonMapping?: JsonMapping | null;
   changedFields: string[];
   activePhysicalCollection?: string;
   activeVersion?: string;
@@ -118,6 +120,7 @@ const REINDEX_FIELDS = new Set([
   "sourceFolder",
   "ocr",
   "ocrLanguages",
+  "jsonMapping",
 ]);
 
 const EMBEDDING_FIELDS = new Set([
@@ -146,6 +149,7 @@ const VALIDATION_FIELD_ORDER = [
   "embeddingServiceId",
   "ocr",
   "ocrLanguages",
+  "jsonMapping",
 ];
 
 function buildImpact(draft: CollectionValidationDraft): CollectionValidationImpact {
@@ -217,6 +221,7 @@ export function buildCreateCollectionInput(
     neighbourWindow: input.neighbourWindow,
     ocr: input.ocr ?? false,
     ocrLanguages: normalizeOcrLanguages(input.ocrLanguages),
+    jsonMapping: normalizeJsonMapping(input.jsonMapping),
     distanceMetric: input.distanceMetric ?? runtimeConfig.collectionDefaults.distanceMetric,
     chunkSize: input.chunkSize ?? runtimeConfig.collectionDefaults.chunkSize,
     chunkOverlap: input.chunkOverlap ?? runtimeConfig.collectionDefaults.chunkOverlap,
@@ -277,6 +282,7 @@ export function buildCreateValidationDraft(
     neighbourWindow: input.neighbourWindow ?? null,
     ocr: input.ocr ?? false,
     ocrLanguages: input.ocr === true ? normalizeOcrLanguages(input.ocrLanguages) : null,
+    jsonMapping: normalizeJsonMapping(input.jsonMapping),
     changedFields,
   };
 }
@@ -309,6 +315,9 @@ function buildChangedFields(collection: RagCollection, patch: UpdateCollectionPa
     const nextLanguages = normalizeOcrLanguages(patch.ocrLanguages);
     // While OCR is off the languages have no effect on the index (they are kept for when it is switched on).
     if ((patch.ocr ?? collection.ocr) === true && !sameOcrLanguages(nextLanguages, collection.ocrLanguages)) changed.push("ocrLanguages");
+  }
+  if (patch.jsonMapping !== undefined && !sameJsonMapping(normalizeJsonMapping(patch.jsonMapping), collection.jsonMapping)) {
+    changed.push("jsonMapping");
   }
   pushIfChanged("embeddingProvider", collection.embeddingProvider);
   pushIfChanged("embeddingModel", collection.embeddingModel);
@@ -370,6 +379,7 @@ export function buildUpdateValidationDraft(
     ocrLanguages: (patch.ocr ?? collection.ocr) === true
       ? normalizeOcrLanguages(patch.ocrLanguages !== undefined ? patch.ocrLanguages : collection.ocrLanguages)
       : null,
+    jsonMapping: normalizeJsonMapping(patch.jsonMapping !== undefined ? patch.jsonMapping : collection.jsonMapping),
     changedFields,
     activePhysicalCollection: collection.activePhysicalCollection,
     activeVersion: collection.activeVersion,

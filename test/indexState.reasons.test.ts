@@ -109,6 +109,22 @@ describe("indexState.reasons", () => {
     assert.equal(inactive.status, "synced");
   });
 
+  it("names a changed JSON record mapping as an index setting, with the default for old indexes", () => {
+    const customMapping = { textField: "body", idField: "key", metadataFields: ["category"] };
+    const changed = buildCollectionIndexState({ ...collection, jsonMapping: customMapping }, snapshot(), 2);
+    assert.deepEqual(changed.changedFields, ["jsonMapping"]);
+    assert.deepEqual(changed.reasons, ["settings_changed"]);
+
+    // An index from before the setting existed used the default mapping.
+    assert.equal(buildCollectionIndexState({ ...collection, jsonMapping: null }, snapshot(), 2).status, "synced");
+    assert.equal(buildCollectionIndexState(
+      { ...collection, jsonMapping: customMapping },
+      snapshot({ jsonMapping: customMapping }),
+      2,
+    ).status, "synced");
+    assert.equal(parseCollectionIndexSnapshot(snapshot({ jsonMapping: { textField: 42 } as never })), null);
+  });
+
   describe("during a switch to another vector database", () => {
     const moving = { ...collection, vectorStore: "pgvector" };
 

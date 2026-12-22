@@ -255,6 +255,31 @@ describe("sqlite collection registry", () => {
     assert.deepEqual(off.ocrLanguages, ["tur"], "the choice is kept while OCR is off");
   });
 
+  it("stores and normalizes the JSON record mapping, with null resetting it", async () => {
+    const created = await registry.createCollection(context, {
+      ...collectionInput,
+      displayName: "JSON mapping",
+      jsonMapping: {
+        textField: " payload.body ",
+        idField: "payload.key",
+        metadataFields: ["rating", "author.name", "rating"],
+      },
+    });
+    assert.deepEqual(created.jsonMapping, {
+      textField: "payload.body",
+      idField: "payload.key",
+      metadataFields: ["author.name", "rating"],
+    });
+    assert.deepEqual((await registry.getVisibleCollection(context, created.id))?.jsonMapping, created.jsonMapping);
+
+    const replaced = await registry.updateCollection(context, created.id, { jsonMapping: { textField: "body", idField: null, metadataFields: [] } });
+    assert.deepEqual(replaced.jsonMapping, { textField: "body", idField: null, metadataFields: [] });
+    const untouched = await registry.updateCollection(context, created.id, { displayName: "Renamed JSON mapping" });
+    assert.deepEqual(untouched.jsonMapping, replaced.jsonMapping);
+    const reset = await registry.updateCollection(context, created.id, { jsonMapping: null });
+    assert.deepEqual(reset.jsonMapping, { textField: "text", idField: "id", metadataFields: null });
+  });
+
   it("stores a collection's source folder on create and update, null for uploads", async () => {
     const uploads = await registry.createCollection(context, collectionInput);
     assert.equal(uploads.sourceFolder, null);

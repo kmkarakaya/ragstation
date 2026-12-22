@@ -14,6 +14,7 @@ import {
   parseCollectionIndexSnapshot,
 } from "./indexState.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
+import { normalizeJsonMapping, parseJsonMappingJson } from "../ingestion/jsonMapping.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
 import { auditChannelCondition, auditChannelOf } from "../observability/auditChannels.js";
@@ -110,6 +111,7 @@ type CollectionRow = {
   neighbour_window: number | null;
   ocr: number | null;
   ocr_languages: string | null;
+  json_mapping: string | null;
   status: CollectionStatus;
   active_physical_collection: string | null;
   active_version: string | null;
@@ -331,6 +333,7 @@ function initializeSchema(db: SqliteDatabase): void {
       neighbour_window INTEGER,
       ocr INTEGER NOT NULL DEFAULT 0,
       ocr_languages TEXT,
+      json_mapping TEXT,
       status TEXT NOT NULL,
       active_physical_collection TEXT,
       active_version TEXT,
@@ -602,6 +605,8 @@ function migrateSchema(db: SqliteDatabase): void {
   // OCR of scanned PDF pages and image files at indexing time (off for collections that existed before it).
   ensureColumn(db, "collections", "ocr", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "collections", "ocr_languages", "TEXT");
+  // JSON/JSON Lines records: how the text, record id and metadata fields of a collection's records are read.
+  ensureColumn(db, "collections", "json_mapping", "TEXT");
   // Incremental re-index (mode, full rebuild reason, reuse counts).
   ensureColumn(db, "index_jobs", "requested_mode", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "index_jobs", "index_mode", "TEXT");
@@ -1800,6 +1805,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         neighbour_window,
         ocr,
         ocr_languages,
+        json_mapping,
         status,
         embedding_provider,
         embedding_model,
@@ -1829,6 +1835,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @neighbourWindow,
         @ocr,
         @ocrLanguages,
+        @jsonMapping,
         'creating',
         @embeddingProvider,
         @embeddingModel,
@@ -1859,6 +1866,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       neighbourWindow: input.neighbourWindow ?? null,
       ocr: input.ocr ? 1 : 0,
       ocrLanguages: JSON.stringify(normalizeOcrLanguages(input.ocrLanguages)),
+      jsonMapping: JSON.stringify(normalizeJsonMapping(input.jsonMapping)),
       embeddingProvider: input.embeddingProvider ?? "builtin",
       embeddingModel: input.embeddingModel,
       embeddingServiceId: input.embeddingProvider === "openai-compatible" ? input.embeddingServiceId ?? null : null,
@@ -1920,6 +1928,13 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       "ocrLanguages",
       "ocr_languages",
       patch.ocrLanguages === undefined ? undefined : JSON.stringify(normalizeOcrLanguages(patch.ocrLanguages)),
+      updates,
+      values,
+    );
+    addPatch(
+      "jsonMapping",
+      "json_mapping",
+      patch.jsonMapping === undefined ? undefined : JSON.stringify(normalizeJsonMapping(patch.jsonMapping)),
       updates,
       values,
     );
@@ -2450,6 +2465,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
             sourceFolder: collection.source_folder,
             ocr: result.indexSettings?.ocr ?? (collection.ocr === 1),
             ocrLanguages: result.indexSettings?.ocrLanguages ?? parseOcrLanguagesJson(collection.ocr_languages),
+            jsonMapping: result.indexSettings?.jsonMapping ?? parseJsonMappingJson(collection.json_mapping),
             // The database the build wrote to (its adapter's type); a build that reports none is in this server's.
             vectorStore: result.indexSettings?.vectorStore ?? this.vectorStore,
           }),
@@ -3169,6 +3185,7 @@ function mapCollectionRow(row: CollectionRow, vectorStore: string, previousVecto
     neighbourWindow: row.neighbour_window ?? null,
     ocr: row.ocr === 1,
     ocrLanguages: parseOcrLanguagesJson(row.ocr_languages),
+    jsonMapping: parseJsonMappingJson(row.json_mapping),
     status: row.status,
     activePhysicalCollection: row.active_physical_collection ?? undefined,
     activeVersion: row.active_version ?? undefined,

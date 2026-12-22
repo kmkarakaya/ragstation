@@ -261,8 +261,8 @@ Public collection list and detail responses use a sanitized DTO:
 
 Notes:
 
-- Public DTOs do not expose top-level `tenantId`, `embeddingProvider`, `embeddingModel`, `activePhysicalCollection`, `activeEmbeddingProvider`, or `activeEmbeddingModel`.
-- `indexState` snapshots include `embeddingProvider`, `embeddingModel` and `embeddingServiceId` (`null` for the built-in model): changing any of them in the admin configuration makes `indexState.status` `reindex_required` until a reindex completes. `indexState.documentsChanged` is `true` when documents were uploaded since the last successful index (this also makes the status `reindex_required`). `indexState.reasons` says why in machine-readable form: `no_active_index`, `settings_changed`, `documents_changed`, and `reading_improved` (this server version reads or splits documents better than the one that built the active index; re-index to use it, searches keep using the active index until then). It is empty when the collection is in sync. During a switch of vector databases `indexState.readsPreviousVectorStore` is present: `true` while the collection is still searched in the previous database (its `reasons` contain `settings_changed`, its `changedFields` `vectorStore`), `false` once it is in the server's own.
+- Public DTOs do not expose top-level `tenantId`, `embeddingProvider`, `embeddingModel`, `activePhysicalCollection`, `activeEmbeddingProvider`, `activeEmbeddingModel`, or `jsonMapping`.
+- `indexState` snapshots include `embeddingProvider`, `embeddingModel`, `embeddingServiceId` (`null` for the built-in model) and the other index-shaping settings such as `jsonMapping`: changing one of them in the admin configuration makes `indexState.status` `reindex_required` until a reindex completes. `indexState.documentsChanged` is `true` when documents were uploaded since the last successful index (this also makes the status `reindex_required`). `indexState.reasons` says why in machine-readable form: `no_active_index`, `settings_changed`, `documents_changed`, and `reading_improved` (this server version reads or splits documents better than the one that built the active index; re-index to use it, searches keep using the active index until then). It is empty when the collection is in sync. During a switch of vector databases `indexState.readsPreviousVectorStore` is present: `true` while the collection is still searched in the previous database (its `reasons` contain `settings_changed`, its `changedFields` `vectorStore`), `false` once it is in the server's own.
 - Collections have no chat model of their own: the optional chat LLM used by `/query` is chosen per tenant (see `GET /ready` and the admin chat settings).
 - `description`, `indexedFileCount`, `chunkCount`, `activeVersion`, and `indexState` may be `null`.
 - `indexedFileCount` is the number of files whose content is searchable (unsupported or unreadable files are not counted); it is `null` before the first index and for indexes built before the field existed, until the next reindex.
@@ -532,6 +532,7 @@ Notes:
   | PPTX | `slideNumber` (slide text and speaker notes), and `section`: the slide's title |
   | Markdown, DOCX, HTML, EPUB | `section`: the headings above the passage, outermost first, joined with ` > ` (left out under no heading) |
   | CSV, XLSX | `rowStart`, `rowEnd` (1 = the first row after the header row); XLSX also `sheet` |
+  | JSON, JSON Lines | `recordId`: the record's configured id, or its 1-based array position / line number as a string when the record has none |
   | TXT, DOC, PNG, JPEG | none |
 
   `GET /v1/admin/server-info` lists the formats and their location fields (`uploads.formats`). An index built by an earlier version has no location fields until the collection is re-indexed (its `indexState.reasons` then contains `reading_improved`).
@@ -585,7 +586,7 @@ Response body:
 Notes:
 
 - `query` internally performs retrieval first.
-- `query.sources` may be a subset of the broader retrieval result set because the backend trims context to fit generation limits. They carry the same location fields as retrieve sources, and the chat model sees each passage labelled with its file and location (page, slide, section, sheet and rows), so an answer can cite them.
+- `query.sources` may be a subset of the broader retrieval result set because the backend trims context to fit generation limits. They carry the same location fields as retrieve sources, and the chat model sees each passage labelled with its file and location (page, slide, section, sheet and rows, or record id), so an answer can cite them.
 - `query.embeddingProvider` / `query.embeddingModel` are the effective embedding (the collection's active pair) used to retrieve the grounding context.
 - **Reranking.** When the collection has a reranker, see [Reranking](#reranking): each source may carry `rerankScore` and the response carries `rerank`.
 - **Hybrid search.** When the collection has hybrid search, see [Hybrid search](#hybrid-search): each source may carry `keywordRank` and the response carries `keyword`. The chat model never sees them; it only gets the passages.

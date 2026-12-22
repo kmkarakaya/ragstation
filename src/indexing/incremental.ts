@@ -5,6 +5,7 @@ import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION, fingerprintWithoutOcrPart } from "../ingestion/chunking.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
+import { normalizeJsonMapping, sameJsonMapping, type JsonMapping } from "../ingestion/jsonMapping.js";
 
 /**
  * Incremental re-index: files whose bytes did not change (same path, same SHA-256) are not read, chunked or
@@ -21,6 +22,11 @@ export type IndexModeDecision = {
    * `knownOcrNeeds`); absent or false = the active index was built with these very settings.
    */
   ocrChanged?: boolean;
+  /**
+   * The JSON/JSON Lines record mapping differs from the active index's. An incremental build then reads JSON files
+   * again and copies the rest: the mapping shapes nothing another format carries.
+   */
+  jsonMappingChanged?: boolean;
 };
 
 /** Decides whether a job may copy unchanged files from the active index, or why it must rebuild everything. */
@@ -40,6 +46,8 @@ export function decideIndexMode(input: {
   /** Whether this build OCRs scanned pages/images, and its languages when on. */
   ocr: boolean;
   ocrLanguages: readonly string[] | null;
+  /** How JSON/JSON Lines records are read; when given, the snapshot's must match (absent there = the default). */
+  jsonMapping?: JsonMapping;
   /** The vector database this build writes to; when given, the snapshot's must match (absent there = chroma). */
   vectorStore?: string;
   /**
@@ -96,7 +104,16 @@ export function decideIndexMode(input: {
   }
   if (snapshot.chunkSize !== input.chunkSize || snapshot.chunkOverlap !== input.chunkOverlap) return full("chunk_settings_changed");
   if (snapshot.distanceMetric !== input.distanceMetric) return full("distance_metric_changed");
-  return { mode: "incremental", fullReason: null, ...(ocrChanged ? { ocrChanged: true } : {}) };
+  // The record mapping changes what the bytes of a JSON file become. Every other format is untouched by it, so the
+  // job stays incremental and reads only JSON/JSON Lines files again (the build filters what it copies by extension).
+  const jsonMappingChanged = input.jsonMapping !== undefined
+    && !sameJsonMapping(normalizeJsonMapping(snapshot.jsonMapping), normalizeJsonMapping(input.jsonMapping));
+  return {
+    mode: "incremental",
+    fullReason: null,
+    ...(ocrChanged ? { ocrChanged: true } : {}),
+    ...(jsonMappingChanged ? { jsonMappingChanged: true } : {}),
+  };
 }
 
 /**

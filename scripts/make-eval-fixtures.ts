@@ -554,6 +554,57 @@ Evlilik izni 3 iş günüdür. Çalışanlar ayrıca doğum günlerinde 1 gün �
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
+// fleet-alerts.json / service-escalations.jsonl (structured records)
+// ---------------------------------------------------------------------------------------------------------------
+const FLEET_ALERTS = [
+  {
+    id: "alert-temperature",
+    severity: "critical",
+    text: "The TEMP-HIGH alert means the cargo compartment has been above 8 degrees Celsius for fifteen minutes. The driver must move the affected cargo into the shaded bay and call the cold-chain desk before the route continues.",
+  },
+  {
+    id: "alert-door",
+    severity: "warning",
+    text: "The DOOR-OPEN alert pages the duty fleet controller when a trailer door stays open for more than five minutes. The controller calls the driver and the customer before the vehicle may leave the stop.",
+  },
+  {
+    id: "alert-battery",
+    severity: "maintenance",
+    text: "When the BATTERY-LOW alert repeats for two consecutive nights, the installer replaces the beacon battery at the next depot visit instead of waiting for the monthly inspection.",
+  },
+  {
+    id: "alert-shock",
+    severity: "critical",
+    text: "A SHOCK-HARD alert over 12 g marks the delivery as a fragile-handling incident, and the claims team receives photographs of the packaging within one hour.",
+  },
+];
+const FLEET_ALERTS_JSON = `${JSON.stringify(FLEET_ALERTS, null, 2)}\n`;
+
+const SERVICE_ESCALATIONS = [
+  {
+    id: "esc-warehouse",
+    team: "logistics",
+    text: "A warehouse scanning outage is escalated to Ines Kask after thirty minutes because the picking lines cannot confirm parcels without the scanner service.",
+  },
+  {
+    id: "esc-billing",
+    team: "finance",
+    text: "A duplicate invoice complaint is escalated to the revenue desk after one repeating customer report, and the finance controller freezes automatic reminders until the invoice pair is reviewed.",
+  },
+  {
+    id: "esc-api",
+    team: "platform",
+    text: "When the customer API returns authentication faults for ten percent of requests, the incident bridge is opened by the platform duty engineer and customer success posts the first update within twenty minutes.",
+  },
+  {
+    id: "esc-training",
+    team: "enablement",
+    text: "A request for installer certification in a new country goes to Marta Reyes, who schedules the training only after the local safety checklist is translated.",
+  },
+];
+const SERVICE_ESCALATIONS_JSONL = `${SERVICE_ESCALATIONS.map((record) => JSON.stringify(record)).join("\n")}\n`;
+
+// ---------------------------------------------------------------------------------------------------------------
 async function main(): Promise<void> {
   fs.mkdirSync(outDir, { recursive: true });
   write("welcome.txt", WELCOME_TXT);
@@ -565,6 +616,8 @@ async function main(): Promise<void> {
   write("price-list.csv", PRICE_CSV);
   write("office-locations.xlsx", await buildXlsx());
   write("izin-politikasi.md", IZIN_MD);
+  write("fleet-alerts.json", FLEET_ALERTS_JSON);
+  write("service-escalations.jsonl", SERVICE_ESCALATIONS_JSONL);
 }
 
 await main();

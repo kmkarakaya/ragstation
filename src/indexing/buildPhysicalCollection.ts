@@ -1,5 +1,6 @@
 import path from "node:path";
 import { analyzeIndexingSource, SUPPORTED_EXTENSIONS, type LoadedFile } from "../ingestion/pipeline.js";
+import { fileFormatFor } from "../ingestion/formats.js";
 import { resolveCollectionSource, sourceSnapshot, type SourceFileStamp } from "../documents/collectionFiles.js";
 import { getSharedParser, type SourceParser } from "../ingestion/parsingWorkerHost.js";
 import { distanceMetricOf } from "../vectorStores/chroma.js";
@@ -20,6 +21,7 @@ import type { DistanceMetric } from "../config.js";
 import { hashSourceFile } from "../ingestion/pipeline.js";
 import { chunkTitle, INDEX_FORMAT_VERSION, indexFormatFingerprint } from "../ingestion/chunking.js";
 import { normalizeOcrLanguages } from "../ocr/settings.js";
+import { normalizeJsonMapping } from "../ingestion/jsonMapping.js";
 import type { OcrNeed } from "../ingestion/ocrNeed.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint, type ReusableFile } from "./incremental.js";
 import type { ResolvedConfig } from "../config.js";
@@ -210,6 +212,7 @@ export async function buildPhysicalCollection(input: {
   const distanceMetric = distanceMetricOf(collection.storeConfiguration) ?? collection.distanceMetric;
   const ocrEnabled = collection.ocr === true;
   const ocrLanguages = ocrEnabled ? normalizeOcrLanguages(collection.ocrLanguages) : null;
+  const jsonMapping = normalizeJsonMapping(collection.jsonMapping);
   const indexSettings: IndexBuildSettings = {
     chunkSize: collection.chunkSize,
     chunkOverlap: collection.chunkOverlap,
@@ -222,6 +225,7 @@ export async function buildPhysicalCollection(input: {
       : null,
     ocr: ocrEnabled,
     ocrLanguages,
+    jsonMapping,
     // The database the index is built in: recorded in the snapshot, so a server switched to another one shows it.
     vectorStore: adapter.type,
   };
@@ -309,9 +313,9 @@ export async function buildPhysicalCollection(input: {
         activeIndex = null;
       }
     }
-    // OCR settings changed and the job is incremental: only the files that need OCR are read again; the others
-    // give the same text with or without OCR, so their chunks are still worth copying. A file whose OCR is not
-    // known (never read, or read in a version that did not say) is read again: it is the safe side.
+    // Settings that only shape some files changed and the job is incremental: those files are read again; the
+    // others give the same chunks, so they are still worth copying. A file whose OCR is not known (never read, or
+    // read in a version that did not say) is read again: it is the safe side.
     let ocrReRead = 0;
     if (decision.mode === "incremental" && decision.ocrChanged) {
       for (const filePath of [...reusableFiles.keys()]) {
@@ -323,22 +327,44 @@ export async function buildPhysicalCollection(input: {
         log(`OCR settings changed: ${ocrReRead} file(s) that need OCR are read again, ${reusableFiles.size} copied from the active index.`);
       }
     }
+    let jsonReRead = 0;
+    if (decision.mode === "incremental" && decision.jsonMappingChanged) {
+      for (const filePath of [...reusableFiles.keys()]) {
+        const sourceType = fileFormatFor(path.extname(filePath).toLowerCase())?.sourceType;
+        if (sourceType !== "json" && sourceType !== "jsonl") continue;
+        reusableFiles.delete(filePath);
+        jsonReRead += 1;
+      }
+      if (jsonReRead > 0) {
+        log(`JSON record mapping changed: ${jsonReRead} JSON file(s) are read again, ${reusableFiles.size} copied from the active index.`);
+      }
+    }
+    const selectiveMessages: string[] = [];
+    if (decision.mode === "incremental" && decision.ocrChanged) {
+      selectiveMessages.push(ocrReRead > 0
+        ? `the OCR settings changed, so ${ocrReRead} file(s) that need OCR are read again`
+        : "the OCR settings changed, so the files that need OCR are read again");
+    }
+    if (decision.mode === "incremental" && decision.jsonMappingChanged) {
+      selectiveMessages.push(jsonReRead > 0
+        ? `the JSON record mapping changed, so ${jsonReRead} JSON file(s) are read again`
+        : "the JSON record mapping changed, so JSON files are read again");
+    }
     await input.onPlan?.({ mode: decision.mode, fullReason: decision.fullReason });
     await onEvent?.({
       status: "running",
       stage: "loading_source",
       code: "INDEX_MODE_SELECTED",
       message: decision.mode === "incremental"
-        ? (decision.ocrChanged
-          ? (ocrReRead > 0
-            ? `Incremental re-index: the OCR settings changed, so ${ocrReRead} file(s) that need OCR are read again and ${reusableFiles.size} are copied from the active index.`
-            : "Incremental re-index: the OCR settings changed, so the files that need OCR are read again; the others are copied from the active index.")
+        ? (selectiveMessages.length > 0
+          ? `Incremental re-index: ${selectiveMessages.join("; ")}; the others are copied from the active index.`
           : "Incremental re-index: unchanged files are copied from the active index.")
         : `Full re-index (${decision.fullReason}).`,
       details: {
         mode: decision.mode,
         fullReason: decision.fullReason,
         ...(decision.ocrChanged ? { ocrChanged: true } : {}),
+        ...(decision.jsonMappingChanged ? { jsonMappingChanged: true } : {}),
         ...(decision.mode === "incremental" ? { indexedFileCountInActiveIndex: reusableFiles.size } : {}),
       },
       progress: {
@@ -356,7 +382,11 @@ export async function buildPhysicalCollection(input: {
     let reusedFileCount = 0;
     let reusedChunkCount = 0;
     const loadFile = async (requestedFile: Parameters<typeof parser.loadFile>[0], options?: { signal?: AbortSignal }): Promise<LoadedFile> => {
-      const file = fileOcrOptions ? { ...requestedFile, ocr: fileOcrOptions } : requestedFile;
+      const file = {
+        ...requestedFile,
+        ...(fileOcrOptions ? { ocr: fileOcrOptions } : {}),
+        jsonMapping,
+      };
       const reusable = reusableFiles.get(file.filePath);
       if (reusable && await hashFile(file.filePath) === reusable.sourceHash) {
         reusedFileCount += 1;

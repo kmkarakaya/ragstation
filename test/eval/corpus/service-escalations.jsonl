@@ -1,0 +1,4 @@
+{"id":"esc-warehouse","team":"logistics","text":"A warehouse scanning outage is escalated to Ines Kask after thirty minutes because the picking lines cannot confirm parcels without the scanner service."}
+{"id":"esc-billing","team":"finance","text":"A duplicate invoice complaint is escalated to the revenue desk after one repeating customer report, and the finance controller freezes automatic reminders until the invoice pair is reviewed."}
+{"id":"esc-api","team":"platform","text":"When the customer API returns authentication faults for ten percent of requests, the incident bridge is opened by the platform duty engineer and customer success posts the first update within twenty minutes."}
+{"id":"esc-training","team":"enablement","text":"A request for installer certification in a new country goes to Marta Reyes, who schedules the training only after the local safety checklist is translated."}

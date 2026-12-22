@@ -577,13 +577,19 @@ const FORMATS_SHEET: Cell[][] = [
   [".txt", "Text file", "text", "none"],
   [".md", "Markdown document", "markdown", "section"],
   [".pdf", "PDF document", "text", "pageNumber, pageEnd"],
+  [".png", "PNG image", "text", "none"],
+  [".jpg", "JPEG image", "text", "none"],
+  [".jpeg", "JPEG image", "text", "none"],
   [".doc", "Word 97-2003 document", "text", "none"],
   [".docx", "Word document", "markdown", "section"],
   [".pptx", "PowerPoint presentation", "markdown", "slideNumber, section"],
   [".html", "Web page", "markdown", "section"],
   [".htm", "Web page", "markdown", "section"],
+  [".epub", "EPUB e-book", "markdown", "section"],
   [".csv", "CSV table", "rows", "rowStart, rowEnd"],
   [".xlsx", "Excel workbook", "rows", "sheet, rowStart, rowEnd"],
+  [".json", "JSON records", "text", "recordId"],
+  [".jsonl", "JSON Lines records", "text", "recordId"],
 ];
 
 const INDEXING_SHEET: Cell[][] = [
@@ -608,6 +614,47 @@ async function buildXlsx(): Promise<Buffer> {
     ["xl/styles.xml", `${XML_HEAD}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>`],
   ]);
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// api-records.json / indexing-events.jsonl (structured records)
+// ---------------------------------------------------------------------------------------------------------------
+const API_RECORDS = [
+  {
+    id: "json-record-mapping",
+    category: "ingestion",
+    text: "A JSON file is read as records: each object in the array becomes one searchable document. The collection's JSON record mapping chooses the text field, the record id field and the metadata fields.",
+  },
+  {
+    id: "json-default-mapping",
+    category: "ingestion",
+    text: "By default RAGStation reads the field named text as a JSON record's content and the field named id as its record id. A record without an id is cited by its position in the array.",
+  },
+  {
+    id: "json-nested-fields",
+    category: "configuration",
+    text: "A JSON field path uses dots for nested object fields, such as author.name. Arrays inside a record are not traversed by a field path.",
+  },
+];
+const API_RECORDS_JSON = `${JSON.stringify(API_RECORDS, null, 2)}\n`;
+
+const INDEXING_EVENTS = [
+  {
+    id: "event-loaded",
+    stage: "loading",
+    text: "The loading stage of an indexing job reads each JSON Lines record from its own non-empty line. A malformed line makes the file unreadable and the job reports it.",
+  },
+  {
+    id: "event-chunked",
+    stage: "chunking",
+    text: "The chunking stage can split a long JSON Lines record into overlapping chunks, and every chunk keeps the record id of the line it came from.",
+  },
+  {
+    id: "event-cited",
+    stage: "retrieval",
+    text: "A passage from JSON Lines carries recordId in its source location, so an application can cite the exact record that answered the question.",
+  },
+];
+const INDEXING_EVENTS_JSONL = `${INDEXING_EVENTS.map((record) => JSON.stringify(record)).join("\n")}\n`;
 
 // ---------------------------------------------------------------------------------------------------------------
 // scanned-field-note-ocr.pdf and photo-whiteboard-ocr.png (two samples only OCR reads)
@@ -750,6 +797,8 @@ async function main(): Promise<void> {
   write("handbook.epub", await buildEpub());
   write("release-history.csv", RELEASE_CSV);
   write("reference-tables.xlsx", await buildXlsx());
+  write("api-records.json", API_RECORDS_JSON);
+  write("indexing-events.jsonl", INDEXING_EVENTS_JSONL);
   write("scanned-field-note-ocr.pdf", buildScannedPdf([SCANNED_FIELD_NOTE]));
   write("photo-whiteboard-ocr.png", encodePng(PHOTO_WHITEBOARD));
 }

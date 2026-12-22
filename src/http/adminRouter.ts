@@ -94,6 +94,7 @@ import { rerankRuntimeStates } from "../reranking/builtinReranker.js";
 import { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/index.js";
 import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
 import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../ocr/settings.js";
+import { DEFAULT_JSON_MAPPING, JSON_FIELD_PATH_MAX_LENGTH, JSON_METADATA_FIELDS_MAX } from "../ingestion/jsonMapping.js";
 import { externalEmbeddingQueueStates, queryEmbeddingCacheStates } from "../embeddings/index.js";
 import { waitingForSlotMessage } from "../indexing/jobRunner.js";
 import { LLM_CONCURRENCY_NOTE } from "../chat.js";
@@ -156,7 +157,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
     "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
-    "neighbourPassages", "neighbourWindow", "ocr", "ocrLanguages",
+    "neighbourPassages", "neighbourWindow", "ocr", "ocrLanguages", "jsonMapping",
   ];
   return fields.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
 }
@@ -662,6 +663,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         neighbourPassages: runtimeConfig.collectionDefaults.neighbourPassages,
         ocr: false,
         ocrLanguages: [...DEFAULT_OCR_LANGUAGES],
+        jsonMapping: { ...DEFAULT_JSON_MAPPING, metadataFields: null },
       },
       // The embedding of a NEW collection that names none: the built-in model. Others come from /embedding-services.
       modelDefaults: {
@@ -1075,6 +1077,12 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           defaultLanguages: [...DEFAULT_OCR_LANGUAGES],
           maxLanguages: MAX_OCR_LANGUAGES,
           languages: [...OCR_LANGUAGE_CODES],
+        },
+        // JSON/JSON Lines ingestion: the default record mapping and the bounds of its field paths.
+        jsonMapping: {
+          defaultMapping: { ...DEFAULT_JSON_MAPPING, metadataFields: null },
+          maxFieldPathLength: JSON_FIELD_PATH_MAX_LENGTH,
+          maxMetadataFields: JSON_METADATA_FIELDS_MAX,
         },
       });
     } catch (error) {

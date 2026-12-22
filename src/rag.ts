@@ -52,6 +52,7 @@ export type SourceLocation = {
   sheet?: string;
   rowStart?: number;
   rowEnd?: number;
+  recordId?: string;
 };
 
 export type RagSource = SourceLocation & {
@@ -77,7 +78,7 @@ export type RagSource = SourceLocation & {
 };
 
 const LOCATION_NUMBER_FIELDS = ["pageNumber", "pageEnd", "slideNumber", "rowStart", "rowEnd"] as const;
-const LOCATION_TEXT_FIELDS = ["section", "sheet"] as const;
+const LOCATION_TEXT_FIELDS = ["section", "sheet", "recordId"] as const;
 
 /** The location fields stored on a chunk, kept only when valid (positive whole numbers, non-empty text). */
 export function sourceLocation(metadata: Record<string, unknown>): SourceLocation {
@@ -110,6 +111,7 @@ export function describeSourceLocation(location: SourceLocation): string | undef
       ? `rows ${location.rowStart}-${location.rowEnd}`
       : `row ${location.rowStart}`);
   }
+  if (location.recordId !== undefined) parts.push(`record ${location.recordId}`);
   if (location.section !== undefined) parts.push(`section ${location.section}`);
   return parts.length > 0 ? parts.join(", ") : undefined;
 }

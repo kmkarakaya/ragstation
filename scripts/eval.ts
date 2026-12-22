@@ -65,7 +65,7 @@ export function embeddedTitleForChunk(chunk: Document): string | undefined {
   return process.argv.includes("--no-titles") ? undefined : chunkTitle(chunk.metadata);
 }
 
-type Expectation = { file: string; contains: string; page?: number; slide?: number; sheet?: string; section?: string };
+type Expectation = { file: string; contains: string; page?: number; slide?: number; sheet?: string; section?: string; record?: string };
 /**
  * A question's corpus file names, as the API's `files` names a document: the search reads only those (the eval's
  * equivalent of `retrieveSources`' `sourcePaths` — the corpus files are the collection's documents). Absent: the
@@ -133,9 +133,12 @@ function mean(values: number[]): number | null {
   return values.length === 0 ? null : values.reduce((s, v) => s + v, 0) / values.length;
 }
 
+type LocationKey = "page" | "slide" | "sheet" | "section" | "record";
+const LOCATION_KEYS: LocationKey[] = ["page", "slide", "sheet", "section", "record"];
+
 /** A location field of a chunk: top-level metadata first, then LangChain's `loc` object. */
-function locationValue(metadata: Record<string, unknown>, key: "page" | "slide" | "sheet" | "section"): unknown {
-  const aliases = key === "page" ? ["pageNumber", "page"] : key === "slide" ? ["slideNumber", "slide"] : [key];
+function locationValue(metadata: Record<string, unknown>, key: LocationKey): unknown {
+  const aliases = key === "page" ? ["pageNumber", "page"] : key === "slide" ? ["slideNumber", "slide"] : key === "record" ? ["recordId", "record"] : [key];
   const loc = typeof metadata.loc === "object" && metadata.loc !== null ? (metadata.loc as Record<string, unknown>) : {};
   for (const alias of aliases) {
     if (metadata[alias] !== undefined && metadata[alias] !== null) return metadata[alias];
@@ -146,7 +149,7 @@ function locationValue(metadata: Record<string, unknown>, key: "page" | "slide" 
 
 function locationOf(metadata: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of ["page", "slide", "sheet", "section"] as const) {
+  for (const key of LOCATION_KEYS) {
     const value = locationValue(metadata, key);
     if (value !== undefined) out[key] = value;
   }
@@ -157,7 +160,7 @@ function locationOf(metadata: Record<string, unknown>): Record<string, unknown> 
 function checkLocation(expect: Expectation, metadata: Record<string, unknown>): boolean | null {
   let known = 0;
   let correct = 0;
-  for (const key of ["page", "slide", "sheet", "section"] as const) {
+  for (const key of LOCATION_KEYS) {
     const wanted = expect[key];
     if (wanted === undefined) continue;
     const actual = locationValue(metadata, key);

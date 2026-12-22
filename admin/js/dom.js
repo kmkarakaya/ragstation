@@ -423,6 +423,7 @@ export const VALIDATION_FIELD_LABELS = {
     neighbourWindow: "Chunks on each side",
     ocr: "OCR",
     ocrLanguages: "OCR languages",
+    jsonMapping: "JSON record mapping",
     embeddingProvider: "Embedding provider",
     embeddingModel: "Embedding model",
     embeddingServiceId: "Embedding service",

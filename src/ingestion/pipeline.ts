@@ -55,6 +55,8 @@ export type AnalyzeIndexingSourceOptions = {
   signal?: AbortSignal;
   /** Collection OCR settings for every file; the index build usually forwards them through its custom loadFile. */
   ocr?: FileReadOptions["ocr"];
+  /** Collection JSON record mapping for every file; the index build usually forwards it through its custom loadFile. */
+  jsonMapping?: FileReadOptions["jsonMapping"];
 };
 
 export type SourceFileToLoad = {
@@ -63,6 +65,8 @@ export type SourceFileToLoad = {
   sourceType: string;
   /** Collection OCR settings, forwarded into the parsing worker (plain data only). */
   ocr?: FileReadOptions["ocr"];
+  /** Collection JSON record mapping, forwarded into the parsing worker (plain data only). */
+  jsonMapping?: FileReadOptions["jsonMapping"];
 };
 
 /** File extensions the ingestion pipeline can index (see formats.ts). */
@@ -96,7 +100,13 @@ export async function analyzeIndexingSource(
 
     try {
       const { documents, warnings, ocrNeed } = await loadFile(
-        { filePath, extension, sourceType, ...(options.ocr ? { ocr: options.ocr } : {}) },
+        {
+          filePath,
+          extension,
+          sourceType,
+          ...(options.ocr ? { ocr: options.ocr } : {}),
+          ...(options.jsonMapping ? { jsonMapping: options.jsonMapping } : {}),
+        },
         { signal: options.signal },
       );
       loadedDocuments.push(...documents);
@@ -200,7 +210,7 @@ export async function hashSourceFile(filePath: string): Promise<string> {
  * Reads one file: its text parts as documents (normalized; metadata, document ids and the SHA-256 of the file
  * included), and warnings about it. A file without any text gives FILE_HAS_NO_TEXT and no documents.
  */
-export async function loadFileDocuments({ filePath, extension, sourceType, ocr }: SourceFileToLoad, signal?: AbortSignal): Promise<LoadedFile> {
+export async function loadFileDocuments({ filePath, extension, sourceType, ocr, jsonMapping }: SourceFileToLoad, signal?: AbortSignal): Promise<LoadedFile> {
   if (signal?.aborted) throw new Error("Build aborted");
   const format = fileFormatFor(extension);
   if (!format) throw new Error(`Unsupported file extension: ${extension}`);
@@ -211,7 +221,10 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr }
     return { documents: [], warnings: [noTextWarning(format, false)], ...(ocrNeed ? { ocrNeed } : {}) };
   }
   const hash = await hashSourceFile(filePath);
-  const read = await format.read(filePath, { ...(ocr ? { ocr } : {}) }, signal);
+  const read = await format.read(filePath, {
+    ...(ocr ? { ocr } : {}),
+    ...(jsonMapping ? { jsonMapping } : {}),
+  }, signal);
   const warnings = [...(read.warnings ?? [])];
 
   let parts = read.documents

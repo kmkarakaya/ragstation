@@ -10,6 +10,7 @@ import type { CollectionRegistry } from "../src/collections/types.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
 import { Document } from "@langchain/core/documents";
+import { DEFAULT_JSON_MAPPING } from "../src/ingestion/jsonMapping.js";
 
 describe("indexing jobs", () => {
   let registry: CollectionRegistry;
@@ -241,7 +242,7 @@ describe("indexing jobs", () => {
         tenantId: "tenant-x",
         hybridSearch: false, keywordWeight: null,
         neighbourPassages: false, neighbourWindow: null,
-        ocr: false, ocrLanguages: ["eng"],
+        ocr: false, ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
         displayName: "Test",
         status: "indexing",
         sourceFolder: null,

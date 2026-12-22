@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { buildKeywordQuery, SqliteKeywordIndex, type KeywordIndex } from "../src/keywordIndex/index.js";
 import { Document } from "@langchain/core/documents";
+import { DEFAULT_JSON_MAPPING } from "../src/ingestion/jsonMapping.js";
 import { buildPhysicalCollection } from "../src/indexing/buildPhysicalCollection.js";
 import { decideIndexMode, groupReusableFiles, normalizeEmbeddingEndpoint } from "../src/indexing/incremental.js";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
@@ -114,20 +115,20 @@ describe("decideIndexMode", () => {
       ...same,
       activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
       ocr: true,
-      ocrLanguages: ["tur"],
+      ocrLanguages: ["tur"], jsonMapping: DEFAULT_JSON_MAPPING,
     }), { mode: "incremental", fullReason: null, ocrChanged: true });
     // Unchanged settings carry no flag: an index built with OCR on matches a build with OCR on, whatever its
     // fingerprint says (its OCR part is the tesseract versions, in it only because OCR was on).
     assert.deepEqual(decideIndexMode(same), { mode: "incremental", fullReason: null });
     assert.deepEqual(decideIndexMode({
       ...same,
-      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"], formatFingerprint: indexFormatFingerprint({ ocr: true }) },
+      activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING, formatFingerprint: indexFormatFingerprint({ ocr: true }) },
       ocr: true,
-      ocrLanguages: ["eng"],
+      ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
       formatFingerprint: indexFormatFingerprint({ ocr: true }),
     }), { mode: "incremental", fullReason: null });
     // A changed chunk shaping setting still rebuilds everything: the OCR files are read again, but these are not.
-    assert.deepEqual(decideIndexMode({ ...same, ocr: true, ocrLanguages: ["eng"], chunkSize: 300 }), {
+    assert.deepEqual(decideIndexMode({ ...same, ocr: true, ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING, chunkSize: 300 }), {
       mode: "full", fullReason: "chunk_settings_changed",
     });
     // An upgraded loader or splitter, or a snapshot without a fingerprint, is still a full rebuild.
@@ -144,14 +145,14 @@ describe("decideIndexMode", () => {
       ...same,
       activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng"] },
       ocr: true,
-      ocrLanguages: ["ENG"],
+      ocrLanguages: ["ENG"], jsonMapping: DEFAULT_JSON_MAPPING,
     }).mode, "incremental");
     // Languages stored while OCR is off do not shape chunks and therefore do not force a rebuild.
     assert.equal(decideIndexMode({
       ...same,
       activeSnapshot: { ...snapshot, ocr: false, ocrLanguages: ["tur"] },
       ocr: false,
-      ocrLanguages: ["eng"],
+      ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
     }).mode, "incremental");
   });
 
@@ -162,7 +163,7 @@ describe("decideIndexMode", () => {
       ...same,
       activeSnapshot: { ...snapshot, ocr: true, ocrLanguages: ["eng", "tur", "fra", "deu", "spa", "ita"] },
       ocr: true,
-      ocrLanguages: ["eng"],
+      ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
     }), { mode: "incremental", fullReason: null, ocrChanged: true });
     // The same, with OCR switched off since the index was built.
     assert.deepEqual(decideIndexMode({
@@ -171,6 +172,22 @@ describe("decideIndexMode", () => {
       ocr: false,
       ocrLanguages: null,
     }), { mode: "incremental", fullReason: null, ocrChanged: true });
+  });
+
+  it("stays incremental when only the JSON record mapping changed, and says so", () => {
+    // An index from before the setting existed used the default mapping, so a default build can still copy from it.
+    assert.deepEqual(decideIndexMode({ ...same, jsonMapping: DEFAULT_JSON_MAPPING }), { mode: "incremental", fullReason: null });
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, jsonMapping: DEFAULT_JSON_MAPPING },
+      jsonMapping: { textField: "body", idField: "key", metadataFields: ["category"] },
+    }), { mode: "incremental", fullReason: null, jsonMappingChanged: true });
+    // Normalization keeps a reordering or repetition of the same metadata fields from counting as a change.
+    assert.deepEqual(decideIndexMode({
+      ...same,
+      activeSnapshot: { ...snapshot, jsonMapping: { textField: "body", idField: "key", metadataFields: ["category"] } },
+      jsonMapping: { textField: "body", idField: "key", metadataFields: ["category", "category"] },
+    }), { mode: "incremental", fullReason: null });
   });
 
   it("copies from an openai-compatible index built on the same endpoint", () => {
@@ -290,7 +307,7 @@ const baseCollection = (folder: string): RagCollection => {
   tenantId: "default",
   hybridSearch: false, keywordWeight: null,
   neighbourPassages: false, neighbourWindow: null,
-  ocr: false, ocrLanguages: ["eng"],
+  ocr: false, ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
   displayName: "Incremental",
   status: "ready",
   sourceFolder: null,
@@ -477,6 +494,7 @@ describe("incremental re-index", () => {
       embeddingEndpoint: null,
       ocr: false,
       ocrLanguages: null,
+      jsonMapping: DEFAULT_JSON_MAPPING,
       // The database the build wrote to (the default adapter of this test's config).
       vectorStore: "chroma",
     });
@@ -962,6 +980,85 @@ describe("changing the OCR settings re-reads only the files that need OCR", () =
       second.target.records.map(({ document }) => document),
       first.target.records.map(({ document }) => document),
     );
+  });
+});
+
+describe("changing the JSON record mapping re-reads only JSON files", () => {
+  let dir: string;
+
+  before(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "rag-json-mapping-change-"));
+  });
+
+  after(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  const recordingParser = (read: string[]) => ({
+    ...inProcessParser,
+    loadFile: (file: Parameters<typeof inProcessParser.loadFile>[0], options?: { signal?: AbortSignal }) => {
+      read.push(path.basename(file.filePath));
+      return inProcessParser.loadFile(file, options);
+    },
+  }) as typeof inProcessParser;
+
+  it("reads the JSON file again, copies the text file, and the results are those of a full re-index", async () => {
+    const source = path.join(dir, "text-and-json");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "notes.txt"), paragraph("notes", 6));
+    await fs.writeFile(path.join(source, "records.json"), JSON.stringify([
+      {
+        id: "default-1",
+        key: "mapped-1",
+        text: "default field text about the relay fuse",
+        body: "mapped field text about the relay fuse",
+        category: "hardware",
+      },
+    ]));
+    const collection = baseCollection(source);
+
+    const readFirst: string[] = [];
+    const first = await runBuild({ collection, version: "v1", parser: recordingParser(readFirst) });
+    assert.deepEqual(readFirst.sort(), ["notes.txt", "records.json"], "the first index reads everything");
+    assert.ok(first.target.records.some((record) => record.document.includes("default field text")));
+    assert.ok(!first.target.records.some((record) => record.document.includes("mapped field text")));
+
+    const mappedCollection = {
+      ...collection,
+      jsonMapping: { textField: "body", idField: "key", metadataFields: ["category"] },
+    };
+    const readSecond: string[] = [];
+    const events: CreateIndexJobEventInput[] = [];
+    const second = await runBuild({
+      collection: indexedCollection(mappedCollection, "v1"),
+      version: "v2",
+      active: memoryStore(first.target.records),
+      parser: recordingParser(readSecond),
+      onEvent: (event) => events.push(event),
+    });
+
+    assert.equal(second.result.mode, "incremental");
+    assert.equal(second.result.fullReason, null);
+    assert.deepEqual(readSecond, ["records.json"], "only the JSON file was read again");
+    assert.equal(second.result.reusedFileCount, 1);
+    const noteChunks = first.target.records.filter((record) => String(record.metadata.sourcePath).endsWith("notes.txt")).length;
+    assert.equal(second.result.reusedChunkCount, noteChunks);
+    assert.ok(second.embedded.length > 0);
+    assert.ok(second.embedded.every((text) => text.includes("mapped field text")), "only the re-read JSON chunks were embedded");
+    assert.ok(!second.target.records.some((record) => record.document.includes("default field text")));
+    assert.ok(second.target.records.some((record) => record.document.includes("mapped field text")));
+    const mode = events.find((event) => event.code === "INDEX_MODE_SELECTED")!;
+    assert.equal(mode.details?.jsonMappingChanged, true);
+    assert.match(mode.message ?? "", /JSON record mapping changed/);
+
+    const full = await runBuild({
+      collection: indexedCollection(mappedCollection, "v1"),
+      version: "v2",
+      active: memoryStore([]),
+      mode: "full",
+      parser: recordingParser([]),
+    });
+    assert.deepEqual(second.target.records, full.target.records);
   });
 });
 

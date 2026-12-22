@@ -2,6 +2,7 @@ import type { DistanceMetric } from "../config.js";
 import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
+import type { JsonMapping } from "../ingestion/jsonMapping.js";
 import type { LocalModelStore } from "../localModels/types.js";
 import type { AuditChannel } from "../observability/auditChannels.js";
 import type { OperationalLogEvent, OperationalLogStatus } from "../observability/logger.js";
@@ -88,11 +89,16 @@ export type CollectionIndexSnapshot = {
   embeddingEndpoint?: string | null;
   /**
    * Whether scanned PDF pages and image files were OCR'd, and the languages used when it was on (null when off).
-   * Absent in older snapshots = OCR off. Changing either one needs a full rebuild: unchanged files cannot be copied,
-   * because their scanned pages were never read (or were read in another language).
+   * Absent in older snapshots = OCR off. When either one changes, files whose text OCR can change are read again;
+   * unchanged files OCR cannot touch are still copied.
    */
   ocr?: boolean;
   ocrLanguages?: string[] | null;
+  /**
+   * JSON/JSON Lines record mapping the index was built with. Absent in older snapshots = the default mapping.
+   * When it changes, JSON files are read again; unchanged files of every other format are still copied.
+   */
+  jsonMapping?: JsonMapping;
   /** Source folder the index was built from (null = uploaded documents). Absent in older snapshots = null. */
   sourceFolder?: string | null;
   /**
@@ -186,6 +192,8 @@ export type RagCollection = {
    */
   ocr: boolean;
   ocrLanguages: string[];
+  /** JSON/JSON Lines record mapping at indexing time (normalized; the default fills omitted parts). */
+  jsonMapping: JsonMapping;
   /** Embedding the active index was built with; queries must use it. */
   activeEmbeddingProvider?: EmbeddingProvider;
   activeEmbeddingModel?: string;
@@ -407,6 +415,8 @@ export type CreateCollectionInput = {
   ocr?: boolean;
   /** OCR languages; absent or null = the default list. The server normalizes them. */
   ocrLanguages?: string[] | null;
+  /** JSON/JSON Lines record mapping; absent or null = the default mapping. The server normalizes it. */
+  jsonMapping?: JsonMapping | null;
 };
 
 export type UpdateCollectionPatch = {
@@ -439,6 +449,7 @@ export type UpdateCollectionPatch = {
   ocr?: RagCollection["ocr"];
   /** null: back to the default OCR languages. */
   ocrLanguages?: RagCollection["ocrLanguages"] | null;
+  jsonMapping?: RagCollection["jsonMapping"] | null;
   activeEmbeddingProvider?: RagCollection["activeEmbeddingProvider"] | null;
   activeEmbeddingModel?: RagCollection["activeEmbeddingModel"] | null;
   activeEmbeddingServiceId?: RagCollection["activeEmbeddingServiceId"] | null;
@@ -487,6 +498,8 @@ export type IndexBuildSettings = {
   ocr: boolean;
   /** The normalized languages OCR used; null when OCR was off. */
   ocrLanguages: string[] | null;
+  /** The normalized JSON/JSON Lines record mapping the build used. */
+  jsonMapping: JsonMapping;
 };
 
 export type PhysicalCollectionRecord = {

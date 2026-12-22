@@ -52,7 +52,8 @@ Example response:
     "hybridSearch": true,
     "neighbourPassages": true,
     "ocr": false,
-    "ocrLanguages": ["eng"]
+    "ocrLanguages": ["eng"],
+    "jsonMapping": { "textField": "text", "idField": "id", "metadataFields": null }
   },
   "modelDefaults": {
     "embeddingProvider": "builtin",
@@ -63,7 +64,7 @@ Example response:
 
 Notes:
 
-- `collectionDefaults` are the Settings values of the group *New collections* ([server settings](#server-settings)); a change applies to the next collection you create and never to existing ones.
+- `collectionDefaults` are the Settings values of the group *New collections* ([server settings](#server-settings)); a change applies to the next collection you create and never to existing ones. `jsonMapping` is the fixed default JSON record mapping (there is no server-wide setting for it); a collection can choose its own.
 - `modelDefaults` is the embedding a **new** collection gets when it names none: the built-in model. Services for `openai-compatible` collections come from the [embedding services endpoints](#embedding-services). Every existing collection keeps its own stored provider and model.
 - There is no chat block: the chat LLM is not a collection setting. Which one answers `/query` for a tenant is read with [`GET /v1/admin/chat-settings`](#chat-services-and-the-chat-choice).
 - This endpoint is intended for create-form visibility only; all settings are at [`GET /v1/admin/settings`](#server-settings).
@@ -85,13 +86,15 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "checkForUpdates": true
   },
   "uploads": {
-    "extensions": [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx"],
+    "extensions": [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".pptx", ".html", ".htm", ".epub", ".csv", ".xlsx", ".json", ".jsonl"],
     "formats": [
       { "extension": ".pdf", "label": "PDF document", "locations": ["pageNumber", "pageEnd"] },
       { "extension": ".png", "label": "PNG image", "locations": [] },
       { "extension": ".pptx", "label": "PowerPoint presentation", "locations": ["slideNumber", "section"] },
       { "extension": ".epub", "label": "EPUB e-book", "locations": ["section"] },
-      { "extension": ".xlsx", "label": "Excel workbook", "locations": ["sheet", "rowStart", "rowEnd"] }
+      { "extension": ".xlsx", "label": "Excel workbook", "locations": ["sheet", "rowStart", "rowEnd"] },
+      { "extension": ".json", "label": "JSON records", "locations": ["recordId"] },
+      { "extension": ".jsonl", "label": "JSON Lines records", "locations": ["recordId"] }
     ],
     "maxFileSizeBytes": 52428800,
     "maxFilesPerRequest": 20
@@ -123,6 +126,11 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "maxLanguages": 5,
     "languages": ["eng", "tur", "..."]
   },
+  "jsonMapping": {
+    "defaultMapping": { "textField": "text", "idField": "id", "metadataFields": null },
+    "maxFieldPathLength": 128,
+    "maxMetadataFields": 32
+  },
   "sourceFolders": { "configured": true },
   "builtinThreads": 6
 }
@@ -130,12 +138,13 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
 
 - `release` says where the releases live: `notesUrl` (the running version's notes, which the panel links from the version), `releasesUrl`, `composeUrl` (the `docker-compose.yml` of the latest release, for the update commands), `docsUrl` (the repository at the running version's tag, with a trailing slash: append a path such as `docs/configuration.md`, so the panel's Help links show the documentation of the version that runs) and `latestReleaseApi`. `checkForUpdates` follows the Settings value *Check for new versions* live. While it is true, the panel asks `latestReleaseApi` from the admin's browser (admins only, once per page load) and shows "vX.Y.Z available" when the release is newer; the server itself never contacts GitHub.
 - `uploads.maxFileSizeBytes` follows the Settings value *Largest file* live (a saved change shows at once).
-- `uploads.formats` has one entry per extension in `uploads.extensions` (the example shows three): a label to show and `locations`, the source fields passages of that format carry (see [where a passage is in its file](user_api_endpoints.md#post-v1ragcollectionscollectionidretrieve)).
+- `uploads.formats` has one entry per extension in `uploads.extensions` (the example is shortened): a label to show and `locations`, the source fields passages of that format carry (see [where a passage is in its file](user_api_endpoints.md#post-v1ragcollectionscollectionidretrieve)).
 - `generation.note` states the limit of answer generation, for clients to show: the LLM runs outside RAGStation.
 - `reranking` gives the limits of `rerankCandidates`. The rerankers a collection can choose are in [`GET /v1/admin/models`](#get-v1adminmodels) (`rerankModels`), because they change while a client is open. See [Reranking](#reranking).
 - `hybridSearch` gives the limits of `keywordWeight`, for forms. See [Hybrid search](#hybrid-search).
 - `neighbourPassages` gives the limits of `neighbourWindow`, for forms. See [Neighbouring passages](#neighbouring-passages).
 - `ocr` gives the default languages, the maximum count and every supported tesseract.js-data language code, for the OCR fields of a collection. See [OCR](#ocr).
+- `jsonMapping` gives the default record mapping and the bounds of its field paths and metadata list, for the JSON record fields of a collection. See [JSON and JSON Lines records](#json-and-json-lines-records).
 - `sourceFolders.configured` is `true` when the machine setting `RAG_SOURCE_FOLDERS_DIR` is set (see [configuration](./configuration.md)): collections can then read a [server folder](#server-folders). A create form hides the folder choice when it is `false`.
 - `builtinThreads` is the built-in model's CPU threads (the effective number; a machine setting, `RAG_EMBEDDING_BUILTIN_THREADS`, see [configuration](./configuration.md)). The server-wide limits (queue wait, index jobs at once, requests per minute, ...) and the public API settings are in [`GET /v1/admin/settings`](#server-settings), not here.
 - `servicePresets` are starting points for `POST /v1/admin/embedding-services` and `POST /v1/admin/chat-services` (`kinds` says which fit). Their URLs assume the backend runs in Docker and the service on the same computer; outside Docker use `localhost`.
@@ -414,6 +423,7 @@ Optional:
 - `hybridSearch`, `keywordWeight` (see [Hybrid search](#hybrid-search))
 - `neighbourPassages`, `neighbourWindow` (see [Neighbouring passages](#neighbouring-passages))
 - `ocr`, `ocrLanguages` (see [OCR](#ocr))
+- `jsonMapping` (see [JSON and JSON Lines records](#json-and-json-lines-records))
 - `embeddingProvider`: `builtin` or `openai-compatible`
 - `embeddingServiceId`: `openai-compatible` only; the id of one of the tenant's embedding services
 - `embeddingModel`
@@ -441,6 +451,7 @@ All fields above are optional on update. Limits are the same as on create (`retr
 Special cases:
 
 - `description: null` clears the description.
+- `jsonMapping: null` resets the JSON record mapping to the default. An object replaces the whole mapping: its omitted parts take the defaults, it is not merged with the stored one.
 - `sourceFolder` (a string, never `null`) changes the folder of a collection that already reads a server folder; see [Server folders](#server-folders). A collection that reads uploads cannot start reading a folder (`400 COLLECTION_SOURCE_FIXED`), and a folder collection cannot go back to uploads.
 - Which changes apply at once and which need a reindex: [below](#immediate-vs-reindex-bound-fields).
 
@@ -469,6 +480,7 @@ Reindex-bound fields:
 - `embeddingServiceId`
 - `sourceFolder` (see [Server folders](#server-folders))
 - `ocr`, `ocrLanguages` (see [OCR](#ocr); `ocrLanguages` only while OCR is on)
+- `jsonMapping` (see [JSON and JSON Lines records](#json-and-json-lines-records))
 
 If any reindex-bound field changes, the backend persists the configuration but expects a reindex before the indexed snapshot fully matches the desired settings.
 
@@ -529,6 +541,22 @@ A collection can OCR scanned PDF pages and image files while indexing. A PDF is 
 - A file nothing could be read from gets **one** of the two "nothing is searchable" codes, never both. `FILE_OCR_INCOMPLETE` is the one an OCR failure gives (its message says what failed), and `FILE_HAS_NO_TEXT` is the one a file gives when OCR is not the reason: a scan read with OCR off, or a page whose OCR succeeded and found nothing. A client that counts files without text counts both codes; a file that failed OCR is counted once.
 - With OCR off, PNG and JPEG files are not read at all (only `FILE_HAS_NO_TEXT` with a hint to turn OCR on), so a server folder full of photos costs no indexing time. They still count as supported files: since 0.12.0, the release that added OCR, an image is in the folder's fingerprint, so a server that updated from an earlier release saw each folder collection holding images re-indexed once by the folder check. Since then the folder check can still re-index one on its own, and it is not one-shot: a check that skipped this re-index — because a job was queued or running, the embedding model did not answer, or the folder could not be read — looks at the collection again at the next check, and a later change to the folder starts one too. Details: [Index lifecycle and cleanup](./operations.md#index-lifecycle-and-cleanup).
 - OCR does not make every scan searchable perfectly. Use a text-layer PDF when you have one; OCR text can contain mistakes, especially in small print, tables, handwriting and noisy scans.
+
+## JSON and JSON Lines records
+
+A collection reads structured records as documents. A `.json` file is either one JSON object (one record) or an array of objects (one record per element); a `.jsonl` file is one JSON object on every non-empty line. Each record with text becomes one document, which the normal text chunker can split when it is long; every chunk keeps the record's `recordId`, so a passage can cite the exact record. `jsonMapping` is optional on create and `PATCH` and is reindex-bound:
+
+| Field | Meaning |
+| --- | --- |
+| `textField` | The field path of each record's text; default `text`. A record whose value there is not a non-empty string is skipped, and the file's job reports `FILE_RECORDS_SKIPPED`. |
+| `idField` | The field path of each record's stable id; default `id`. A non-empty string or finite number is used. `null` reads no id field. A record without an id is still cited: by its 1-based position in the JSON array, or by its 1-based line number in JSON Lines. |
+| `metadataFields` | Field paths copied into index metadata; `null` (the default) copies every primitive (string, finite number or boolean) top-level field except the text, id and `recordId` fields, and `[]` copies none. At most 32 fields. The server deduplicates and sorts the list because its order is not meaningful. |
+
+- Field paths use dots for nested object fields (`author.name`), are at most 128 characters and never traverse arrays; a key that itself contains a dot cannot be addressed. Empty segments and the object-prototype segment names `__proto__`, `prototype` and `constructor` are rejected with `400 INVALID_REQUEST_BODY`.
+- Only primitive metadata values are copied; a number must be finite. Their stored metadata keys are database-safe generated keys in RAGStation's `json_` namespace, not the paths verbatim, because the vector databases do not share one metadata-key syntax and the index's own keys must never be overwritten; the original paths stay visible in the collection's `jsonMapping`.
+- A malformed JSON file, or a malformed JSON Lines line, is not partly read: the file is skipped and the job reports it. Records that are not objects, or whose configured text field is empty or missing, are skipped with `FILE_RECORDS_SKIPPED`; valid records in the same file are still indexed.
+- The object is replaced as a whole on `PATCH`: `{ "jsonMapping": { "textField": "body" } }` means `body` for the text and the defaults `id` and all primitive top-level metadata, whatever was stored before. `jsonMapping: null` resets the whole mapping to the default. The normalized mapping is part of the admin collection DTO and of the index snapshots (the public API exposes those snapshots in `indexState`, as it does the other index-shaping settings).
+- Changing the mapping makes the collection `reindex_required`. The next re-index is **still incremental**: JSON and JSON Lines files are read again with the new mapping, while unchanged files of every other format are copied from the active index with their chunks and vectors.
 
 ## Live Read Model vs Desired Model
 
@@ -622,6 +650,7 @@ Example response:
     "chunkOverlap": 12,
     "retrievalK": 11,
     "retrievalDistanceThreshold": 0.33,
+    "jsonMapping": { "textField": "text", "idField": "id", "metadataFields": null },
     "createdBy": "local-dev",
     "createdAt": "2026-06-27T20:00:00.000Z",
     "updatedAt": "2026-06-27T20:10:00.000Z",
@@ -634,14 +663,16 @@ Example response:
         "chunkSize": 1000,
         "chunkOverlap": 200,
         "embeddingProvider": "builtin",
-        "embeddingModel": "onnx-community/embeddinggemma-2-ONNX"
+        "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
+        "jsonMapping": { "textField": "text", "idField": "id", "metadataFields": null }
       },
       "desiredSnapshot": {
         "distanceMetric": "ip",
         "chunkSize": 321,
         "chunkOverlap": 12,
         "embeddingProvider": "openai-compatible",
-        "embeddingModel": "embed-patched-http"
+        "embeddingModel": "embed-patched-http",
+        "jsonMapping": { "textField": "text", "idField": "id", "metadataFields": null }
       },
       "changedFields": [
         "distanceMetric",
@@ -836,7 +867,7 @@ Notes:
 **Changes record values, never secrets.** Update rows say what changed and from what to what; lists, objects and secrets are never written as values:
 
 - `settings_update`: `details.changedSettings` (the keys) and `details.changes` (`{ key: { from, to } }`, effective values; a reset records the default; a value saved unchanged is not listed).
-- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`, `ocr`, `ocrLanguages`). `ocrLanguages` is written as one bounded comma-separated value, not as a list. `description` and `systemPrompt` are only listed as changed; no `sourceFolder` values.
+- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`, `ocr`, `ocrLanguages`). `ocrLanguages` is written as one bounded comma-separated value, not as a list. `description`, `systemPrompt` and `jsonMapping` are only listed as changed; no `sourceFolder` values.
 - `embedding_service_update` and `chat_service_update`: `changedFields` and `changes` for `displayName`, `baseUrl` (without user, password, query or fragment) and `maxParallelRequests`. The API key is only listed as `changed` or `removed`.
 - `chat_settings_update`: `changedFields` and from/to of `{ serviceId, model }`. `chat_system_prompt_update`: only that it changed.
 
@@ -965,7 +996,7 @@ Optional body (no body, or `{}`, means `"auto"`):
 ```
 
 - `"auto"` (default): **incremental re-index** when possible. Files whose bytes did not change since the active index (same path and SHA-256) are not parsed, chunked or embedded again: their chunks are copied with their stored vectors from the active index into the new index version. Changed and new files are read and embedded as usual; deleted files are left out. Blue/green is unchanged: the new version only becomes active when the job succeeds.
-- Copying is only safe when nothing that turns a file into chunks and vectors changed, so the job rebuilds everything instead, and says why in `fullReason`, when: there is no active index (`no_active_index`), its settings are unknown (`snapshot_missing`), it was built with another loader/chunker version or other versions of the packages that read and split files (`format_version_changed`, see `formatFingerprint` in the index snapshot; indexes built before incremental re-index are rebuilt fully once), the embedding provider, model or service changed, or the service now points at another URL (`embedding_changed`), `chunkSize` or `chunkOverlap` changed (`chunk_settings_changed`), `distanceMetric` changed (`distance_metric_changed`), the server now uses another vector database than the one the active index is in and does not read that one (`vector_store_changed`; during a switch with `RAG_VECTOR_STORE_PREVIOUS` the job stays incremental and copies from the previous database, see [configuration.md](./configuration.md#switching-a-server-to-another-database)), or the active index could not be read (`active_index_unreadable`) or listed fewer chunks than it holds (`active_index_incomplete`). A file is also re-read (not copied) when its stored chunks have a gap in their order. A change of the [OCR](#ocr) settings does **not** rebuild everything: the job stays incremental, reads again the files that need OCR (their `ocrNeed` in [the documents listing](#get-v1admincollectionscollectionidfiles), including every file whose OCR is not known) and copies the rest. (`ocr_changed` was the reason for that rebuild before; jobs recorded by earlier versions still carry it.) The listing of the active index reads ids and metadata only; texts and vectors are read per write slice by id. When a slice cannot be read (or a stored chunk has no vector), those chunks are embedded instead (event `CHUNK_COPY_FALLBACK`), with the text taken from the stored chunk or, if that is missing too, from the unchanged file read again.
+- Copying is only safe when nothing that turns a file into chunks and vectors changed, so the job rebuilds everything instead, and says why in `fullReason`, when: there is no active index (`no_active_index`), its settings are unknown (`snapshot_missing`), it was built with another loader/chunker version or other versions of the packages that read and split files (`format_version_changed`, see `formatFingerprint` in the index snapshot; indexes built before incremental re-index are rebuilt fully once), the embedding provider, model or service changed, or the service now points at another URL (`embedding_changed`), `chunkSize` or `chunkOverlap` changed (`chunk_settings_changed`), `distanceMetric` changed (`distance_metric_changed`), the server now uses another vector database than the one the active index is in and does not read that one (`vector_store_changed`; during a switch with `RAG_VECTOR_STORE_PREVIOUS` the job stays incremental and copies from the previous database, see [configuration.md](./configuration.md#switching-a-server-to-another-database)), or the active index could not be read (`active_index_unreadable`) or listed fewer chunks than it holds (`active_index_incomplete`). A file is also re-read (not copied) when its stored chunks have a gap in their order. A change of the [OCR](#ocr) settings does **not** rebuild everything: the job stays incremental, reads again the files that need OCR (their `ocrNeed` in [the documents listing](#get-v1admincollectionscollectionidfiles), including every file whose OCR is not known) and copies the rest. (`ocr_changed` was the reason for that rebuild before; jobs recorded by earlier versions still carry it.) A change of the [JSON record mapping](#json-and-json-lines-records) also does **not** rebuild everything: the job stays incremental, reads JSON and JSON Lines files again and copies unchanged files of every other format. The listing of the active index reads ids and metadata only; texts and vectors are read per write slice by id. When a slice cannot be read (or a stored chunk has no vector), those chunks are embedded instead (event `CHUNK_COPY_FALLBACK`), with the text taken from the stored chunk or, if that is missing too, from the unchanged file read again.
 - `"full"`: always read and embed every file (`fullReason: "requested"`).
 - The result is the same as a full re-index: the same chunk ids, texts, metadata (`chunkIndex`, `collectionVersion` and `physicalCollection` are set for the new version) and vectors, and the same file, document and chunk counts.
 - An unknown `mode` or any other field returns `400 INVALID_REQUEST_BODY`.
@@ -1515,7 +1546,7 @@ Notes:
 - A different tenant receives `404 ROUTE_NOT_FOUND`, not `403`.
 - Response includes the `targetPhysicalCollection`, which is useful for operational troubleshooting.
 - A queued or running job has `progress`, summarized by the server from its events: `step` and `stepCount` (build step, or `null` before the first one), `percent` (0-100 or `null`), `message` (the last step reported), `indexedFileCount` (files with indexable content, once the source is read) and `chunkCount` (once chunking is done). Clients show it as is; finished jobs have no `progress`. It also has `stage` (inside step 5: `"copying"`, `"embedding"` or `"writing"`, otherwise `null`), `itemsCompleted`, `itemsTotal` and `unit` (taken from the latest event that reports progress) and `updatedAt` (when that event was recorded; shows that a slow job is still alive). All of these are always present and `null` when not known.
-- Every job (here and in the list) carries how it builds (see `POST /v1/admin/collections/:collectionId/reindex`): `requestedMode` (`auto` or `full`, what was asked), `mode` (`incremental` or `full`; `null` until the build decides, right after it starts), `fullReason` (why a `full` job rebuilds everything; `null` for incremental jobs), and `reusedFileCount` / `reusedChunkCount` (files and chunks copied from the active index; `0` for full jobs, `null` until the source was read). They are set while the job runs, so a client can show "Reused N files / M chunks" before it ends. Events: `INDEX_MODE_SELECTED` (`details.mode`, `details.fullReason`) before the source is read; for incremental jobs `CHUNKING_COMPLETED` adds `details.reusedFileCount` and `details.reusedChunkCount`, step 5 reports copying with `CHUNKS_REUSED`, and `CHUNK_COPY_FALLBACK` says when copied chunks had to be embedded instead (they then do not count in `reusedChunkCount`).
+- Every job (here and in the list) carries how it builds (see `POST /v1/admin/collections/:collectionId/reindex`): `requestedMode` (`auto` or `full`, what was asked), `mode` (`incremental` or `full`; `null` until the build decides, right after it starts), `fullReason` (why a `full` job rebuilds everything; `null` for incremental jobs), and `reusedFileCount` / `reusedChunkCount` (files and chunks copied from the active index; `0` for full jobs, `null` until the source was read). They are set while the job runs, so a client can show "Reused N files / M chunks" before it ends. Events: `INDEX_MODE_SELECTED` (`details.mode`, `details.fullReason`, plus `details.ocrChanged` or `details.jsonMappingChanged` when only those file-specific settings changed) before the source is read; for incremental jobs `CHUNKING_COMPLETED` adds `details.reusedFileCount` and `details.reusedChunkCount`, step 5 reports copying with `CHUNKS_REUSED`, and `CHUNK_COPY_FALLBACK` says when copied chunks had to be embedded instead (they then do not count in `reusedChunkCount`).
 - Every job (here and in the list) has two server-computed booleans: `collectionExists` (the job's collection still exists for the tenant; `false` once it was deleted) and `isLatestForCollection` (no newer job, by `createdAt` and then `id`, exists for the same collection, whatever its status). A client offers "re-index" on a `failed` job only when both are `true`: re-indexing starts a new job from the collection's current settings (`POST /v1/admin/collections/:collectionId/reindex`); it does not repeat the old job.
 - `queuePosition` (server-computed): for a `queued` job that waits for a free slot (Settings > Load > *Index jobs at once*), its place in the queue (`1` = next to start); `null` for every other job. While it waits, its `progress.message` says how many jobs are ahead of it, for example `"Waiting for 2 other index jobs (2 run at a time)."`, and its events include `JOB_WAITING_FOR_SLOT` (a static record, message `"Waiting for a free index slot."`; the live count is only in `progress.message` and `queuePosition`). How the queue works (order, cancel, restart): [operations.md](./operations.md#concurrency-model).
 - Every job (here and in the list) has `requestedBy`: who started it, the user name of the request, `system:folder-scan` for the server's [folder check](./operations.md#index-lifecycle-and-cleanup), `system` for other automatic starts, `null` for jobs from before this field existed. The panel shows `system:folder-scan` as "Folder check" and `system` as "System".
@@ -1588,7 +1619,7 @@ Notes:
 - `details` contains stage-specific metrics such as parsed document count, chunk count, unsupported file count, and the target physical collection name.
 - **Files that need attention** get their own events during `loading_source`, at most 50 per job (`SOURCE_ANALYSIS_COMPLETED` still counts all of them):
   - `FILE_SKIPPED` (`level: "error"`, `details: { file, reason }`): the file could not be read and is not in the index; the job goes on with the other files.
-  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the job continues, but `code` says what to check: `FILE_HAS_NO_TEXT` (no readable text, for example a scanned PDF while OCR is off; nothing of it is searchable), `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong), `FILE_ENCRYPTED_PARTS` (an e-book declares some of its chapters encrypted, so they are not in the index), `FILE_OCR_INCOMPLETE` (some scanned pages or an image could not be OCR'd) or `FILE_OCR_LOW_CONFIDENCE` (the OCR text may contain mistakes).
+  - `FILE_WARNING` (`level: "warning"`, `details: { file, code, message }`): the job continues, but `code` says what to check: `FILE_HAS_NO_TEXT` (no readable text, for example a scanned PDF while OCR is off; nothing of it is searchable), `FILE_NOT_UTF8` (a text file that is not valid UTF-8; some characters may be wrong), `FILE_ENCRYPTED_PARTS` (an e-book declares some of its chapters encrypted, so they are not in the index), `FILE_OCR_INCOMPLETE` (some scanned pages or an image could not be OCR'd), `FILE_OCR_LOW_CONFIDENCE` (the OCR text may contain mistakes) or `FILE_RECORDS_SKIPPED` (some JSON/JSON Lines records were not objects or had no text in the configured field; the valid records are still indexed).
   - `level` is `info`, `warning` or `error`. `SOURCE_ANALYSIS_COMPLETED` has `details.fileWarningCount` (all warnings, also those beyond 50).
 - Response includes `Cache-Control: no-store`.
 

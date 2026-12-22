@@ -215,6 +215,33 @@ describe("document management model", () => {
     assert.deepEqual(activeLanguageChange.impact.reindexFields, ["ocrLanguages"]);
   });
 
+  it("defaults and classifies the JSON record mapping as an index-shaping setting", async () => {
+    const input = buildCreateCollectionInput({ displayName: "JSON" }, runtimeConfig);
+    assert.deepEqual(input.jsonMapping, { textField: "text", idField: "id", metadataFields: null });
+
+    const collection = await createCollection();
+    const changed = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { jsonMapping: { textField: "body", idField: "key", metadataFields: ["category"] } }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(changed.impact.reindexFields, ["jsonMapping"]);
+
+    const normalizedSame = await validateCollectionDraft(
+      buildUpdateValidationDraft(collection, { jsonMapping: { textField: "text", idField: "id", metadataFields: null } }),
+      runtimeConfig,
+      registry,
+      context,
+      healthChecks,
+    );
+    assert.deepEqual(normalizedSame.impact.reindexFields, []);
+
+    const created = await validateCollectionDraft(buildCreateValidationDraft(input), runtimeConfig, undefined, undefined, healthChecks);
+    assert.ok(created.impact.reindexFields.includes("jsonMapping"), "on create it is part of the index that will be built");
+  });
+
   it("on create, the neighbouring passages fields are immediate, not reindex", async () => {
     const draft = buildCreateValidationDraft(buildCreateCollectionInput({ displayName: "Neighbours", neighbourPassages: true, neighbourWindow: 2, chunkSize: 800 }, runtimeConfig));
     const result = await validateCollectionDraft(draft, runtimeConfig, undefined, undefined, healthChecks);

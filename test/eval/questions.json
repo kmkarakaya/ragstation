@@ -729,5 +729,68 @@
       "file": "saha-notu.png",
       "contains": "güvenlik kodu LMN-7419 kullanılır"
     }
+  },
+  {
+    "id": "json-temperature-action",
+    "question": "What must the driver do when the TEMP-HIGH alert appears?",
+    "expect": {
+      "file": "fleet-alerts.json",
+      "contains": "move the affected cargo into the shaded bay",
+      "record": "alert-temperature"
+    }
+  },
+  {
+    "id": "json-battery-replacement",
+    "question": "When is a beacon battery replaced after repeated BATTERY-LOW alerts?",
+    "expect": {
+      "file": "fleet-alerts.json",
+      "contains": "at the next depot visit",
+      "record": "alert-battery"
+    }
+  },
+  {
+    "id": "scoped-shock-three-docs",
+    "question": "What happens after a SHOCK-HARD alert over 12 g?",
+    "files": [
+      "fleet-alerts.json",
+      "price-list.csv",
+      "employee-handbook.pdf"
+    ],
+    "expect": {
+      "file": "fleet-alerts.json",
+      "contains": "claims team receives photographs of the packaging within one hour",
+      "record": "alert-shock"
+    }
+  },
+  {
+    "id": "jsonl-warehouse-outage",
+    "question": "Who handles a warehouse scanning outage after thirty minutes?",
+    "expect": {
+      "file": "service-escalations.jsonl",
+      "contains": "escalated to Ines Kask after thirty minutes",
+      "record": "esc-warehouse"
+    }
+  },
+  {
+    "id": "jsonl-invoice-freeze",
+    "question": "What does the finance controller do for a duplicate invoice complaint?",
+    "expect": {
+      "file": "service-escalations.jsonl",
+      "contains": "freezes automatic reminders until the invoice pair is reviewed",
+      "record": "esc-billing"
+    }
+  },
+  {
+    "id": "scoped-api-escalation-two-docs",
+    "question": "Who opens the incident bridge when API authentication faults reach ten percent?",
+    "files": [
+      "service-escalations.jsonl",
+      "support-faq.html"
+    ],
+    "expect": {
+      "file": "service-escalations.jsonl",
+      "contains": "platform duty engineer",
+      "record": "esc-api"
+    }
   }
 ]

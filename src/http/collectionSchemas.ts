@@ -4,6 +4,7 @@ import { KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/limits.j
 import { NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
 import { EMBEDDING_PROVIDERS } from "../embeddings/models.js";
 import { isOcrLanguage, MAX_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
+import { isJsonFieldPath, JSON_METADATA_FIELDS_MAX, normalizeJsonMapping } from "../ingestion/jsonMapping.js";
 import { MAX_SYSTEM_PROMPT_CHARS } from "../systemPrompts.js";
 import {
   builtinRerankModelIds,
@@ -36,6 +37,21 @@ const ocrLanguagesSchema = z.array(
   }),
 ).min(1).max(MAX_OCR_LANGUAGES).transform((languages) => normalizeOcrLanguages(languages));
 
+/** A dot-separated object field path of a JSON record (arrays are not traversed). */
+const jsonFieldPathSchema = z.string().trim().refine(isJsonFieldPath, {
+  error: () => "JSON field paths must be non-empty dot-separated object paths of at most 128 characters.",
+});
+
+/**
+ * How JSON/JSON Lines records become documents. The object is replaced as a whole on update; its omitted parts take
+ * the defaults (text, id, every primitive top-level field as metadata). null on update resets it to the default.
+ */
+const jsonMappingSchema = z.strictObject({
+  textField: jsonFieldPathSchema.optional(),
+  idField: jsonFieldPathSchema.nullable().optional(),
+  metadataFields: z.array(jsonFieldPathSchema).max(JSON_METADATA_FIELDS_MAX).nullable().optional(),
+}).transform((mapping) => normalizeJsonMapping(mapping));
+
 export const collectionCreateSchema = z.strictObject({
   displayName: z.string().trim().min(1),
   description: z.string().optional(),
@@ -60,6 +76,7 @@ export const collectionCreateSchema = z.strictObject({
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
   ocr: z.boolean().optional(),
   ocrLanguages: ocrLanguagesSchema.nullable().optional(),
+  jsonMapping: jsonMappingSchema.nullable().optional(),
 });
 
 export const collectionUpdateSchema = z.strictObject({
@@ -86,4 +103,5 @@ export const collectionUpdateSchema = z.strictObject({
   neighbourWindow: neighbourWindowSchema.nullable().optional(),
   ocr: z.boolean().optional(),
   ocrLanguages: ocrLanguagesSchema.nullable().optional(),
+  jsonMapping: jsonMappingSchema.nullable().optional(),
 });
