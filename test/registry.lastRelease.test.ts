@@ -29,6 +29,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string]> = [
   ["collections", "neighbour_window"],
   ["collections", "ocr"],
   ["collections", "ocr_languages"],
+  ["collections", "json_mapping"],
   ["operational_logs", "access_key_id"],
   ["operational_logs", "client_ip"],
   ["physical_collections", "vector_store"],
