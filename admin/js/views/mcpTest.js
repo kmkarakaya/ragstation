@@ -402,8 +402,10 @@ function renderDocuments() {
         if (!drawn) return;
         drawn.checkbox.checked = row.checked;
         drawn.checkbox.disabled = row.disabled;
+        // A document over the limit says so where it is: its whole row is greyed, not only its box.
         drawn.row.classList.toggle("cursor-pointer", !row.disabled);
         drawn.row.classList.toggle("cursor-not-allowed", row.disabled);
+        drawn.row.classList.toggle("opacity-60", row.disabled);
     });
     view.clear.disabled = !state.clearable;
     view.list.classList.toggle("hidden", state.rows.length === 0);

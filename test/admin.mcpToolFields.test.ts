@@ -532,6 +532,8 @@ describe("the documents field of the search tool", () => {
     toggleDocument("notes.md", true);
     assert.deepEqual(checkedDocuments(), ["handbook.pdf", "notes.md"]);
     assert.deepEqual(disabledDocuments(), ["reports/q1.md"], "the one that does not fit cannot be checked at all");
+    assert.equal(documentRows()[2].row.classList.contains("opacity-60"), true, "its whole row is greyed, not only its box");
+    assert.equal(documentRows()[0].row.classList.contains("opacity-60"), false, "a document that can be checked is not");
     assert.match(notesOf("files"), /At most 2 of them \(Files per search\)\. Un-check one to choose another\./);
 
     toggleDocument("handbook.pdf", false);
