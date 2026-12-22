@@ -232,6 +232,63 @@ describe("a retrieval limited to given documents", () => {
     await store.deleteCollection({ name });
   });
 
+  it("searches a folder's documents where the index stores them, and answers the error only when it holds none", async () => {
+    // A folder entry is expanded into the documents under it before the search, so from here on it is an ordinary
+    // named-document search: the documents the index holds under another root come back, and only a folder whose
+    // documents the index holds under no path at all is the re-index answer.
+    const fromFolder = {
+      files: ["hr/"],
+      folder: "/srv/rag/data/collections/c1",
+      listed: ["contract.pdf", "hr/izin raporu.pdf"],
+      documents: [
+        { name: "hr/izin raporu.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/izin raporu.pdf" },
+      ],
+    };
+    const store = createMemoryVectorStoreAdapter();
+    const collectionName = "rag_default_c1";
+    await store.createCollection({ name: collectionName, distanceMetric: "cosine" });
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+    await store.vectorStore(collectionName, embeddings as never).addVectors([[0.1, 0.2, 0.3]], [new Document({
+      id: "folder:0",
+      pageContent: "the leave policy of the folder",
+      metadata: { documentId: "folder-0", chunkIndex: 0, sourcePath: "/app/data/collections/c1/hr/izin raporu.pdf" },
+    })], { ids: ["folder:0"] });
+
+    const found = await retrieveSources("how many leave days?", {
+      collectionName,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter: store,
+      sourceFiles: fromFolder,
+    });
+    assert.deepEqual(found.sources.map((source) => source.documentId), ["folder-0"],
+      "the folder's document, found under the path the index stores");
+    await store.deleteCollection({ name: collectionName });
+
+    // The same folder, an index that stores the document under another root but gives no chunk for it: the 409,
+    // naming the document the folder stands for and not the folder entry itself.
+    const empty = fakeVectorStoreAdapter({
+      count: 1,
+      search: [],
+      storedSourcePaths: ["/app/data/collections/c1/hr/izin raporu.pdf", "/app/data/collections/c1/contract.pdf"],
+    });
+    await assert.rejects(
+      () => retrieveSources("how many leave days?", {
+        collectionName,
+        ...EMBEDDING,
+        runtimeConfig: config,
+        vectorStoreAdapter: empty,
+        sourceFiles: fromFolder,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RagQueryError);
+        assert.equal(error.code, "SEARCH_FILES_ROOT_MISMATCH");
+        assert.deepEqual(error.details, { documents: 1, files: ["hr/izin raporu.pdf"] });
+        return true;
+      },
+    );
+  });
+
   it("answers the search as before when the chunks are under this server's root", async () => {
     // Valid names, chunks stored under the current root, and none of them within the threshold: nothing to say.
     const vectorStoreAdapter = fakeVectorStoreAdapter({
