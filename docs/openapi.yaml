@@ -3285,7 +3285,9 @@ components:
               type: array
               items:
                 type: string
-              description: Languages a collection gets when ocrLanguages is omitted or null (for example ["eng"]).
+              description: >-
+                Languages a NEW collection gets when ocrLanguages is omitted or null (["eng", "tur"]). An existing
+                collection keeps the list it stores; the default never reaches one.
             maxLanguages:
               type: integer
             languages:
