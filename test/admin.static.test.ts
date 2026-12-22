@@ -157,14 +157,24 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Add one under Embedding services in the left menu"));
   });
 
-  it("offers access keys and the server's generated code in an API tab", async () => {
+  it("offers the collection's access keys in their own tab and the server's generated code in another", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const view = await readAdminFile("js/views/useInApp.js");
 
+    // Two tabs of their own: the keys (where one is made and deleted) and the code that carries one.
+    assert.ok(html.includes('data-tab="keys"'));
+    assert.ok(html.includes('id="tab-keys" role="tabpanel"'));
     assert.ok(html.includes('data-tab="use"'));
     assert.ok(html.includes('id="tab-use" role="tabpanel"'));
-    assert.ok(js.includes('use: "use-in-your-app"'), "the tab has its own route");
-    assert.ok(js.includes("elements.playgroundTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
+    assert.ok(js.includes('keys: "access-keys"'), "the keys tab has its own route");
+    assert.ok(js.includes('use: "use-in-your-app"'), "and the code tab keeps the route the API tab had");
+    assert.ok(js.includes("elements.playgroundTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
+    // One key list for both tabs and for the MCP tab's picker: the fetch of the keys is one function, called by
+    // whichever tab is opened, and the access key form's dot marks the tab the form now sits in.
+    assert.ok(view.includes("export async function loadAccessKeysTab()"), "the keys tab has its own loader");
+    assert.ok(view.includes("export async function loadCodeTab()"), "and so has the code tab");
+    assert.equal(view.match(/apiRequest\(adminCollectionAccessKeysUrl\(collectionId\)\)/g)?.length, 1, "the keys are fetched by one function");
+    assert.ok(view.includes('dot: { tab: "keys" }'), "an unsaved key form marks the Access keys tab");
     // A client of the access keys API and of the snippets API: the code comes from the server, never built here.
     assert.ok(js.includes("`${API.admin}/collections/${encodeURIComponent(id)}/access-keys`"));
     assert.ok(js.includes("`${API.admin}/access-keys/${encodeURIComponent(keyId)}`"));
@@ -187,7 +197,7 @@ describe("admin panel static contract", () => {
     assert.ok(view.includes("appSnippets(data).forEach"), "and nothing else");
   });
 
-  it("edits the system prompt in the Answer style tab and the Chat services card through the API", async () => {
+  it("edits the system prompt in the Chatbot prompt tab and the Chat services card through the API", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const tab = await readAdminFile("js/views/chatbot.js");
     const card = await readAdminFile("js/views/chatSettings.js");

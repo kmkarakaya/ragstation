@@ -781,9 +781,10 @@
                 <button type="button" role="tab" aria-controls="tab-ready" aria-selected="true" data-tab="ready" class="tab-btn active px-4 py-2 text-sm font-medium border-b-2 border-indigo-600 text-indigo-600">Status</button>
                 <button type="button" role="tab" aria-controls="tab-files" aria-selected="false" data-tab="files" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Documents</button>
                 <button type="button" role="tab" aria-controls="tab-playground" aria-selected="false" data-tab="playground" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Try it</button>
-                <button type="button" role="tab" aria-controls="tab-use" aria-selected="false" data-tab="use" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">API</button>
+                <button type="button" role="tab" aria-controls="tab-keys" aria-selected="false" data-tab="keys" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Access keys</button>
+                <button type="button" role="tab" aria-controls="tab-use" aria-selected="false" data-tab="use" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Code samples</button>
                 <button type="button" role="tab" aria-controls="tab-assistants" aria-selected="false" data-tab="assistants" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">MCP</button>
-                <button type="button" role="tab" aria-controls="tab-chatbot" aria-selected="false" data-tab="chatbot" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Answer style</button>
+                <button type="button" role="tab" aria-controls="tab-chatbot" aria-selected="false" data-tab="chatbot" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Chatbot prompt</button>
                 <button type="button" role="tab" aria-controls="tab-editor" aria-selected="false" data-tab="editor" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Settings</button>
             </div>
             <a id="tabHelp" target="_blank" rel="noopener noreferrer" class="hidden shrink-0 rounded-full px-2 text-slate-400 transition-colors hover:text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">
@@ -864,11 +865,16 @@
                 </div>
             </div>
 
-            <!-- Tab: API (access keys: /v1/admin/collections/:id/access-keys; code: .../snippets) -->
-            <div id="tab-use" role="tabpanel" aria-label="API" class="tab-content hidden space-y-8">
-                <p class="text-sm text-slate-600">Let an app or a website ask this collection through the RAG API: create an access key, then copy the code below.</p>
+            <!-- Tab: Access keys (/v1/admin/collections/:id/access-keys). The code that carries a key is in the
+                 Code samples tab, and the MCP tab's picker: both read the one list this tab keeps in state, so a key
+                 created or deleted here is in both pickers the next time those tabs load. -->
+            <div id="tab-keys" role="tabpanel" aria-label="Access keys" class="tab-content hidden space-y-8">
+                <p class="text-sm text-slate-600">One access key per app, website or AI assistant that asks this collection through the RAG API: it reads one collection, from the websites you allow and up to its own requests-per-minute limit.</p>
+                <!-- Only an admin manages keys (the capability comes from the session), so the one who cannot is told
+                     here instead of being shown an empty tab. -->
+                <p id="useKeysForbidden" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Only an admin can see or create an access key. Ask an admin for a key for this collection.</p>
 
-                <!-- Every sentence about keys and code comes from the API (notes and warnings), written from the actual state. -->
+                <!-- Every sentence about a key comes from the API (notes and warnings), written from the actual state. -->
                 <section id="useKeysSection" class="hidden space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Access keys</h4>
                     <ul id="useKeysWarnings" class="hidden space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-6 text-xs text-amber-800 list-disc"></ul>
@@ -895,6 +901,12 @@
                         </div>
                     </form>
                 </section>
+            </div>
+
+            <!-- Tab: Code samples (the code the server generates for an app or a website, .../snippets, with the
+                 access key it carries picked here). The keys themselves are managed in the Access keys tab. -->
+            <div id="tab-use" role="tabpanel" aria-label="Code samples" class="tab-content hidden space-y-8">
+                <p class="text-sm text-slate-600">Let an app or a website ask this collection through the RAG API: pick the access key the code carries, then copy it.</p>
 
                 <section class="space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Code</h4>
@@ -943,7 +955,7 @@
                      copy). The wording depends on whether this user may create a key (useInApp.js, renderNoKeyState). -->
                 <div id="useMcpNoKeyNote" class="hidden space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
                     <p id="useMcpNoKeyText"></p>
-                    <a href="#" id="linkUseMcpCreateKey" class="hidden font-bold underline">Create an access key in the API tab</a>
+                    <a href="#" id="linkUseMcpCreateKey" class="hidden font-bold underline">Create an access key in the Access keys tab</a>
                 </div>
 
                 <!-- MCP setup: the server's two agent-neutral samples (connection details, setup prompt). Their titles,
@@ -1002,8 +1014,8 @@
                 </section>
             </div>
 
-            <!-- Tab: Answer style (the collection's system prompt: PATCH /v1/admin/collections/:id { systemPrompt }) -->
-            <div id="tab-chatbot" role="tabpanel" aria-label="Answer style" class="tab-content hidden space-y-4">
+            <!-- Tab: Chatbot prompt (the collection's system prompt: PATCH /v1/admin/collections/:id { systemPrompt }) -->
+            <div id="tab-chatbot" role="tabpanel" aria-label="Chatbot prompt" class="tab-content hidden space-y-4">
                 <p class="text-sm text-slate-600">Edit Role and Answer style for the character, Additional instructions for your own rules. Changing Grounding rules can lead to made-up answers.</p>
                 <p id="cbNoLlm" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Answers are off: no chat LLM is chosen, so Query returns no written answers and this prompt has no effect yet. Choose a chat service and model in <a href="#" id="linkChatbotChatServices" class="font-semibold underline">Chat services</a> first.</p>
                 <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">

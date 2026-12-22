@@ -20,7 +20,7 @@ const FIELD_CLASS = "w-full p-2 border border-slate-200 rounded-lg text-sm";
 
 // `connected` is what the two steps hang on: the call block is on the screen only while it is true. The key it
 // connects with is not kept here: the MCP tab's one picker (useMcpKey) holds it in `state.useInApp.mcpKeyId`,
-// like the code picker holds the API tab's.
+// like the code picker holds the Code samples tab's.
 // `values` holds what each field holds, by argument name, for every tool seen in this connection: a field the
 // chosen tool does not take is simply not drawn, and its value is not sent, so choosing another tool and coming
 // back finds what was typed still there.

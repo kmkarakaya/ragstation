@@ -15,7 +15,7 @@ import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
-import { loadAssistantsTab, loadUseInAppTab, resetAccessKeyForm } from "./useInApp.js";
+import { loadAccessKeysTab, loadAssistantsTab, loadCodeTab, resetAccessKeyForm } from "./useInApp.js";
 
 export const VALIDATION_DEPENDENCY_BLOCKERS = new Set([
     "VECTOR_STORE_UNREACHABLE",
@@ -441,7 +441,8 @@ export function activateTab(tabName) {
     if (tabName === "ready" && state.selectedCollection) updateReadinessTab();
     if (tabName === "files" && state.selectedCollection) loadCollectionFiles();
     if (tabName === "playground") updatePlaygroundCapabilityState();
-    if (tabName === "use" && state.selectedCollection) loadUseInAppTab();
+    if (tabName === "keys" && state.selectedCollection) loadAccessKeysTab();
+    if (tabName === "use" && state.selectedCollection) loadCodeTab();
     if (tabName === "assistants" && state.selectedCollection) loadAssistantsTab();
     if (tabName === "chatbot" && state.selectedCollection) loadChatbotTab();
 }
@@ -467,7 +468,7 @@ export function switchTab(tabName) {
 }
 
 export function setCollectionTabsEnabled(enabled) {
-    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn].forEach((button) => {
+    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn].forEach((button) => {
         if (!button) return;
         button.classList.toggle("hidden", !enabled);
         button.disabled = !enabled;

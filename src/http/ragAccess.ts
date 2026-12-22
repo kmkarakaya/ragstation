@@ -75,7 +75,7 @@ function allowOrigin(res: Response, origin: string): void {
 const MCP_PATH = /^\/mcp\/?$/;
 
 export const MCP_ACCESS_KEY_REQUIRED_MESSAGE = "The MCP server needs a collection access key: send it as \"Authorization: Bearer rsk_...\". "
-  + "Admins create keys in the admin panel (the collection's API page).";
+  + "Admins create keys in the admin panel (the collection's Access keys tab).";
 
 export function createRagAccessMiddleware(deps: {
   registry?: CollectionRegistry;

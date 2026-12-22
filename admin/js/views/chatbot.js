@@ -10,7 +10,7 @@ import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { activateTab, requestCloseInspector } from "./inspector.js";
 import { isPromptDirty, loadDefaultPrompt, promptText, setPromptBadge, syncPromptMeta } from "./promptEditor.js";
 
-// ---- "Answer style" tab: the collection's own system prompt for Query answers (a client of PATCH /v1/admin/collections/:id).
+// ---- "Chatbot prompt" tab: the collection's own system prompt for Query answers (a client of PATCH /v1/admin/collections/:id).
 // The text shown is the collection's effectiveSystemPrompt (its own, else the tenant default, else the built-in one);
 // the API says which (systemPromptSource). Nothing here decides what a prompt may contain. ----
 

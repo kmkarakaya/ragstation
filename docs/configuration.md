@@ -3,7 +3,7 @@
 One server serves one organisation: the admin is the server's owner. Settings live in two places, with one rule: **`.env` is the machine; the admin panel is everything else.**
 
 1. **`.env`** (or the process environment): the machine the server runs on (port, vector database and its address, folders, CPU threads). Set once at install, read at start; a change needs a restart. Every variable is optional.
-2. **The admin panel** (**Settings**, **Users**, **Embedding services**, **Chat services**, **API**): everything else. It is stored in the registry (`data/registry.sqlite`) and applies at once, without a restart.
+2. **The admin panel** (**Settings**, **Users**, **Embedding services**, **Chat services**, a collection's **Access keys**): everything else. It is stored in the registry (`data/registry.sqlite`) and applies at once, without a restart.
 
 There is no config file. Every setting has a default, so a fresh server runs without any setup; the first start only asks you to create the first admin (see [admin_auth.md](./admin_auth.md)).
 
@@ -110,7 +110,7 @@ Other things managed in the panel, each with its own API:
 
 - **Users** and the sign-in: [admin_auth.md](./admin_auth.md).
 - **Embedding services** and **Chat services**: the connections to an embedding or chat API (Ollama, OpenAI, ...), with their API keys. Added at runtime, stored per tenant, no restart. The built-in model needs no service. Which service and model answer `/query` is chosen under **Chat services**.
-- **API**: access keys and code samples for a collection.
+- **Access keys**: the collection's access keys, and the code samples that carry one (**Code samples**).
 - **MCP**: the same collection's setup for an AI assistant over the [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp) — the one access key the tab works with, the connection details, the setup prompt and a test of the server. What a key did over MCP is in the **Audit log** view.
 
 API keys of services are stored in the registry, never returned by the API and redacted from errors.
@@ -129,7 +129,7 @@ No embedding or chat service comes from `.env` any more. Add them in the admin p
 
 See the README, Level 4 and Level 5.
 
-Access keys for apps and websites are created per collection (admin panel: **API**); see [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
+Access keys for apps and websites are created per collection (admin panel: **Access keys**); see [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
 ## Settings that moved or were removed
 

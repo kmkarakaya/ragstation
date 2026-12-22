@@ -103,15 +103,15 @@ describe("admin panel MCP test", () => {
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
-  it("gives the MCP content a tab of its own, after the API tab, and shows nothing MCP in that tab", async () => {
+  it("gives the MCP content a tab of its own, after the code tab, and shows nothing MCP in the key and code tabs", async () => {
     const html = await readAdminFile("index.html");
     const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(tabs, ["ready", "files", "playground", "use", "assistants", "chatbot", "editor"],
-      "the MCP tab sits between the API tab and Answer style");
+    assert.deepEqual(tabs, ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"],
+      "the MCP tab sits between the Code samples tab and the Chatbot prompt tab");
     assert.ok(html.includes('id="tab-assistants" role="tabpanel"'));
     // Every MCP item is in the new tab and in no other place of the page: once, not twice.
-    const use = tabOf(html, "use", "assistants");
-    assert.ok(!/id="[^"]*mcp/i.test(use), "the API tab holds no MCP element of its own");
+    const keysAndCode = tabOf(html, "keys", "assistants");
+    assert.ok(!/id="[^"]*mcp/i.test(keysAndCode), "the Access keys and Code samples tabs hold no MCP element of their own");
     const assistants = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpKeySection", "useMcpNoKeyNote", "useMcpConnectionSection", "useMcpPromptSection", "useMcpSection"]) {
       assert.equal(assistants.split(`id="${id}"`).length - 1, 1, `${id} appears once in the MCP tab`);
@@ -131,7 +131,7 @@ describe("admin panel MCP test", () => {
     const at = (needle: string) => tab.indexOf(needle);
     assert.ok(at('id="useMcpKeySection"') < at('id="useMcpNoKeyNote"') && at('id="useMcpNoKeyNote"') < at('id="useMcpConnectionSection"'),
       "the note stands where the picker and the setup are");
-    assert.match(tab, /id="linkUseMcpCreateKey"[^>]*>Create an access key in the API tab<\/a>/, "the link names the tab a key is created in");
+    assert.match(tab, /id="linkUseMcpCreateKey"[^>]*>Create an access key in the Access keys tab<\/a>/, "the link names the tab a key is created in");
     // The two sentences: for one who may create a key, and for one who may not (they cannot, so no link is offered).
     assert.ok(useInApp.includes("This collection has no access key, and an AI assistant cannot connect without one."));
     assert.ok(useInApp.includes("Only an admin can see or create one, so ask an admin for a key for this collection."));

@@ -20,7 +20,7 @@ This file documents the endpoints that third-party user-facing frontends will us
 
 ## Access Keys, Websites And CORS
 
-An app or a website uses a collection with a **collection access key**, created by an admin (admin panel: the collection's **API** tab, or `POST /v1/admin/collections/:collectionId/access-keys`). The same tab gives ready-to-use code (chat widget, JavaScript, curl, PowerShell, Python, and the setup of an AI assistant for the [MCP server](#mcp-server-post-v1ragmcp)) from `GET /v1/admin/collections/:collectionId/snippets`.
+An app or a website uses a collection with a **collection access key**, created by an admin (admin panel: the collection's **Access keys** tab, or `POST /v1/admin/collections/:collectionId/access-keys`). Ready-to-use code (chat widget, JavaScript, curl, PowerShell, Python, and the setup of an AI assistant for the [MCP server](#mcp-server-post-v1ragmcp)) comes from `GET /v1/admin/collections/:collectionId/snippets`, in the collection's **Code samples** and **MCP** tabs.
 
 Send the key as a bearer token (another `Authorization` scheme, such as a proxy's Basic auth, is not an access key and is ignored here):
 
