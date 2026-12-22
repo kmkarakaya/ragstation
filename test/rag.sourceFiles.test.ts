@@ -30,6 +30,8 @@ describe("a retrieval limited to given documents", () => {
       vectorStoreAdapter,
       sourceFiles: {
         files: ["contract.pdf", "hr/izin raporu 2026.pdf"],
+        folder: "/app/data/collections/c1",
+        listed: ["contract.pdf", "hr/izin raporu 2026.pdf"],
         documents: [
           { name: "contract.pdf", sourcePath: "/app/data/collections/c1/contract.pdf" },
           { name: "hr/izin raporu 2026.pdf", sourcePath: "/app/data/collections/c1/hr/izin raporu 2026.pdf" },
@@ -69,6 +71,8 @@ describe("a retrieval limited to given documents", () => {
       fetchKeywordChunks,
       sourceFiles: {
         files: ["a.txt", "hr/izin raporu.txt"],
+        folder: "/app/data/collections/c1",
+        listed: ["a.txt", "b.txt", "hr/izin raporu.txt"],
         documents: [
           { name: "a.txt", sourcePath: SOURCE_PATHS.a! },
           { name: "hr/izin raporu.txt", sourcePath: SOURCE_PATHS.c! },
@@ -97,6 +101,8 @@ describe("a retrieval limited to given documents", () => {
   // The three ways a search that named documents can come back with nothing.
   const named = {
     files: ["contract.pdf", "hr/izin raporu.pdf"],
+    folder: "/srv/rag/data/collections/c1",
+    listed: ["contract.pdf", "hr/izin raporu.pdf"],
     documents: [
       { name: "contract.pdf", sourcePath: "/srv/rag/data/collections/c1/contract.pdf" },
       { name: "hr/izin raporu.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/izin raporu.pdf" },
@@ -301,7 +307,7 @@ describe("a search that names a document another document shares its name with",
       ...EMBEDDING,
       runtimeConfig: config,
       vectorStoreAdapter,
-      sourceFiles: { files: ["notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
+      sourceFiles: { files: ["notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
     });
     assert.deepEqual(result.sources, [], "notes.md has no chunk in the index, so nothing is answered");
   });
@@ -316,7 +322,7 @@ describe("a search that names a document another document shares its name with",
       ...EMBEDDING,
       runtimeConfig: config,
       vectorStoreAdapter,
-      sourceFiles: { files: ["notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
+      sourceFiles: { files: ["notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
     });
     assert.deepEqual(result.sources, [], "hr/notes.md is another document of the collection, under any root");
   });
@@ -331,7 +337,7 @@ describe("a search that names a document another document shares its name with",
         ...EMBEDDING,
         runtimeConfig: config,
         vectorStoreAdapter,
-        sourceFiles: { files: ["hr/notes.md"], documents: [{ name: "hr/notes.md", sourcePath: `${folder}/hr/notes.md` }] },
+        sourceFiles: { files: ["hr/notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "hr/notes.md", sourcePath: `${folder}/hr/notes.md` }] },
       });
       assert.deepEqual(result.sources.map((source) => source.documentId), ["the-other-document"], storedPath);
     }
@@ -347,7 +353,12 @@ describe("a search that names a document another document shares its name with",
       ...EMBEDDING,
       runtimeConfig: config,
       vectorStoreAdapter,
-      sourceFiles: { files: ["notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
+      sourceFiles: {
+        files: ["notes.md"],
+        folder,
+        listed: ["notes.md", "policies/notes.md"],
+        documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }],
+      },
     });
     assert.deepEqual(result.sources, [], "policies/notes.md is another document of a folder collection");
   });

@@ -59,48 +59,79 @@ describe("suggestFileNames", () => {
 describe("filesStoredUnderAnotherRoot", () => {
   // A collection whose index was built under another root (an index copied from a Docker build, or chunks an
   // incremental re-index copied from such a build) keeps those paths, and a search of this server cannot match them.
-  const file = { name: "hr/policies/leave.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/policies/leave.pdf" };
+  const collectionFolder = "/srv/rag/data/collections/c1";
+  const file = { name: "hr/policies/leave.pdf", sourcePath: `${collectionFolder}/hr/policies/leave.pdf` };
+  /** Whether `stored` is a chunk of `document` written under another root of this collection's folder. */
+  const under = (stored: string, document: { name: string; sourcePath: string }, folder = collectionFolder) =>
+    storedUnderAnotherRoot(stored, document, folder);
 
   it("recognises a stored path of the same document under another root, on either machine's separators", () => {
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/policies/leave.pdf", file), true);
-    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/hr/policies/leave.pdf", file), true, "another root spelled the other way");
-    assert.equal(storedUnderAnotherRoot("/var/rag/data/collections/c1/hr/policies/leave.pdf", file), true);
+    assert.equal(under("/app/data/collections/c1/hr/policies/leave.pdf", file), true);
+    assert.equal(under("C:/Codes/radar-rag/data/collections/c1/hr/policies/leave.pdf", file), true, "another root spelled the other way");
+    assert.equal(under("/var/rag/data/collections/c1/hr/policies/leave.pdf", file), true);
   });
 
   it("does not call this server's own path, or another document, another root", () => {
-    assert.equal(storedUnderAnotherRoot(file.sourcePath, file), false, "the path this server builds is not another root");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/policies/contract.pdf", file), false, "another document of the same collection");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/policies/leave.pdf", file), false, "a name of a different length is not this document");
-    assert.equal(storedUnderAnotherRoot("/app/hr/policies/leave.pdf.txt", file), false);
+    assert.equal(under(file.sourcePath, file), false, "the path this server builds is not another root");
+    assert.equal(under("/app/data/collections/c1/hr/policies/contract.pdf", file), false, "another document of the same collection");
+    assert.equal(under("/app/data/collections/c1/policies/leave.pdf", file), false, "a name of a different length is not this document");
+    assert.equal(under("/app/hr/policies/leave.pdf.txt", file), false);
   });
 
   // One collection, two documents whose names end the same way. Only the document the request names stands for a
   // stored path, so no search of one is ever answered with the other's chunks.
-  const top = { name: "notes.md", sourcePath: "C:/Codes/radar-rag/data/collections/c1/notes.md" };
-  const below = { name: "hr/notes.md", sourcePath: "C:/Codes/radar-rag/data/collections/c1/hr/notes.md" };
+  const notesFolder = "C:/Codes/radar-rag/data/collections/c1";
+  const top = { name: "notes.md", sourcePath: `${notesFolder}/notes.md` };
+  const below = { name: "hr/notes.md", sourcePath: `${notesFolder}/hr/notes.md` };
 
   it("never takes another document's path for the document, under this root or under another", () => {
-    assert.equal(storedUnderAnotherRoot(below.sourcePath, top), false,
+    assert.equal(under(below.sourcePath, top, notesFolder), false,
       "the path this server builds for hr/notes.md is that document, not notes.md under another root");
-    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/hr/notes.md", top), false, "spelled the same way");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/notes.md", top), false, "hr/notes.md under another root");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/notes/notes.md", top), false, "a sub-folder is not part of the name");
-    assert.equal(storedUnderAnotherRoot(top.sourcePath, top), false, "the path this server builds for notes.md");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/notes.md", top), true, "notes.md itself under another root");
-    assert.equal(storedUnderAnotherRoot("E:/backup/data/collections/c1/hr/notes.md", below), true, "hr/notes.md itself under another root");
+    assert.equal(under(`${notesFolder}/hr/notes.md`, top, notesFolder), false, "spelled the same way");
+    assert.equal(under("/app/data/collections/c1/hr/notes.md", top, notesFolder), false, "hr/notes.md under another root");
+    assert.equal(under("/app/data/collections/c1/notes/notes.md", top, notesFolder), false, "a sub-folder is not part of the name");
+    assert.equal(under("/app/data/collections/c1/other/notes.md", top, notesFolder), false, "a folder that is not the collection's");
+    assert.equal(under(top.sourcePath, top, notesFolder), false, "the path this server builds for notes.md");
+    assert.equal(under("/app/data/collections/c1/notes.md", top, notesFolder), true, "notes.md itself under another root");
+    assert.equal(under("E:/backup/data/collections/c1/hr/notes.md", below, notesFolder), true, "hr/notes.md itself under another root");
   });
 
   it("recognises a document under another root with Turkish letters, spaces and either separator", () => {
-    const turkish = { name: "çalışan raporu 2026.md", sourcePath: "C:\\Codes\\radar-rag\\data\\collections\\c1\\çalışan raporu 2026.md" };
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/çalışan raporu 2026.md", turkish), true);
-    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/çalışan raporu 2026.md", turkish), true, "the other machine's separator");
-    assert.equal(storedUnderAnotherRoot("D:\\rag\\data\\collections\\c1\\çalışan raporu 2026.md", turkish), true, "a folder that moved");
-    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/çalışan raporu 2026.md", turkish), false, "the namesake in a sub-folder");
+    const turkishFolder = "C:\\Codes\\radar-rag\\data\\collections\\c1";
+    const turkish = { name: "çalışan raporu 2026.md", sourcePath: `${turkishFolder}\\çalışan raporu 2026.md` };
+    assert.equal(under("/app/data/collections/c1/çalışan raporu 2026.md", turkish, turkishFolder), true);
+    assert.equal(under("C:/Codes/radar-rag/data/collections/c1/çalışan raporu 2026.md", turkish, turkishFolder), true, "the other machine's separator");
+    assert.equal(under("D:\\rag\\data\\collections\\c1\\çalışan raporu 2026.md", turkish, turkishFolder), true, "a folder that moved");
+    assert.equal(under("/app/data/collections/c1/hr/çalışan raporu 2026.md", turkish, turkishFolder), false, "the namesake in a sub-folder");
+  });
+
+  it("leaves out a stored path that is another document of the collection", async () => {
+    // The folder rule alone cannot settle a sub-folder named like the collection's own folder: `…/c1/c1/notes.md`
+    // fits `notes.md` (the folder's last part is the `c1` in front of it) and `c1/notes.md` at once. The list says
+    // which documents the collection holds, so the path is left out rather than answered for the shorter name.
+    const scope = {
+      files: ["notes.md"],
+      folder: collectionFolder,
+      listed: ["notes.md", "c1/notes.md"],
+      documents: [{ name: "notes.md", sourcePath: `${collectionFolder}/notes.md` }],
+    };
+    const adapter = {
+      async distinctSourcePaths() { return ["/app/data/collections/c1/c1/notes.md"]; },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+    assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope }), [],
+      "the path is c1/notes.md's, so notes.md gets nothing");
+
+    // The same index in a collection that holds no such document: the path is notes.md's, and it is answered.
+    const alone = { ...scope, listed: ["notes.md"] };
+    const found = await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope: alone });
+    assert.deepEqual(found.map((entry) => entry.storedPaths), [["/app/data/collections/c1/c1/notes.md"]]);
   });
 
   it("answers the documents of the scope whose chunks are stored under another root, from the adapter's read", async () => {
     const scope = {
       files: ["contract.pdf", "hr/policies/leave.pdf"],
+      folder: collectionFolder,
+      listed: ["contract.pdf", "hr/policies/leave.pdf"],
       documents: [
         { name: "contract.pdf", sourcePath: "/srv/rag/data/collections/c1/contract.pdf" },
         file,
@@ -138,11 +169,13 @@ describe("filesStoredUnderAnotherRoot", () => {
     // so a read of the chunks the database gives first would never see them (the first-500-path sample did not).
     const scope = {
       files: ["leave.pdf"],
+      folder: collectionFolder,
+      listed: ["leave.pdf"],
       documents: [{ name: "leave.pdf", sourcePath: "/srv/rag/data/collections/c1/leave.pdf" }],
     };
     const other = Array.from({ length: 5_000 }, (_, index) => `/app/data/collections/c1/other-${index}.txt`);
     const adapter = {
-      async distinctSourcePaths() { return [...other, "/app/data/collections/c1/hr/leave.pdf"]; },
+      async distinctSourcePaths() { return [...other, "/app/data/collections/c1/leave.pdf"]; },
     } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
     assert.deepEqual(
       (await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope })).map((entry) => entry.document),
@@ -151,7 +184,12 @@ describe("filesStoredUnderAnotherRoot", () => {
   });
 
   it("lets a failing read of stored paths through, and stops one that will not finish", async () => {
-    const scope = { files: ["leave.pdf"], documents: [{ name: "leave.pdf", sourcePath: "/srv/rag/data/collections/c1/leave.pdf" }] };
+    const scope = {
+      files: ["leave.pdf"],
+      folder: collectionFolder,
+      listed: ["leave.pdf"],
+      documents: [{ name: "leave.pdf", sourcePath: "/srv/rag/data/collections/c1/leave.pdf" }],
+    };
     const failing = {
       async distinctSourcePaths() { throw new Error("the database went away"); },
     } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
@@ -365,6 +403,7 @@ describe("the other-root check of a folder collection", () => {
       collection: { id: "col-folder", sourceFolder: "hr" },
       files: ["notes.md"],
     });
+    assert.deepEqual(resolved.listed, ["notes.md", "policies/notes.md"], "the collection's whole list, not only the name asked for");
     assert.deepEqual(storedPathsOf(resolved), [path.join(sourceFoldersDir, "hr", "notes.md")],
       "the document is the one at the top of the collection's server folder");
 
