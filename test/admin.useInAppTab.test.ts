@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
  * and a stub DOM: the panel is a set of browser ES modules with no build step (as in admin.documentsTab.test.ts),
  * so state.js is a plain object, `elements` is filled once by a stub `document.getElementById`, and every request
  * the tab makes goes to a stub `fetch`. What is checked is what the user gets on the screen: the key list, the one
- * access key the AI assistants tab works with and the samples of that key, for each state the answers can be in.
+ * access key the MCP tab works with and the samples of that key, for each state the answers can be in.
  */
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -139,7 +139,7 @@ tab.setupUseInAppTab();
 
 const KEY = { id: "key_1", name: "Assistant", key: "rsk_1234567890abcdef", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
 const KEY_2 = { id: "key_2", name: "Notebook", key: "rsk_fedcba6543210", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
-/** The two samples the AI assistants tab draws, as the snippets API answers them. */
+/** The two samples the MCP tab draws, as the snippets API answers them. */
 const MCP_SAMPLES = {
   snippets: [
     { id: "mcp-connection", audience: "mcp", title: "MCP connection details", description: "Point an assistant at it.", code: "http://localhost:3010/v1/rag/mcp" },
@@ -228,8 +228,8 @@ async function openWith(
   return { keys: text(panel.elements.useKeysList) };
 }
 
-describe("the Use in your app and AI assistants tabs", () => {
-  it("draws the key cards in the Use in your app tab, and no MCP use of them anywhere", async () => {
+describe("the API and MCP tabs", () => {
+  it("draws the key cards in the API tab, and no MCP use of them anywhere", async () => {
     const shown = await openWith({});
     assert.match(shown.keys, /Assistant/);
     assert.doesNotMatch(shown.keys, /MCP call/);
@@ -245,7 +245,7 @@ describe("the Use in your app and AI assistants tabs", () => {
   });
 });
 
-describe("the AI assistants tab's one key picker", () => {
+describe("the MCP tab's one key picker", () => {
   /** The snippets the tab asked for last: one request per key it was asked to work with. */
   const snippetsRequest = () => requests.filter((url) => url.includes("/snippets")).at(-1) || "";
 
@@ -291,7 +291,7 @@ describe("a key created or deleted without reloading the page", () => {
   const lastSnippets = () => requests.filter((url) => url.includes("/snippets")).at(-1) || "";
 
   /**
-   * The Use in your app tab over a collection whose keys are `kept`, with the access-keys routes behaving like the
+   * The API tab over a collection whose keys are `kept`, with the access-keys routes behaving like the
    * server's: a POST adds the key it returns, a DELETE takes the one in the address away, a GET lists what is left.
    */
   async function openUseTab(kept: Array<typeof KEY>) {
@@ -335,7 +335,7 @@ describe("a key created or deleted without reloading the page", () => {
     assert.match(lastSnippets(), /accessKeyId=key_3/);
   });
 
-  it("a key created on the Use in your app tab does not move the key the AI assistants tab works with", async () => {
+  it("a key created on the API tab does not move the key the MCP tab works with", async () => {
     await openUseTab([KEY]);
     panel.elements.useKeyName.value = "Terminal";
     await tab.saveAccessKey({ preventDefault() {} });
@@ -346,7 +346,7 @@ describe("a key created or deleted without reloading the page", () => {
     assert.equal(panel.state.useInApp.keyId, KEY_3.id, "the code the tab that was on screen shows uses the new key");
   });
 
-  it("deleting the last key gives the AI assistants tab its no-key state, and nothing of the key is left", async () => {
+  it("deleting the last key gives the MCP tab its no-key state, and nothing of the key is left", async () => {
     await openUseTab([KEY_2]);
     await tab.loadAssistantsTab();
     assert.equal(panel.state.useInApp.mcpKeyId, KEY_2.id);
@@ -355,7 +355,7 @@ describe("a key created or deleted without reloading the page", () => {
     await deleteKey("Notebook");
 
     assert.equal(panel.state.useInApp.keyId, "", "the code's picker has no key left");
-    assert.equal(panel.state.useInApp.mcpKeyId, "", "and so has the AI assistants tab's");
+    assert.equal(panel.state.useInApp.mcpKeyId, "", "and so has the MCP tab's");
     assert.equal(panel.state.useInApp.mcpSnippets, null, "nothing of the deleted key's samples is left to draw");
     assert.equal(hidden("useMcpNoKeyNote"), false, "the tab is in its no-key state");
     assert.equal(hidden("useMcpConnectionSection"), true, "and no setup text of a deleted key is on the screen");
@@ -367,7 +367,7 @@ describe("a key created or deleted without reloading the page", () => {
     await tab.loadAssistantsTab();
     assert.equal(panel.elements.useMcpConnectionKeyName.textContent, "Access key: Notebook", "the newest is picked");
 
-    // Delete the key the AI assistants tab works with; the older one stays.
+    // Delete the key the MCP tab works with; the older one stays.
     await deleteKey("Notebook");
 
     assert.equal(panel.state.useInApp.mcpKeyId, KEY.id, "the rule falls back to the key that is left");

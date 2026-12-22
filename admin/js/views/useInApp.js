@@ -8,8 +8,8 @@ import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
 import { renderMcpTest, resetMcpConnection, setupMcpTest } from "./mcpTest.js";
 
-// ---- The two tabs that read the access keys and the generated code: "Use in your app" (the app and website code)
-// and "AI assistants" (everything about the collection's MCP server). Both are a client of the same two APIs: the
+// ---- The two tabs that read the access keys and the generated code: "API" (the app and website code)
+// and "MCP" (everything about the collection's MCP server). Both are a client of the same two APIs: the
 // collection's access keys and the server's generated samples (GET .../collections/:id/snippets), which say which of
 // their samples is for an app and which is for an AI assistant (`audience`), so the panel keeps no list of ids.
 
@@ -62,7 +62,7 @@ function openCollection() {
     return true;
 }
 
-/** "Use in your app": the collection's keys and the code an app or a website runs. Nothing of the AI assistants tab. */
+/** "API": the collection's keys and the code an app or a website runs. Nothing of the MCP tab. */
 export async function loadUseInAppTab() {
     if (!openCollection()) return;
     const manage = canManageKeys();
@@ -75,8 +75,8 @@ export async function loadUseInAppTab() {
 }
 
 /**
- * "AI assistants": the same keys, for the one picker at the top of the tab, then the two MCP samples of the picked
- * one. It loads nothing the Use in your app tab shows, and vice versa: switching tabs loads what that tab shows.
+ * "MCP": the same keys, for the one picker at the top of the tab, then the two MCP samples of the picked
+ * one. It loads nothing the API tab shows, and vice versa: switching tabs loads what that tab shows.
  */
 export async function loadAssistantsTab() {
     if (!openCollection()) return;
@@ -98,7 +98,7 @@ async function loadAccessKeys() {
         const picked = state.useInApp.mcpKeyId;
         state.useInApp.mcpKeyId = pickedKeyId(state.useInApp.keys, picked);
         if (picked !== state.useInApp.mcpKeyId) {
-            // The AI assistants tab works with another key now: the tools it listed were the old key's, and the
+            // The MCP tab works with another key now: the tools it listed were the old key's, and the
             // samples of a key that is gone must not stay in the state to be drawn by anything.
             resetMcpConnection();
             state.useInApp.mcpSnippets = null;
@@ -113,7 +113,7 @@ async function loadAccessKeys() {
 }
 
 /**
- * The AI assistants tab with no key to work with — a collection that has none, or a user who may not read one. The
+ * The MCP tab with no key to work with — a collection that has none, or a user who may not read one. The
  * picker is out of the way, the note says what is missing and where it comes from, and the MCP test's buttons stay
  * on the screen looking disabled (mcpTest.js) instead of offering a connection that cannot be made.
  */
@@ -131,7 +131,7 @@ function renderNoKeyState(manage) {
     }
 }
 
-/** Everything drawn from the collection's keys: their cards, the AI assistants tab's picker, samples and test. */
+/** Everything drawn from the collection's keys: their cards, the MCP tab's picker, samples and test. */
 function renderKeysAndMcp() {
     renderAccessKeys();
     renderMcpTest(canManageKeys());
@@ -307,7 +307,7 @@ async function loadSnippets() {
 }
 
 /**
- * The AI assistants tab's own answer: the two samples of the key its picker holds (no mode: they are not a search).
+ * The MCP tab's own answer: the two samples of the key its picker holds (no mode: they are not a search).
  * With no key the answer is not asked for at all: the server would fill the samples with a YOUR_ACCESS_KEY
  * placeholder, which is text the user must not copy into an assistant.
  */
@@ -332,7 +332,7 @@ async function loadMcpSnippets() {
     renderMcpSetup(canManageKeys());
 }
 
-/** The samples an app or a website runs: the AI assistant's samples belong to the AI assistants tab, not to this picker. */
+/** The samples an app or a website runs: the AI assistant's samples belong to the MCP tab, not to this picker. */
 function appSnippets(data) {
     return (data?.snippets || []).filter((snippet) => snippet.audience === "app");
 }
@@ -421,7 +421,7 @@ export function setupUseInAppTab() {
         event.preventDefault();
         elements.useTabBtn?.click();
     });
-    // The AI assistants tab's picker: the two setup samples carry this key and the test signs in with it.
+    // The MCP tab's picker: the two setup samples carry this key and the test signs in with it.
     elements.useMcpKey?.addEventListener("change", () => {
         state.useInApp.mcpKeyId = elements.useMcpKey.value;
         resetMcpConnection();

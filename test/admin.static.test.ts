@@ -157,7 +157,7 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Add one under Embedding services in the left menu"));
   });
 
-  it("offers access keys and the server's generated code in a Use in your app tab", async () => {
+  it("offers access keys and the server's generated code in an API tab", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const view = await readAdminFile("js/views/useInApp.js");
 
@@ -187,12 +187,12 @@ describe("admin panel static contract", () => {
     assert.ok(view.includes("appSnippets(data).forEach"), "and nothing else");
   });
 
-  it("edits the system prompt in the Chatbot tab and the Chat services card through the API", async () => {
+  it("edits the system prompt in the Answer style tab and the Chat services card through the API", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const tab = await readAdminFile("js/views/chatbot.js");
     const card = await readAdminFile("js/views/chatSettings.js");
 
-    // The tab sits after the AI assistants tab and before Settings and has its own route and help topic.
+    // The tab sits after the MCP tab and before Settings and has its own route and help topic.
     assert.ok(html.indexOf('data-tab="use"') < html.indexOf('data-tab="chatbot"') && html.indexOf('data-tab="chatbot"') < html.indexOf('data-tab="editor"'));
     assert.ok(html.includes('id="tab-chatbot" role="tabpanel"'));
     assert.ok(js.includes('chatbot: "chatbot"'), "the tab has its own route");
@@ -457,7 +457,7 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("const hasSnapshot = Boolean(state.selectedReadiness);"), "Readiness refresh should preserve the last known snapshot during refresh");
     assert.ok(js.includes("if (!quiet) setReadinessRefreshNotice(\"Refreshing readiness...\""), "A refresh the user asked for shows a non-blocking notice; background refreshes show none");
     assert.ok(js.includes("if (!quiet || JSON.stringify(readinessResult.value) !== previousReadiness) renderReadinessData"), "Background refreshes redraw readiness only when it changed");
-    assert.ok(!js.includes("if (state.isLoading.readiness) return { enabled: false, reason: \"Readiness is loading.\" };"), "Playground capability should not be disabled just because readiness is refreshing");
+    assert.ok(!js.includes("if (state.isLoading.readiness) return { enabled: false, reason: \"Readiness is loading.\" };"), "the Try it tab's capability should not be disabled just because readiness is refreshing");
     assert.ok(!js.includes("strict=true"), "Health dashboard should not use ready?strict=true");
     assert.ok(js.includes("Promise.allSettled"), "Health dashboard should preserve summaries if details fail");
     assert.ok(html.includes('id="physicalCollectionsSection"'));

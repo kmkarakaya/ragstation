@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 /**
- * The fields of the MCP test of the AI assistants tab, driven the way a user drives it: the real view
+ * The fields of the MCP test of the MCP tab, driven the way a user drives it: the real view
  * (admin/js/views/mcpTest.js) with a stub DOM and a stub `fetch` that answers the JSON-RPC the panel sends, as
  * admin.mcpTestSteps.test.ts does. The tool list it is answered with is what the server's `tools/list` returns
  * today (the whole answer is in this task's tmp/c1-tools-list.json), so what is checked is what a user sees for

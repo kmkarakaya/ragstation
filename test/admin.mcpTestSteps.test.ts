@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 /**
- * The MCP test of the AI assistants tab, driven the way a user drives it: the real module (admin/js/views/mcpTest.js)
+ * The MCP test of the MCP tab, driven the way a user drives it: the real module (admin/js/views/mcpTest.js)
  * with a stub DOM and a stub `fetch` that answers the JSON-RPC the panel sends, as admin.useInAppTab.test.ts does
  * for the loader. What is checked is what the user sees between the two steps: whether the call block is on the
  * screen, and which button a step is reachable with.
@@ -143,7 +143,7 @@ globals.fetch = async (url: string, init?: { body?: string }) => {
 useInApp.setupUseInAppTab();
 
 /**
- * Opens a collection through the real loader, as the inspector does when the AI assistants tab is chosen: the keys
+ * Opens a collection through the real loader, as the inspector does when the MCP tab is chosen: the keys
  * are read, the picker is filled and nothing is connected yet.
  */
 async function openCollection(collectionId: string, collectionKeys: unknown[] = [KEY_A], capabilities = ["read", "manageAccessKeys"]) {
@@ -213,7 +213,7 @@ describe("the MCP test's two steps", () => {
   });
 });
 
-describe("the AI assistants tab with no access key", () => {
+describe("the MCP tab with no access key", () => {
   const hidden = (id: string) => panel.elements[id].classList.contains("hidden");
 
   it("says a key is needed and links to the tab that creates one, instead of a setup to copy", async () => {

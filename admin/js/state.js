@@ -51,8 +51,8 @@ export let state = {
     currentView: "collections",
     activeTab: "ready",
     files: { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null },
-    // The collection's two tabs that work from its access keys (GET .../access-keys, .../snippets): "Use in your app"
-    // shows the app's code for `keyId`, and "AI assistants" the MCP samples for `mcpKeyId` and the test's connection.
+    // The collection's two tabs that work from its access keys (GET .../access-keys, .../snippets): "API"
+    // shows the app's code for `keyId`, and "MCP" the MCP samples for `mcpKeyId` and the test's connection.
     // Each tab keeps the key it picked; both lists are the same keys, so one answer fills `keys` for both.
     useInApp: {
         collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "",

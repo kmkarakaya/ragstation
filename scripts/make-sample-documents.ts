@@ -65,7 +65,7 @@ Quick start
 
 1. Start the server with the sample collection: docker compose up -d
 2. Open the admin panel at http://localhost:3010/admin and create the first admin with the setup code.
-3. Wait for the "Sample documents" collection to be indexed, then try a search in the Playground.
+3. Wait for the "Sample documents" collection to be indexed, then try a search in the Try it tab.
 4. Point your application at the public API under /v1/rag to retrieve passages.
 
 Key ideas
@@ -355,7 +355,7 @@ const SLIDES: Slide[] = [
     body: ["Index once: read, chunk, embed, store", "Per question: embed it and find the closest chunks"],
     notes: "Results above the distance threshold are dropped, so unrelated text is not returned.",
   },
-  { title: "Features", body: ["Collections and access keys", "Admin panel and Playground", "Optional chat answers"] },
+  { title: "Features", body: ["Collections and access keys", "Admin panel and the Try it tab", "Optional chat answers"] },
   { title: "Get started", body: ["docker compose up -d", "Open /admin and create the first admin"], notes: "The sample collection is indexed on the first start." },
 ];
 
