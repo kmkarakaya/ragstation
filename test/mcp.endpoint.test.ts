@@ -237,7 +237,7 @@ describe("the MCP endpoint", () => {
     assert.match(search.description, /"Handbook"/);
     // Searching only some documents: the names the document list gives, and the server's own limit in the text.
     assert.match(search.inputSchema.properties.files.description, /ragstation_list_documents/);
-    assert.match(search.inputSchema.properties.files.description, /at most 20 of them/);
+    assert.match(search.inputSchema.properties.files.description, /at most 20 documents/);
 
     const called = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 3);
     assert.equal(called.status, 200);
@@ -284,14 +284,14 @@ describe("the MCP endpoint", () => {
     // Examples reach the assistant through the schema, and they are neutral names, never a collection's own.
     assert.deepEqual(first!.search.inputSchema.properties.files.examples, [["example.pdf"], ["reports/q1.md", "example.pdf"], ["reports/2026/"]]);
     // The folder syntax is in the text an assistant reads: a trailing slash searches every document under it.
-    assert.match(first!.search.inputSchema.properties.files.description, /trailing slash \(reports\/2026\/\) searches every document under it/);
+    assert.match(first!.search.inputSchema.properties.files.description, /trailing slash \(reports\/2026\/\) for every document under it/);
     assert.match(first!.documents.description, /folders the names share .* can be searched too, with a trailing slash/);
     // The number in the text is the server's setting, and a change in the panel applies without a restart.
-    assert.match(first!.search.inputSchema.properties.files.description, /at most 20 of them/);
+    assert.match(first!.search.inputSchema.properties.files.description, /at most 20 documents/);
     applySettings(runtimeConfig, effectiveSettings([{ key: "maxSearchFiles", value: 7, updatedAt: "", updatedBy: "admin" }]));
     const second = await listed();
-    assert.match(second!.search.inputSchema.properties.files.description, /at most 7 of them/);
-    assert.doesNotMatch(second!.search.inputSchema.properties.files.description, /at most 20 of them/);
+    assert.match(second!.search.inputSchema.properties.files.description, /at most 7 documents/);
+    assert.doesNotMatch(second!.search.inputSchema.properties.files.description, /at most 20 documents/);
     // The schema itself carries no limit of its own, so the refusal of too many names stays the search's own error.
     assert.equal(second!.search.inputSchema.properties.files.maxItems, undefined);
   });

@@ -281,9 +281,10 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
       files: z.array(z.string().trim().min(1)).min(1).optional()
         // The SDK passes zod's metadata into the JSON schema, so `tools/list` carries the examples to the assistant.
         .meta({ examples: [["example.pdf"], ["reports/q1.md", "example.pdf"], ["reports/2026/"]] })
-        .describe(`To search only some documents: file names as ${MCP_TOOL_NAMES.documents} lists them, at most ${maxSearchFiles} of them. `
-          + "A folder's path with a trailing slash (reports/2026/) searches every document under it, and those documents count toward the same limit. "
-          + "Left out, the whole collection is searched. A name that is not in the collection is refused with the closest names it holds."),
+        .describe(`To search only some documents: the names ${MCP_TOOL_NAMES.documents} lists, or a folder's path with a trailing slash `
+          + "(reports/2026/) for every document under it. One call reads at most "
+          + `${maxSearchFiles} documents, so the documents of a folder count toward that limit. `
+          + "Left out, the whole collection is searched. A name or a folder that is not in the collection is refused with the closest names it holds."),
     }),
     outputSchema: searchOutputSchema,
     annotations: READ_ONLY,
