@@ -24,6 +24,7 @@ import type { RateLimitInput, RequestRateLimiter } from "../../src/http/rateLimi
 import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { RagQueryError } from "../../src/rag.js";
 import { INDEX_FORMAT_VERSION } from "../../src/ingestion/chunking.js";
+import { DEFAULT_OCR_LANGUAGES } from "../../src/ocr/settings.js";
 import { writeCollectionFiles } from "../helpers/collections.js";
 import { addTestEmbeddingService, chooseTestChat } from "../helpers/chatChoice.js";
 import { openTestAdminAuth } from "../helpers/testAdminAuth.js";
@@ -419,7 +420,7 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(saved.retrievalDistanceThreshold, config.collectionDefaults.retrievalDistanceThreshold);
     assert.equal(saved.distanceMetric, config.collectionDefaults.distanceMetric);
     assert.equal(saved.ocr, false);
-    assert.deepEqual(saved.ocrLanguages, ["eng"]);
+    assert.deepEqual(saved.ocrLanguages, [...DEFAULT_OCR_LANGUAGES]);
     // No embedding named: the built-in model (no setup needed).
     assert.equal(saved.embeddingProvider, "builtin");
     assert.equal(saved.embeddingModel, builtinEmbeddingModelIds()[0]);
@@ -1826,7 +1827,7 @@ describe("v1 admin and rag api endpoints", () => {
     const reset = await send("PATCH", url, { ocrLanguages: null });
     const resetBody = await reset.json() as any;
     assert.equal(reset.status, 200);
-    assert.deepEqual(resetBody.collection.ocrLanguages, ["eng"]);
+    assert.deepEqual(resetBody.collection.ocrLanguages, [...DEFAULT_OCR_LANGUAGES]);
     const off = await (await send("PATCH", url, { ocr: false, ocrLanguages: ["tur"] })).json() as any;
     assert.equal(off.collection.ocr, false);
     assert.deepEqual(off.collection.ocrLanguages, ["tur"]);
@@ -2003,7 +2004,7 @@ describe("v1 admin and rag api endpoints", () => {
       hybridSearch: true,
       neighbourPassages: true,
       ocr: false,
-      ocrLanguages: ["eng"],
+      ocrLanguages: [...DEFAULT_OCR_LANGUAGES],
     });
     // New collections use the built-in model unless they name an embedding service.
     assert.deepEqual(body.modelDefaults, {

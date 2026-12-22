@@ -4,7 +4,7 @@ import type { IndexedChunk } from "../vectorStores/types.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION, fingerprintWithoutOcrPart } from "../ingestion/chunking.js";
-import { normalizeOcrLanguages } from "../ocr/settings.js";
+import { normalizeOcrLanguages, storedOcrLanguages } from "../ocr/settings.js";
 
 /**
  * Incremental re-index: files whose bytes did not change (same path, same SHA-256) are not read, chunked or
@@ -106,7 +106,7 @@ export function decideIndexMode(input: {
  */
 function normalizeStoredOcrLanguages(value: readonly string[] | null | undefined): string[] | null {
   try {
-    return normalizeOcrLanguages(value);
+    return storedOcrLanguages(value);
   } catch {
     return null;
   }

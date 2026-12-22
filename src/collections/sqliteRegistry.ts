@@ -13,7 +13,7 @@ import {
   normalizeEmbeddingServiceId,
   parseCollectionIndexSnapshot,
 } from "./indexState.js";
-import { normalizeOcrLanguages } from "../ocr/settings.js";
+import { LEGACY_OCR_LANGUAGES, normalizeOcrLanguages, storedOcrLanguages } from "../ocr/settings.js";
 import type { OcrNeedReason } from "../ingestion/ocrNeed.js";
 import { BUILTIN_EMBEDDING_SERVICE_ID } from "../embeddings/models.js";
 import { auditChannelCondition, auditChannelOf } from "../observability/auditChannels.js";
@@ -3142,12 +3142,12 @@ function mapLocalModelRow(row: LocalModelRow): LocalModelRecord {
 }
 
 function parseOcrLanguagesJson(json: string | null): string[] {
-  if (!json) return normalizeOcrLanguages(null);
+  if (!json) return [...LEGACY_OCR_LANGUAGES];
   try {
     const parsed = JSON.parse(json) as unknown;
-    return Array.isArray(parsed) ? normalizeOcrLanguages(parsed.filter((language): language is string => typeof language === "string")) : normalizeOcrLanguages(null);
+    return Array.isArray(parsed) ? storedOcrLanguages(parsed.filter((language): language is string => typeof language === "string")) : [...LEGACY_OCR_LANGUAGES];
   } catch {
-    return normalizeOcrLanguages(null);
+    return [...LEGACY_OCR_LANGUAGES];
   }
 }
 
