@@ -1,19 +1,34 @@
 import { clearNode, createEl, setButtonLoading } from "../dom.js";
-import { isPassageOfLastSearch, mcpToolArguments, parseMcpResponse, passageChoiceLabel, readablePassages } from "../mcpProtocol.js";
+import { isPassageOfLastSearch, mcpCapDocumentChoice, mcpDocumentsLimit, mcpDocumentList, mcpToolArguments, mcpToolFields, parseMcpResponse, passageChoiceLabel, readablePassages } from "../mcpProtocol.js";
+import { settingValues } from "./settings.js";
 import { API, elements, state } from "../state.js";
 
 // ---- "MCP test" in the "AI assistants" tab: the panel as an MCP client of POST /v1/rag/mcp ----
 // The server is stateless (no MCP session), so every call is one JSON-RPC request with the chosen access key.
+// The fields of a tool are not drawn from a list the panel keeps: they come from that tool's own inputSchema as
+// tools/list returned it (mcpToolFields), so a tool that takes nothing draws nothing and an argument the panel has
+// no control for still draws a plain one.
 
 // Read when a call is made, not when this module loads: state.js imports the views that import this one, so
 // API is still being initialised here.
 const mcpUrl = () => `${API.rag}/mcp`;
 const PROTOCOL_VERSION = "2025-06-18";
+// The tool whose answer names the collection's documents. It is named here because the documents field has to ask
+// one tool for them; which fields a *called* tool takes is never named here, only read from its schema.
+const DOCUMENTS_TOOL = "ragstation_list_documents";
+const FIELD_CLASS = "w-full p-2 border border-slate-200 rounded-lg text-sm";
 
 // `connected` is what the two steps hang on: the call block is on the screen only while it is true. The key it
 // connects with is not kept here: the AI assistants tab's one picker (useMcpKey) holds it in `state.useInApp.mcpKeyId`,
 // like the code picker holds the Use in your app tab's.
-const mcp = { collectionId: null, tools: [], passages: [], nextId: 1, connected: false };
+// `values` holds what each field holds, by argument name, for every tool seen in this connection: a field the
+// chosen tool does not take is simply not drawn, and its value is not sent, so choosing another tool and coming
+// back finds what was typed still there.
+const mcp = { collectionId: null, tools: [], passages: [], values: {}, documents: null, loadingDocuments: false, nextId: 1, connected: false };
+// The two controls whose notes change while the user works (the passage picker and the documents picker), and the
+// documents field's own nodes; null while the tool on screen has no such field.
+let passageView = null;
+let documentsView = null;
 
 function selectedKey() {
     return state.useInApp.keys.find((key) => key.id === state.useInApp.mcpKeyId) || null;
@@ -94,12 +109,24 @@ function renderTools() {
         option.value = tool.name;
         select.appendChild(option);
     });
+    select.value = mcp.tools[0]?.name || "";
     select.disabled = mcp.tools.length === 0;
     elements.btnUseMcpCall.disabled = mcp.tools.length === 0;
+    renderToolFields();
+}
+
+/** The tool the picker holds, or null before a connection and after it is lost. */
+function currentTool() {
+    return mcp.tools.find((tool) => tool.name === elements.useMcpTool?.value) || null;
 }
 
 function resetTools() {
     mcp.tools = [];
+    mcp.values = {};
+    mcp.documents = null;
+    mcp.loadingDocuments = false;
+    // A document list still on its way belongs to the connection being dropped: loadDocuments checks this.
+    mcp.documentsGeneration = (mcp.documentsGeneration || 0) + 1;
     renderTools();
     mcp.passages = [];
     renderPassageChoice();
@@ -122,43 +149,146 @@ function disconnect() {
     renderCallStep();
 }
 
-/** The passages of the last search, offered to the read-around: its passageId is what that tool takes, and nothing else. */
-function rememberPassages(result) {
-    mcp.passages = readablePassages(result?.structuredContent?.passages);
-    renderPassageChoice();
+// ---- the fields of the chosen tool ----
+
+/** One note line under a field: the panel's own words, or the tool's own text for that argument. */
+function noteLine(box, text = "") {
+    const node = createEl("p", "mt-1 text-xs text-slate-500", text);
+    box.appendChild(node);
+    return node;
+}
+
+/** The id a field's control gets: the argument's name, so the page's own labels can point at it. */
+function fieldId(field) {
+    return `useMcpField-${field.name}`;
 }
 
 /**
- * The picker of the last search's passages, each with its file and its location. Choosing one writes its
- * passageId into the field; the field itself still takes an id pasted from anywhere, and says so when the value is
- * not one of the search's (the read-around answers PASSAGE_NOT_FOUND for anything else).
+ * The fields of the tool the picker holds, from its inputSchema. Nothing is drawn from a list of tools the panel
+ * keeps: no properties, no fields; a control the panel has none for is a plain field, so the argument is at least
+ * visible and can be filled.
  */
+function renderToolFields() {
+    const host = elements.useMcpFields;
+    if (!host) return;
+    clearNode(host);
+    passageView = null;
+    documentsView = null;
+    const tool = currentTool();
+    if (!tool) return;
+    const fields = mcpToolFields(tool);
+    if (fields.length === 0) {
+        noteLine(host, `${tool.name} takes no arguments: call it as it is.`);
+        return;
+    }
+    fields.forEach((field) => host.appendChild(renderField(tool, field)));
+}
+
+/** One argument: its label, its control and its note(s). */
+function renderField(tool, field) {
+    const box = createEl("div");
+    const label = createEl("label", "block text-xs font-medium text-slate-500 mb-1", `${field.name} (${field.required ? "required" : "optional"})`);
+    label.htmlFor = fieldId(field);
+    box.appendChild(label);
+    if (field.control === "passage") renderPassageControl(box, field);
+    else if (field.control === "documents") renderDocumentsControl(box, field);
+    else {
+        renderPlainControl(box, field);
+        if (field.description) noteLine(box, field.description);
+    }
+    return box;
+}
+
+/** A field the panel has no special control for: a number, a checkbox, a list of lines or plain text. */
+function renderPlainControl(box, field) {
+    const value = mcp.values[field.name];
+    if (field.control === "boolean") {
+        const input = createEl("input", "h-4 w-4");
+        input.type = "checkbox";
+        input.id = fieldId(field);
+        input.checked = value === true;
+        input.addEventListener("change", () => { mcp.values[field.name] = input.checked; });
+        box.appendChild(input);
+        return;
+    }
+    const input = createEl(field.control === "lines" ? "textarea" : "input", FIELD_CLASS);
+    input.id = fieldId(field);
+    if (field.control === "number") {
+        input.type = "number";
+        input.step = "1";
+        if (field.min !== undefined) input.min = String(field.min);
+        if (field.max !== undefined) input.max = String(field.max);
+    } else {
+        input.type = "text";
+    }
+    input.value = value === undefined || value === null ? "" : String(value);
+    input.addEventListener("input", () => { mcp.values[field.name] = input.value; });
+    box.appendChild(input);
+}
+
+/**
+ * A passage id: the field itself (an id pasted from anywhere still reaches the call) and, under it, the passages
+ * of the last search to pick from, each with its file and its location. Choosing one writes its passageId into
+ * the field; the note under it says whether what is there is one of them (the server answers PASSAGE_NOT_FOUND
+ * for anything else).
+ */
+function renderPassageControl(box, field) {
+    const input = createEl("input", `${FIELD_CLASS} font-mono`);
+    input.type = "text";
+    input.id = fieldId(field);
+    input.autocomplete = "off";
+    input.value = mcp.values[field.name] === undefined || mcp.values[field.name] === null ? "" : String(mcp.values[field.name]);
+    input.addEventListener("input", () => {
+        mcp.values[field.name] = input.value;
+        renderPassageNote();
+    });
+    box.appendChild(input);
+
+    const choice = createEl("select", `${FIELD_CLASS} bg-white`);
+    choice.id = `${fieldId(field)}-choice`;
+    choice.addEventListener("change", () => {
+        input.value = choice.value;
+        mcp.values[field.name] = choice.value;
+        renderPassageNote();
+    });
+    const choiceLabel = createEl("label", "mt-2 block text-xs font-medium text-slate-500 mb-1", "A passage of the last search (fills the field above)");
+    choiceLabel.htmlFor = choice.id;
+    box.appendChild(choiceLabel);
+    box.appendChild(choice);
+
+    if (field.description) noteLine(box, field.description);
+    const note = noteLine(box);
+    passageView = { field, input, choice, note };
+    renderPassageChoice();
+}
+
+/** Fills the passage picker of the field on screen, from the passages of the last search. */
 function renderPassageChoice() {
-    const select = elements.useMcpPassageChoice;
-    if (!select) return;
-    clearNode(select);
+    if (!passageView) return;
+    const { choice } = passageView;
+    clearNode(choice);
     const placeholder = createEl("option", "", mcp.passages.length === 0
         ? "No search yet: run the search tool first"
         : "Choose a passage…");
     placeholder.value = "";
-    select.appendChild(placeholder);
+    choice.appendChild(placeholder);
     mcp.passages.forEach((passage, index) => {
         const option = createEl("option", "", `${index + 1}. ${passageChoiceLabel(passage)}`);
         option.value = passage.passageId;
-        select.appendChild(option);
+        choice.appendChild(option);
     });
-    select.value = "";
-    select.disabled = mcp.passages.length === 0;
+    choice.value = "";
+    choice.disabled = mcp.passages.length === 0;
     renderPassageNote();
 }
 
 /** One line under the passage id field: what it is for, and whether this value is one the last search returned. */
 function renderPassageNote() {
-    const note = elements.useMcpPassageNote;
-    if (!note) return;
-    const value = elements.useMcpPassageId?.value || "";
+    if (!passageView) return;
+    const { field, note } = passageView;
+    const value = mcp.values[field.name] || "";
     let text;
-    if (value.trim() === "") {
+    if (String(value).trim() === "") {
         text = mcp.passages.length === 0
             ? "Only the read-around tool takes it: run the search tool first, then pick one of its passages."
             : `Not set. ${mcp.passages.length} passage${mcp.passages.length === 1 ? "" : "s"} of the last search can be picked below.`;
@@ -172,19 +302,131 @@ function renderPassageNote() {
     note.textContent = text;
 }
 
-/** Called after the keys are (re)loaded: shows the picker and the test to admins and keeps both on the open collection. */
-export function renderMcpTest(manage) {
-    if (!elements.useMcpSection) return;
-    elements.useMcpSection.classList.toggle("hidden", !manage);
-    elements.useMcpKeySection?.classList.toggle("hidden", !manage);
-    if (mcp.collectionId !== state.useInApp.collectionId) {
-        mcp.collectionId = state.useInApp.collectionId;
-        elements.useMcpLog.textContent = "";
-        setStatus("");
-        disconnect();
+/** The passages of the last search, offered to the read-around: its passageId is what that tool takes, and nothing else. */
+function rememberPassages(result) {
+    mcp.passages = readablePassages(result?.structuredContent?.passages);
+    renderPassageChoice();
+}
+
+// ---- the documents field of a search ----
+
+/**
+ * A list of file names: the collection's documents, offered by name. The names are what the list-documents tool
+ * answers for this collection (not an admin route: the field shows the assistant exactly what it would send), and
+ * at most the server's limit of them can be picked. None picked means the whole collection is searched, which is
+ * what the tool does when the argument is left out.
+ */
+function renderDocumentsControl(box, field) {
+    const select = createEl("select", `${FIELD_CLASS} bg-white`);
+    select.id = fieldId(field);
+    select.multiple = true;
+    select.size = 6;
+    box.appendChild(select);
+    if (field.description) noteLine(box, field.description);
+    const note = noteLine(box);
+    documentsView = { field, select, note, dropped: [] };
+    select.addEventListener("change", onDocumentsChanged);
+    // Once per connection: the names are the same for every call of this key.
+    if (!mcp.documents && !mcp.loadingDocuments) {
+        mcp.loadingDocuments = true;
+        void loadDocuments();
     }
-    renderKeyChoice();
-    renderCallStep();
+    renderDocuments();
+    return select;
+}
+
+/** How many of them the server takes: the schema's own number when it states one, else the server's setting. */
+function documentsLimit(tool = currentTool()) {
+    return mcpDocumentsLimit(tool, settingValues().maxSearchFiles);
+}
+
+/** What the picker holds now, in the list's own order. */
+function pickedDocuments() {
+    if (!documentsView) return [];
+    return Array.from(documentsView.select.options || [])
+        .filter((option) => option.selected)
+        .map((option) => option.value);
+}
+
+function onDocumentsChanged() {
+    if (!documentsView) return;
+    const limit = documentsLimit();
+    const { kept, dropped } = mcpCapDocumentChoice(pickedDocuments(), limit);
+    documentsView.dropped = dropped;
+    mcp.values[documentsView.field.name] = kept;
+    // The ones over the limit are put back out of the picker, so what it shows is what a call would send.
+    renderDocuments();
+}
+
+/** Fills the documents picker and its note from what the list-documents call answered (or from why it did not). */
+function renderDocuments() {
+    if (!documentsView) return;
+    const { field, select, note, dropped } = documentsView;
+    const limit = documentsLimit();
+    const chosen = Array.isArray(mcp.values[field.name]) ? mcp.values[field.name] : [];
+    const listed = mcp.documents;
+    const names = listed?.names || [];
+    clearNode(select);
+    select.disabled = mcp.loadingDocuments || Boolean(listed?.error) || names.length === 0;
+    names.forEach((name) => {
+        const option = createEl("option", "break-all", name);
+        option.value = name;
+        option.selected = chosen.includes(name);
+        // Over the limit the rest cannot be picked: the server would refuse the call with SEARCH_FILES_TOO_MANY.
+        option.disabled = Boolean(limit) && chosen.length >= limit && !chosen.includes(name);
+        select.appendChild(option);
+    });
+
+    if (mcp.loadingDocuments) {
+        note.textContent = "Loading the collection's documents…";
+        return;
+    }
+    if (listed?.error) {
+        note.textContent = `Could not list the documents: ${listed.error}. Nothing can be picked, so a call would search the whole collection.`;
+        return;
+    }
+    const parts = [];
+    if (names.length === 0) {
+        parts.push(listed?.note || "The collection's document list is empty.");
+        parts.push("Nothing to pick, so a call searches the whole collection.");
+    } else {
+        parts.push(`${chosen.length} of ${names.length} picked${listed?.note ? ` (${listed.note})` : ""}; none picked searches the whole collection.`);
+    }
+    if (limit) parts.push(`At most ${limit} of them.`);
+    if (dropped.length > 0) parts.push(`Over the limit, left out: ${dropped.join(", ")}.`);
+    note.textContent = parts.join(" ");
+}
+
+/** The collection's documents, once per connection: what the list-documents tool answers for the key's collection. */
+async function loadDocuments() {
+    const generation = mcp.documentsGeneration;
+    mcp.loadingDocuments = true;
+    renderDocuments();
+    let documents;
+    try {
+        const result = await rpc("tools/call", { name: DOCUMENTS_TOOL, arguments: {} });
+        // A tool error (the server's own sentence for it) is not an empty collection: the field says what happened.
+        documents = result?.isError
+            ? { names: [], note: "", fileCount: 0, error: toolErrorText(result) || "the tool returned an error" }
+            : { ...mcpDocumentList(result), error: "" };
+    } catch (error) {
+        documents = { names: [], note: "", fileCount: 0, error: error.message };
+    }
+    // The connection changed while the list was on its way (another key, lost, connected again): the answer is the
+    // old collection's, so it is dropped and the new connection loads its own.
+    if (generation !== mcp.documentsGeneration) return;
+    mcp.documents = documents;
+    mcp.loadingDocuments = false;
+    // The field may be gone by now (another tool chosen, the connection lost): renderDocuments does nothing then.
+    renderDocuments();
+}
+
+/**
+ * Called when the tool picker changes: the fields on screen belong to the tool that was chosen before, so they
+ * are drawn again from the new one's schema. What was typed stays in `mcp.values` for when it is chosen again.
+ */
+function onToolChanged() {
+    renderToolFields();
 }
 
 async function connect() {
@@ -211,11 +453,11 @@ async function connect() {
 }
 
 async function callTool() {
-    const tool = mcp.tools.find((item) => item.name === elements.useMcpTool.value);
+    const tool = currentTool();
     if (!tool) return;
     try {
         setButtonLoading(elements.btnUseMcpCall, true, "Calling...");
-        const result = await rpc("tools/call", { name: tool.name, arguments: mcpToolArguments(tool, { question: elements.useMcpQuestion.value, k: elements.useMcpK.value, passageId: elements.useMcpPassageId.value }) });
+        const result = await rpc("tools/call", { name: tool.name, arguments: mcpToolArguments(tool, mcp.values) });
         const passages = result?.structuredContent?.passages;
         // A search's passages are what the read-around can be pointed at, so they are kept from its answer alone.
         if (!result?.isError) rememberPassages(result);
@@ -237,6 +479,23 @@ function toolErrorText(result) {
 }
 
 /**
+ * Called after the keys are (re)loaded: shows the picker and the test to admins and keeps both on the open collection.
+ */
+export function renderMcpTest(manage) {
+    if (!elements.useMcpSection) return;
+    elements.useMcpSection.classList.toggle("hidden", !manage);
+    elements.useMcpKeySection?.classList.toggle("hidden", !manage);
+    if (mcp.collectionId !== state.useInApp.collectionId) {
+        mcp.collectionId = state.useInApp.collectionId;
+        elements.useMcpLog.textContent = "";
+        setStatus("");
+        disconnect();
+    }
+    renderKeyChoice();
+    renderCallStep();
+}
+
+/**
  * Called when the tab's key picker changes (the handler is in useInApp.js, which owns the samples this connection
  * is for): the tools were listed with the old key, so the connection and the call step go with it.
  */
@@ -248,11 +507,5 @@ export function resetMcpConnection() {
 export function setupMcpTest() {
     elements.btnUseMcpConnect?.addEventListener("click", connect);
     elements.btnUseMcpCall?.addEventListener("click", callTool);
-    // The picker writes the passage id into the field; the field is read back on every change, so a pasted id is
-    // checked against the last search too.
-    elements.useMcpPassageChoice?.addEventListener("change", () => {
-        elements.useMcpPassageId.value = elements.useMcpPassageChoice.value;
-        renderPassageNote();
-    });
-    elements.useMcpPassageId?.addEventListener("input", renderPassageNote);
+    elements.useMcpTool?.addEventListener("change", onToolChanged);
 }

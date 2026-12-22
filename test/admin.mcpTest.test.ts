@@ -9,13 +9,17 @@ import path from "node:path";
  * the browser; the tab is checked statically.
  */
 
-type McpTool = { name: string; inputSchema?: { properties?: Record<string, unknown> } };
+type McpTool = { name: string; inputSchema?: { properties?: Record<string, unknown>; required?: string[] } };
 
 type Passage = { passageId?: string; file?: string; location?: string; content?: string };
 
 type McpProtocol = {
   parseMcpResponse(text: string): unknown;
-  mcpToolArguments(tool: McpTool | undefined, form?: { question?: string; k?: string; passageId?: string }): Record<string, unknown>;
+  mcpToolArguments(tool: McpTool | undefined, values?: Record<string, unknown>): Record<string, unknown>;
+  mcpToolFields(tool: McpTool | undefined): Array<{ name: string; required: boolean; control: string }>;
+  mcpDocumentsLimit(tool: McpTool | undefined, serverLimit: unknown): number | null;
+  mcpDocumentList(result: unknown): { names: string[]; note: string; fileCount: number };
+  mcpCapDocumentChoice(chosen: string[], limit: number | null): { kept: string[]; dropped: string[] };
   readablePassages(passages: unknown): Passage[];
   passageChoiceLabel(passage: Passage): string;
   isPassageOfLastSearch(passages: unknown, value: unknown): boolean;
@@ -23,10 +27,28 @@ type McpProtocol = {
 
 let protocol: McpProtocol;
 
-const searchTool: McpTool = { name: "ragstation_search", inputSchema: { properties: { question: {}, k: {} } } };
+// The four tools as the server's `tools/list` answers them today (tmp/c1-tools-list.json of this task holds the
+// whole answer): each argument with the type its zod schema gives it.
+const searchTool: McpTool = {
+  name: "ragstation_search",
+  inputSchema: {
+    properties: {
+      question: { type: "string", minLength: 1 },
+      k: { type: "integer", exclusiveMinimum: 0, maximum: 50 },
+      files: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+    },
+    required: ["question"],
+  },
+};
 const listTool: McpTool = { name: "ragstation_list_collections", inputSchema: { properties: {} } };
 const documentsTool: McpTool = { name: "ragstation_list_documents", inputSchema: { properties: {} } };
-const readAroundTool: McpTool = { name: "ragstation_read_around", inputSchema: { properties: { passageId: {}, before: {}, after: {} } } };
+const readAroundTool: McpTool = {
+  name: "ragstation_read_around",
+  inputSchema: {
+    properties: { passageId: { type: "string" }, before: { type: "integer", minimum: 0, maximum: 10 }, after: { type: "integer", minimum: 0, maximum: 10 } },
+    required: ["passageId"],
+  },
+};
 
 function readAdminFile(file: string): Promise<string> {
   return readFile(path.resolve(process.cwd(), "admin", file), "utf8");
@@ -62,11 +84,12 @@ describe("admin panel MCP test", () => {
     assert.throws(() => protocol.parseMcpResponse("data: {broken"));
   });
 
-  it("sends only the arguments the tool's schema has, k as a number and k and passageId only when set", () => {
+  it("sends only the arguments the tool's schema has, in the type its schema gives, and only the ones set", () => {
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "  What is hybrid search? ", k: "3" }), {
       question: "What is hybrid search?", k: 3,
     });
-    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "" }), { question: "q" });
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "" }), { question: "q" }, "an empty field sends nothing");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "0" }), { question: "q", k: 0 }, "zero is a value, not an empty field");
     assert.deepEqual(protocol.mcpToolArguments(listTool, { question: "q", k: "3" }), {});
     assert.deepEqual(protocol.mcpToolArguments(documentsTool, { question: "q", k: "3" }), {}, "the documents tool takes no arguments");
     assert.deepEqual(protocol.mcpToolArguments(readAroundTool, { question: "q", k: "3", passageId: "  eyJzIjo0LCJlIjo0LCJoIjoiZjM5NjFkMjk3M2RkYmQxNiJ9 " }), {
@@ -74,6 +97,9 @@ describe("admin panel MCP test", () => {
     }, "the read-around tool takes the passage id, trimmed, and nothing else the form holds");
     assert.deepEqual(protocol.mcpToolArguments(readAroundTool, { question: "q", k: "3" }), {}, "with no id the call carries none, and the server says the id is required");
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", k: "3", passageId: "x" }), { question: "q", k: 3 }, "the search tool takes no passage id");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", files: ["handbook.pdf", "  ", "policies/leave.md"] }),
+      { question: "q", files: ["handbook.pdf", "policies/leave.md"] }, "the documents the field holds are sent as a list");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", files: [] }), { question: "q" }, "none picked is the whole collection, so nothing is sent");
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
@@ -151,16 +177,16 @@ describe("admin panel MCP test", () => {
     // The picker is built from the answer of a tool call alone, so it cannot hold a passage the search did not return.
     assert.ok(view.includes("mcp.passages = readablePassages(result?.structuredContent?.passages)"));
     assert.ok(view.includes("if (!result?.isError) rememberPassages(result);"), "a failed call leaves the last search's passages alone");
-    assert.ok(view.includes("elements.useMcpPassageChoice?.addEventListener(\"change\""), "choosing a passage writes it into the field");
-    assert.ok(view.includes("elements.useMcpPassageId.value = elements.useMcpPassageChoice.value;"));
-    assert.ok(view.includes("elements.useMcpPassageId?.addEventListener(\"input\", renderPassageNote)"), "and a pasted id is checked the same way");
+    assert.ok(view.includes("input.value = choice.value;"), "choosing a passage writes it into the field");
+    assert.ok(view.includes("mcp.values[field.name] = choice.value;"));
+    assert.ok(view.includes("input.addEventListener(\"input\""), "and a pasted id is checked the same way");
     // The field is never taken away: a hand-typed id still reaches the call.
-    assert.ok(view.includes("passageId: elements.useMcpPassageId.value"), "the call takes what is in the field");
+    assert.ok(view.includes("mcpToolArguments(tool, mcp.values)"), "the call takes what the fields hold");
     assert.ok(!view.includes("alert(") && !/useMcpCall\.disabled\s*=/.test(view), "nothing stops the call");
     // The warning names what the server does with such a value, in the panel's own words.
     assert.ok(view.includes("Not one of the passages of the last search"));
     assert.ok(view.includes("No search yet: run the search tool first"), "with no search yet the picker says what to do");
-    assert.ok(html.includes('id="useMcpPassageChoice"') && html.includes('id="useMcpPassageNote"'), "both are in the AI assistants tab's MCP test");
+    assert.ok(html.includes('id="useMcpFields"'), "the field and its picker are drawn into the tab's one container");
     // The tool's own sentence for the value is shown, not hidden behind "see below".
     assert.ok(view.includes("The tool returned an error: ${toolErrorText(result)"), "the status carries the answer");
   });
@@ -212,10 +238,13 @@ describe("admin panel MCP test", () => {
       readAdminFile("js/views/useInApp.js"),
     ]);
     const tab = tabOf(html, "assistants", "chatbot");
-    for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpQuestion", "useMcpK", "useMcpPassageId", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
+    for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpFields", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
       assert.ok(tab.includes(`id="${id}"`), `${id} is in the AI assistants tab`);
     }
-    assert.ok(view.includes("elements.useMcpPassageId.value"), "the form's passage id reaches the call, so the read-around tool can be tested");
+    // The page holds one container and no field of its own: a fixed question/k/passage field would be a field for a
+    // tool that does not take it.
+    assert.ok(!/id="useMcp(?:Question|K|PassageId|PassageNote|PassageChoice)"/.test(tab), "no field of the MCP test is fixed in the page");
+    assert.ok(view.includes("mcpToolArguments(tool, mcp.values)"), "what the drawn fields hold reaches the call");
     assert.ok(tab.includes('id="useMcpSection" class="hidden'), "hidden until the keys are known to be manageable");
     assert.ok(useInApp.includes("renderMcpTest(canManageKeys())"), "shown only to those who manage access keys");
     assert.ok(view.includes("const mcpUrl = () => `${API.rag}/mcp`;"), "the address comes from the panel's API base, not a copy of the path");

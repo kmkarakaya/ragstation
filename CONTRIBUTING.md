@@ -110,6 +110,7 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
 
 - Add a test for new behavior.
 - Do not delete existing tests or make them weaker without a reason. If you change a test, say why in the pull request.
+- A test never writes into the repository's own `data/` folder. A test that needs a collection's documents takes its runtime config from `makeTestRuntimeConfig()` in [test/helpers/collections.ts](test/helpers/collections.ts): its project root, uploads folder and registry are one temp folder, removed after the suite, failure or not. `npm test` and `npm run test:integration` run through [scripts/testRun.ts](scripts/testRun.ts), which lists `data/collections` before and after the suite and fails, naming what it lists, when a folder appeared during the run.
 
 ## Pull request process
 
