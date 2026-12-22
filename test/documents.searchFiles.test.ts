@@ -92,7 +92,11 @@ describe("filesStoredUnderAnotherRoot", () => {
     } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
 
     const stale = await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope });
-    assert.deepEqual(stale, scope.documents, "both documents are stored under another root");
+    assert.deepEqual(stale.map((entry) => entry.document), scope.documents, "both documents are stored under another root");
+    assert.deepEqual(stale.map((entry) => entry.storedPaths), [
+      ["/app/data/collections/c1/contract.pdf"],
+      ["/app/data/collections/c1/hr/policies/leave.pdf"],
+    ], "each with the stored paths its chunks carry, which the search can run on");
     assert.equal(reads.length, 1, "one read of the collection's stored paths");
     assert.equal(reads[0]!.collectionName, "rag_default_c1");
     assert.equal(reads[0]!.timeoutMs, SOURCE_PATH_READ_TIMEOUT_MS, "the read has its own deadline");
@@ -116,7 +120,10 @@ describe("filesStoredUnderAnotherRoot", () => {
     const adapter = {
       async distinctSourcePaths() { return [...other, "/app/data/collections/c1/hr/leave.pdf"]; },
     } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
-    assert.deepEqual(await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope }), scope.documents);
+    assert.deepEqual(
+      (await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_c1", scope })).map((entry) => entry.document),
+      scope.documents,
+    );
   });
 
   it("lets a failing read of stored paths through, and stops one that will not finish", async () => {

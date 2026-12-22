@@ -184,6 +184,12 @@ export const SOURCE_PATH_READ_TIMEOUT_MS = 30_000;
 export type SearchFile = { name: string; sourcePath: string };
 
 /**
+ * A named document whose chunks the index stores under another root, and the stored paths those chunks carry: the
+ * paths the search can use to find them (`storedUnderAnotherRoot`), whatever root wrote them.
+ */
+export type FileUnderAnotherRoot = { document: SearchFile; storedPaths: string[] };
+
+/**
  * The documents a search is limited to: what the client named and what the index stores. `files` is what the
  * request gave (its order and its repeats, what the answer echoes and the audit row keeps); `documents` are the
  * documents behind it, without repeats, each with the stored path its chunks carry.
@@ -219,7 +225,9 @@ export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolea
 
 /**
  * What a search limited to documents reads when it found no chunk at all: the documents whose chunks the index
- * stores under another root (`storedUnderAnotherRoot`), so the caller can say so instead of answering nothing.
+ * stores under another root (`storedUnderAnotherRoot`), each with the stored paths those are, so the caller can
+ * search those chunks instead of answering nothing — the index does hold the documents, under paths this server
+ * did not build (a server that saw the same folder under another root: the Docker stack, another checkout).
  *
  * It asks the adapter for **every distinct** stored path of the collection (`VectorStoreAdapter.distinctSourcePaths`,
  * one call, only on this path: a search that finds chunks never comes here) and answers the documents of `scope`
@@ -242,7 +250,7 @@ export async function filesStoredUnderAnotherRoot(input: {
   scope: SearchFileScope;
   timeoutMs?: number;
   signal?: AbortSignal;
-}): Promise<SearchFile[]> {
+}): Promise<FileUnderAnotherRoot[]> {
   const timeoutMs = input.timeoutMs ?? SOURCE_PATH_READ_TIMEOUT_MS;
   const deadlineController = new AbortController();
   const deadlineTimer = setTimeout(() => {
@@ -257,7 +265,12 @@ export async function filesStoredUnderAnotherRoot(input: {
       signal,
     });
     if (stored.length === 0) return [];
-    return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));
+    const underAnotherRoot: FileUnderAnotherRoot[] = [];
+    for (const document of input.scope.documents) {
+      const storedPaths = stored.filter((storedPath) => storedUnderAnotherRoot(storedPath, document));
+      if (storedPaths.length > 0) underAnotherRoot.push({ document, storedPaths });
+    }
+    return underAnotherRoot;
   } finally {
     clearTimeout(deadlineTimer);
   }
