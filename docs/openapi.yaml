@@ -244,9 +244,11 @@ paths:
           description: >-
             EMBEDDING_DIMENSION_MISMATCH. The query embedding has a different vector size than the collection's
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
-            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them and the
-            collection's index stores those documents under the paths of the root it was indexed in; details
-            contains documents and files. Re-index the collection, which writes those paths again.
+            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them even
+            after the server searched again on the paths the index stores — the index holds those documents under
+            the paths of the root it was indexed in, which this server does not have, and the search on those paths
+            finds no chunk of them; details contains documents and files. Re-index the collection, which writes
+            those paths again.
           content:
             application/json:
               schema:
@@ -367,9 +369,11 @@ paths:
           description: >-
             EMBEDDING_DIMENSION_MISMATCH. The query embedding has a different vector size than the collection's
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
-            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them and the
-            collection's index stores those documents under the paths of the root it was indexed in; details
-            contains documents and files. Re-index the collection, which writes those paths again.
+            SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them even
+            after the server searched again on the paths the index stores — the index holds those documents under
+            the paths of the root it was indexed in, which this server does not have, and the search on those paths
+            finds no chunk of them; details contains documents and files. Re-index the collection, which writes
+            those paths again.
           content:
             application/json:
               schema:
@@ -4437,9 +4441,11 @@ components:
         "hr/policies/leave.pdf"). At most the setting `maxSearchFiles` (Apps & websites; default 20, at most 200):
         more is 400 SEARCH_FILES_TOO_MANY. A name that is not a document of the collection is 400
         SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
-        suggestions. When the search finds no chunk of the named documents because the collection's index stores
-        them under the paths of the root it was indexed in (an index copied from another machine or root), the
-        request is 409 SEARCH_FILES_ROOT_MISMATCH, whose message says a re-index writes those paths again. The
+        suggestions. When the search finds no chunk of the named documents, the server searches again on the paths
+        the index stores, so documents an index built under another root holds (Docker's `/app/...` read from a
+        checkout, or the reverse, a folder that moved) come back as well; only when the index holds no chunk of them
+        under any path is the request 409 SEARCH_FILES_ROOT_MISMATCH, whose message says a re-index writes those
+        paths again. The
         limit is applied inside the vector database before the top-k (and in the keyword index of hybrid search),
         so `k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do
         over the whole collection.
