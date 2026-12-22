@@ -215,7 +215,7 @@ curl -b cookies.txt -X POST -H "x-admin-action-token: $(token POST /v1/admin/col
   $BASE/v1/admin/collections/<collection-id>/reindex
 curl -b cookies.txt $BASE/v1/admin/jobs/<job-id>
 
-# 4. Search (the public API; create an access key for the collection in its "API" tab first, see Level 3)
+# 4. Search (the public API; create an access key for the collection in its "Access keys" tab first, see Level 3)
 curl -X POST $BASE/v1/rag/collections/<collection-id>/retrieve \
   -H "Authorization: Bearer rsk_..." -H "content-type: application/json" -d '{"question": "What is in the handbook?"}'
 ```
