@@ -8,12 +8,16 @@ import { before, describe, it } from "node:test";
 // stands in for the browser while loading it.
 type TimingBars = { rows: Array<{ key: string; label: string; ms: number; width: number; color: string }>; scale: number; isTotal: boolean; total: number; widest: number };
 let timingBars: (timings: unknown) => TimingBars | null;
+let describeSourceLocation: (source: Record<string, unknown>) => string;
 
 before(async () => {
   const stub = () => null;
   (globalThis as Record<string, unknown>).document = { getElementById: stub, querySelector: stub, querySelectorAll: () => [] };
   const url = pathToFileURL(path.resolve(process.cwd(), "admin", "js", "views", "playground.js")).href;
-  ({ timingBars } = await import(url) as { timingBars: (timings: unknown) => TimingBars | null });
+  ({ timingBars, describeSourceLocation } = await import(url) as {
+    timingBars: (timings: unknown) => TimingBars | null;
+    describeSourceLocation: (source: Record<string, unknown>) => string;
+  });
 });
 
 const TIMINGS = {
@@ -64,5 +68,19 @@ describe("playground timingBars", () => {
     assert.equal(timingBars(null), null);
     assert.equal(timingBars(undefined), null);
     assert.equal(timingBars({}), null);
+  });
+});
+
+describe("playground describeSourceLocation", () => {
+  it("says where a passage is, every location field the API returns included", () => {
+    assert.equal(describeSourceLocation({ pageNumber: 3, pageEnd: 4 }), "pages 3-4");
+    assert.equal(describeSourceLocation({ slideNumber: 7 }), "slide 7");
+    assert.equal(describeSourceLocation({ sheet: "Offices", rowStart: 2, rowEnd: 21 }), "sheet Offices, rows 2-21");
+    assert.equal(describeSourceLocation({ section: "A > B" }), "section A > B");
+    // The location of a JSON / JSON Lines passage: without it a record's citation is missing from the answers.
+    assert.equal(describeSourceLocation({ recordId: "alert-temperature" }), "record alert-temperature");
+    assert.equal(describeSourceLocation({ recordId: "7" }), "record 7", "a position used as a record id");
+    assert.equal(describeSourceLocation({ rowStart: 5, recordId: "KB-001", section: "Intro" }), "row 5, record KB-001, section Intro");
+    assert.equal(describeSourceLocation({}), "");
   });
 });

@@ -166,13 +166,14 @@ function appendTimings(meta, data) {
     if (timingsItem) meta.appendChild(timingsItem);
 }
 
-/** "page 3-4", "slide 7", "sheet Offices, rows 2-21", "section A > B": the location fields the API returned for a source. */
+/** "page 3-4", "slide 7", "sheet Offices, rows 2-21", "record KB-1", "section A > B": the location fields the API returned for a source. */
 export function describeSourceLocation(source) {
     const parts = [];
     if (source.pageNumber) parts.push(source.pageEnd ? `pages ${source.pageNumber}-${source.pageEnd}` : `page ${source.pageNumber}`);
     if (source.slideNumber) parts.push(`slide ${source.slideNumber}`);
     if (source.sheet) parts.push(`sheet ${source.sheet}`);
     if (source.rowStart) parts.push(source.rowEnd && source.rowEnd !== source.rowStart ? `rows ${source.rowStart}-${source.rowEnd}` : `row ${source.rowStart}`);
+    if (source.recordId) parts.push(`record ${source.recordId}`);
     if (source.section) parts.push(`section ${source.section}`);
     return parts.join(", ");
 }
