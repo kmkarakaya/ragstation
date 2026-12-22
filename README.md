@@ -132,7 +132,7 @@ docker compose pull
 docker compose up -d
 ```
 
-- **Notice in the panel:** admins see a "vX.Y.Z available" button at the bottom of the left menu when a newer release exists; it shows these same commands. Settings > Housekeeping > *Check for new versions* turns it off.
+- **Notice in the panel:** admins see a "vX.Y.Z available" button next to the version, under the RAGStation name at the top of the left menu, when a newer release exists; it shows these same commands. Settings > Housekeeping > *Check for new versions* turns it off.
 - **What stays:** your documents, the registry (users, collections, access keys, services, settings), the vectors and the model. The new version updates the registry when it starts. Your machine settings are in `.env`, so downloading `docker-compose.yml` again loses nothing (unless you edited it).
 - **Your `.env` is not touched:** the update does not download it. To see machine settings added in a new version, download the release's file under another name and compare: `curl -fL -o env.example https://github.com/kmkarakaya/ragstation/releases/latest/download/env.example` (PowerShell: the same with `curl.exe`).
 - **After an update that reads documents better** (see the CHANGELOG), each collection shows **Re-index needed** with the note "An improved way of reading documents is available". Searches keep using the old index until you re-index the collection.

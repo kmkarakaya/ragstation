@@ -13,8 +13,8 @@ The API itself is described elsewhere. This guide links to it instead of repeati
 
 If you only want to put one collection into a web page or an app, skip the coding agent. Open the collection in the admin panel: the keys are under **Access keys**, the code under **Code samples**. Two steps:
 
-1. It creates an **access key** (`rsk_...`) for the collection. You name it, list the websites whose pages may use it, and set its requests per minute.
-2. It gives you ready-made code with the server address ([which address the code names](#the-address-the-code-names)), the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python. The tab next to it, **MCP**, has the [MCP](./user_api_endpoints.md#mcp-server-post-v1ragmcp) setup for an AI assistant: the server's connection details, a setup prompt to paste into any assistant, and a test of the server.
+1. **Access keys** creates an **access key** (`rsk_...`) for the collection. You name it, list the websites whose pages may use it, and set its requests per minute.
+2. **Code samples** gives you ready-made code with the server address ([which address the code names](#the-address-the-code-names)), the collection and the key already filled in: a chat widget to paste into any web page, JavaScript, curl, PowerShell and Python. The tab next to it, **MCP**, has the [MCP](./user_api_endpoints.md#mcp-server-post-v1ragmcp) setup for an AI assistant: the server's connection details, a setup prompt to paste into any assistant, and a test of the server.
 
 You choose what the app shows: written answers (needs a chat LLM) or only the matching passages. The same code comes from `GET /v1/admin/collections/:collectionId/snippets`. Details: [project README](../README.md#put-a-collection-into-an-app-or-a-website) and [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
