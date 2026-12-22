@@ -652,8 +652,13 @@ operator can tell a search of two documents from a search of the whole collectio
   store — every one of them, however many chunks the index holds — and searches again on the union of this server's
   paths and the stored ones, so the named documents' chunks come back whatever root wrote them. A chunk found that
   way keeps the path the index stores for it and is cited by its file name (`contract.pdf`), not by a server path.
-  Only when that second search also finds nothing — the index holds the documents' names under another root but none
-  of their chunks — is the answer:
+  A stored path is answered for a named document only when it is **that document's own**: its whole name, sitting
+  directly inside the collection's folder (the collection's id for an upload collection, the server folder for a
+  folder collection), under the part of the path that names the collection. So a collection that holds both
+  `notes.md` and `hr/notes.md` is never answered for a search of `notes.md` with `hr/notes.md`'s passages — not
+  under another root, and not under this server's own — and a search whose named documents have no chunk of their
+  own comes back empty. Only when the index holds the documents' names under another root but none of their chunks
+  is the answer:
 
   ```json
   {
