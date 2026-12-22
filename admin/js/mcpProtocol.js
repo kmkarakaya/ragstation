@@ -117,7 +117,7 @@ function argumentFor(property, value) {
 }
 
 /**
- * How many file names one search may name: the number the schema itself states (`maxItems`) when it states one,
+ * How many documents one search may read (each name the picker offers is one document): the number the schema itself states (`maxItems`) when it states one,
  * else the server's own setting (`maxSearchFiles`, the panel's Settings > Apps & websites), else no cap.
  */
 export function mcpDocumentsLimit(tool, serverLimit) {
