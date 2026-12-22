@@ -1044,7 +1044,9 @@ function rootMismatchError(documents: readonly SearchFile[]): RagQueryError {
   const list = named.map((name) => JSON.stringify(name)).join(", ");
   return new RagQueryError(
     "SEARCH_FILES_ROOT_MISMATCH",
-    `This collection's index holds the chunks of ${list}${documents.length > named.length ? " and others" : ""} under the paths of the root they were indexed in, which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.`,
+    // Both roots are named because both happen: another server, and this one under another root of the same folder
+    // (the Docker stack and `npm run dev` on one ./data). "Another machine" would be false for the second.
+    `This collection's index holds the chunks of ${list}${documents.length > named.length ? " and others" : ""} under the paths of the root the index was built in — another server, container or checkout of the same documents — which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.`,
     409,
     { documents: documents.length, files: named },
   );

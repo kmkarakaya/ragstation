@@ -246,9 +246,10 @@ paths:
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
             SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them even
             after the server searched again on the paths the index stores — the index holds those documents under
-            the paths of the root it was indexed in, which this server does not have, and the search on those paths
-            finds no chunk of them; details contains documents and files. Re-index the collection, which writes
-            those paths again.
+            the paths of the root it was built in (another server, container or checkout of the same documents, so
+            this may be this machine seen under two roots), which this server does not have, and the search on those
+            paths finds no chunk of them; details contains documents and files. Re-index the collection, which
+            writes those paths again.
           content:
             application/json:
               schema:
@@ -371,9 +372,10 @@ paths:
             index; details contains expectedDimensions and gotDimensions. Re-index the collection.
             SEARCH_FILES_ROOT_MISMATCH (a request that named documents): the search found no chunk of them even
             after the server searched again on the paths the index stores — the index holds those documents under
-            the paths of the root it was indexed in, which this server does not have, and the search on those paths
-            finds no chunk of them; details contains documents and files. Re-index the collection, which writes
-            those paths again.
+            the paths of the root it was built in (another server, container or checkout of the same documents, so
+            this may be this machine seen under two roots), which this server does not have, and the search on those
+            paths finds no chunk of them; details contains documents and files. Re-index the collection, which
+            writes those paths again.
           content:
             application/json:
               schema:

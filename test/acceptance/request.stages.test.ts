@@ -552,6 +552,9 @@ describe("a search within given documents whose chunks are stored under another 
       assert.equal(body.details.documents, 2);
       assert.match(body.message, /re-index/i, "the message names the fix");
       assert.equal(body.message.includes("/app/data"), false, "no server path in the answer");
+      // The two roots are often one machine: the Docker stack indexes this repository's ./data as /app/data while
+      // `npm run dev` reads it as a Windows path. A text that says "another machine" would be false for that.
+      assert.equal(/machine/i.test(body.message), false, "the index was not necessarily built on another machine");
       assert.deepEqual(server.adapter.distinctSourcePathsCalls, [{ collectionName: "docs_v1", timeoutMs: baseConfig.ragTimeoutMs }],
         "the read of stored paths happened, on the search that found nothing");
 
