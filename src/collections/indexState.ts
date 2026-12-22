@@ -82,7 +82,7 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
   try {
     // Stored data can come from another version whose language list or bounds differ. Unknown settings must parse
     // as null (a full rebuild), never as an exception while a collection is merely being read.
-    parsedLanguages = storedOcrLanguages(value.ocrLanguages as readonly string[] | null);
+    parsedLanguages = storedOcrLanguages(Array.isArray(value.ocrLanguages) ? (value.ocrLanguages as string[]) : null);
   } catch {
     return null;
   }
