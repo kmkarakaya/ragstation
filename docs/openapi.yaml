@@ -4449,7 +4449,9 @@ components:
         SEARCH_FILES_TOO_MANY (details carry `given` for too many entries, `documents` for what the entries expand
         to). A name that is not a document of the collection, or a folder the collection holds no document in, is
         400 SEARCH_FILES_NOT_FOUND, whose details name it and list up to 3 similar names of the collection as
-        suggestions. When the search finds no chunk of the named documents, the server searches again on the paths
+        suggestions. The root ("/") is not a folder a search may name: it is 400 INVALID_REQUEST_BODY, the whole
+        collection being what leaving `files` out already means. When the search finds no chunk of the named
+        documents, the server searches again on the paths
         the index stores, so documents an index built under another root holds (Docker's `/app/...` read from a
         checkout, or the reverse, a folder that moved) come back as well; a stored path is answered only for the
         document it is (its whole name inside the collection's folder), never for a namesake one sub-folder down,
