@@ -8,10 +8,13 @@ import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { renderMcpSetup, setupMcpSetup } from "./mcpSetup.js";
 import { renderMcpTest, resetMcpConnection, setupMcpTest } from "./mcpTest.js";
 
-// ---- The two tabs that read the access keys and the generated code: "Use in your app" (the app and website code)
-// and "AI assistants" (everything about the collection's MCP server). Both are a client of the same two APIs: the
+// ---- The three tabs that read the access keys and the generated code: "Access keys" (the collection's keys, the
+// only tab that makes or deletes one), "Code samples" (the code an app or a website runs, with the key it carries)
+// and "MCP" (everything about the collection's MCP server). All three are a client of the same two APIs: the
 // collection's access keys and the server's generated samples (GET .../collections/:id/snippets), which say which of
 // their samples is for an app and which is for an AI assistant (`audience`), so the panel keeps no list of ids.
+// The keys are one list in one state (state.useInApp.keys) fetched by one function (loadAccessKeys) and drawn for
+// all three tabs: a key made in the Access keys tab is in the other two tabs' pickers without a reload.
 
 const SNIPPET_LABEL_FALLBACK = "Code";
 
@@ -62,21 +65,33 @@ function openCollection() {
     return true;
 }
 
-/** "Use in your app": the collection's keys and the code an app or a website runs. Nothing of the AI assistants tab. */
-export async function loadUseInAppTab() {
-    if (!openCollection()) return;
+/** Only admins see or make a key; the one who may not is told so, and the tab is not left empty. */
+function syncAccessKeysTab() {
     const manage = canManageKeys();
-    // Only admins see keys; the code's warnings tell everyone else what to do (from the API).
     elements.useKeysSection?.classList.toggle("hidden", !manage);
+    elements.useKeysForbidden?.classList.toggle("hidden", manage);
     elements.btnUseKeyNew?.classList.toggle("hidden", !manage);
-    if (manage) await loadAccessKeys();
+}
+
+/** "Access keys": the collection's keys, their cards and the form that makes one. Nothing of the other two tabs. */
+export async function loadAccessKeysTab() {
+    if (!openCollection()) return;
+    syncAccessKeysTab();
+    if (canManageKeys()) await loadAccessKeys();
+    else renderKeysAndMcp();
+}
+
+/** "Code samples": the code an app or a website runs, for the key its picker holds. It reads the same key list. */
+export async function loadCodeTab() {
+    if (!openCollection()) return;
+    if (canManageKeys()) await loadAccessKeys();
     else renderKeysAndMcp();
     await loadSnippets();
 }
 
 /**
- * "AI assistants": the same keys, for the one picker at the top of the tab, then the two MCP samples of the picked
- * one. It loads nothing the Use in your app tab shows, and vice versa: switching tabs loads what that tab shows.
+ * "MCP": the same keys, for the one picker at the top of the tab, then the two MCP samples of the picked
+ * one. It loads no sample another tab shows, and vice versa: switching tabs loads what that tab shows.
  */
 export async function loadAssistantsTab() {
     if (!openCollection()) return;
@@ -98,7 +113,7 @@ async function loadAccessKeys() {
         const picked = state.useInApp.mcpKeyId;
         state.useInApp.mcpKeyId = pickedKeyId(state.useInApp.keys, picked);
         if (picked !== state.useInApp.mcpKeyId) {
-            // The AI assistants tab works with another key now: the tools it listed were the old key's, and the
+            // The MCP tab works with another key now: the tools it listed were the old key's, and the
             // samples of a key that is gone must not stay in the state to be drawn by anything.
             resetMcpConnection();
             state.useInApp.mcpSnippets = null;
@@ -113,7 +128,7 @@ async function loadAccessKeys() {
 }
 
 /**
- * The AI assistants tab with no key to work with — a collection that has none, or a user who may not read one. The
+ * The MCP tab with no key to work with — a collection that has none, or a user who may not read one. The
  * picker is out of the way, the note says what is missing and where it comes from, and the MCP test's buttons stay
  * on the screen looking disabled (mcpTest.js) instead of offering a connection that cannot be made.
  */
@@ -131,7 +146,7 @@ function renderNoKeyState(manage) {
     }
 }
 
-/** Everything drawn from the collection's keys: their cards, the AI assistants tab's picker, samples and test. */
+/** Everything drawn from the collection's keys: their cards, the MCP tab's picker, samples and test. */
 function renderKeysAndMcp() {
     renderAccessKeys();
     renderMcpTest(canManageKeys());
@@ -195,7 +210,7 @@ function showKeyForm(key = null) {
             elements.useKeyLimit.value = values.limit ?? "";
         },
         save: () => saveAccessKey(),
-        dot: { tab: "use" },
+        dot: { tab: "keys" },
         fields: () => ({ name: elements.useKeyName, origins: elements.useKeyOrigins, limit: elements.useKeyLimit }),
     });
     elements.useKeyName.focus();
@@ -241,10 +256,10 @@ export async function saveAccessKey(event) {
         if (data?.accessKey?.id) state.useInApp.keyId = data.accessKey.id;
         hideKeyForm();
         const keyWarnings = Array.isArray(data?.accessKey?.warnings) ? data.accessKey.warnings : [];
-        showToast(keyId ? "Access key saved." : "Access key created. The code below now uses it.", "success", keyWarnings.length ? { issues: keyWarnings } : {});
-        // The keys and the code again. A key is created and deleted in this tab, and the AI
-        // assistants tab loads what it shows when it is opened (its samples of a key that is gone are dropped above).
-        await loadUseInAppTab();
+        showToast(keyId ? "Access key saved." : "Access key created. The code now uses it.", "success", keyWarnings.length ? { issues: keyWarnings } : {});
+        // The key list again, which is what every tab's picker is drawn from. A key is created and deleted in this
+        // tab; the other two load what they show when they are opened (a key that is gone drops its samples above).
+        await loadAccessKeysTab();
         return true;
     } catch (error) {
         showErrorToast(error, "Could not save the access key");
@@ -266,9 +281,8 @@ async function deleteAccessKey(key) {
         await adminMutationRequest(adminAccessKeyUrl(key.id), { method: "DELETE" });
         if (state.useInApp.keyId === key.id) state.useInApp.keyId = "";
         showToast("Access key deleted.", "success");
-        // The keys and the code again. A key is created and deleted in this tab, and the AI
-        // assistants tab loads what it shows when it is opened (its samples of a key that is gone are dropped above).
-        await loadUseInAppTab();
+        // The key list again, as above: the pickers of the other two tabs are drawn from it.
+        await loadAccessKeysTab();
     } catch (error) {
         showErrorToast(error, "Could not delete the access key");
     }
@@ -307,7 +321,7 @@ async function loadSnippets() {
 }
 
 /**
- * The AI assistants tab's own answer: the two samples of the key its picker holds (no mode: they are not a search).
+ * The MCP tab's own answer: the two samples of the key its picker holds (no mode: they are not a search).
  * With no key the answer is not asked for at all: the server would fill the samples with a YOUR_ACCESS_KEY
  * placeholder, which is text the user must not copy into an assistant.
  */
@@ -332,7 +346,7 @@ async function loadMcpSnippets() {
     renderMcpSetup(canManageKeys());
 }
 
-/** The samples an app or a website runs: the AI assistant's samples belong to the AI assistants tab, not to this picker. */
+/** The samples an app or a website runs: the AI assistant's samples belong to the MCP tab, not to this picker. */
 function appSnippets(data) {
     return (data?.snippets || []).filter((snippet) => snippet.audience === "app");
 }
@@ -419,9 +433,9 @@ export function setupUseInAppTab() {
     // The no-key note sends the user to the tab where a key is created, through its own tab button.
     elements.linkUseMcpCreateKey?.addEventListener("click", (event) => {
         event.preventDefault();
-        elements.useTabBtn?.click();
+        elements.keysTabBtn?.click();
     });
-    // The AI assistants tab's picker: the two setup samples carry this key and the test signs in with it.
+    // The MCP tab's picker: the two setup samples carry this key and the test signs in with it.
     elements.useMcpKey?.addEventListener("change", () => {
         state.useInApp.mcpKeyId = elements.useMcpKey.value;
         resetMcpConnection();

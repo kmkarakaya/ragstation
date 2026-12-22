@@ -26,7 +26,7 @@ It demonstrates:
 It also demonstrates:
 
 - sending `x-tenant-id`, `x-user-id`, and `x-request-id` on every request
-- an optional collection access key (`Authorization: Bearer <key>`, created in the admin panel's **Use in your app** tab): with a key, the key decides the tenant and the collection, and a server answers only requests that have one (or an admin session) while its setting *Public API needs an access key* is on (the default); without a key only `x-tenant-id` is used, and only when an admin turned that setting off
+- an optional collection access key (`Authorization: Bearer <key>`, created in the admin panel's **Access keys** tab): with a key, the key decides the tenant and the collection, and a server answers only requests that have one (or an admin session) while its setting *Public API needs an access key* is on (the default); without a key only `x-tenant-id` is used, and only when an admin turned that setting off
 - readiness-driven UI enablement for `query` and `retrieve`
 - rendering `blockers`, `warnings`, and `recommendedActions`
 - rendering effective `embeddingProvider`, `embeddingModel` and `chatModel` metadata from query/retrieve responses

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * The AI assistants tab of the admin panel: the one access key it works with, the MCP setup and the MCP test. Its
+ * The MCP tab of the admin panel: the one access key it works with, the MCP setup and the MCP test. Its
  * protocol helpers (admin/js/mcpProtocol.js) are a plain ES module with no imports and no DOM, loaded here as in
  * the browser; the tab is checked statically.
  */
@@ -103,23 +103,23 @@ describe("admin panel MCP test", () => {
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
   });
 
-  it("gives the MCP content a tab of its own, after Use in your app, and shows nothing MCP in that tab", async () => {
+  it("gives the MCP content a tab of its own, after the code tab, and shows nothing MCP in the key and code tabs", async () => {
     const html = await readAdminFile("index.html");
     const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(tabs, ["ready", "files", "playground", "use", "assistants", "chatbot", "editor"],
-      "the AI assistants tab sits between Use in your app and Chatbot");
+    assert.deepEqual(tabs, ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"],
+      "the MCP tab sits between the Code samples tab and the Chatbot prompt tab");
     assert.ok(html.includes('id="tab-assistants" role="tabpanel"'));
     // Every MCP item is in the new tab and in no other place of the page: once, not twice.
-    const use = tabOf(html, "use", "assistants");
-    assert.ok(!/id="[^"]*mcp/i.test(use), "the Use in your app tab holds no MCP element of its own");
+    const keysAndCode = tabOf(html, "keys", "assistants");
+    assert.ok(!/id="[^"]*mcp/i.test(keysAndCode), "the Access keys and Code samples tabs hold no MCP element of their own");
     const assistants = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpKeySection", "useMcpNoKeyNote", "useMcpConnectionSection", "useMcpPromptSection", "useMcpSection"]) {
-      assert.equal(assistants.split(`id="${id}"`).length - 1, 1, `${id} appears once in the AI assistants tab`);
+      assert.equal(assistants.split(`id="${id}"`).length - 1, 1, `${id} appears once in the MCP tab`);
     }
     // The tab has its own route and its own help topic, like its siblings.
     const [router, help] = await Promise.all([readAdminFile("js/router.js"), readAdminFile("js/helpTopics.js")]);
     assert.ok(router.includes('assistants: "ai-assistants"'), "the tab has its own route");
-    assert.ok(help.includes('assistants: { label: "AI assistants"'), "and its own help topic");
+    assert.ok(help.includes('assistants: { label: "MCP"'), "and its own help topic");
   });
 
   it("says in the tab that an access key is needed when there is none, and where one is created", async () => {
@@ -131,7 +131,7 @@ describe("admin panel MCP test", () => {
     const at = (needle: string) => tab.indexOf(needle);
     assert.ok(at('id="useMcpKeySection"') < at('id="useMcpNoKeyNote"') && at('id="useMcpNoKeyNote"') < at('id="useMcpConnectionSection"'),
       "the note stands where the picker and the setup are");
-    assert.match(tab, /id="linkUseMcpCreateKey"[^>]*>Create an access key in the Use in your app tab<\/a>/, "the link names the tab a key is created in");
+    assert.match(tab, /id="linkUseMcpCreateKey"[^>]*>Create an access key in the Access keys tab<\/a>/, "the link names the tab a key is created in");
     // The two sentences: for one who may create a key, and for one who may not (they cannot, so no link is offered).
     assert.ok(useInApp.includes("This collection has no access key, and an AI assistant cannot connect without one."));
     assert.ok(useInApp.includes("Only an admin can see or create one, so ask an admin for a key for this collection."));
@@ -200,7 +200,7 @@ describe("admin panel MCP test", () => {
     const tab = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpConnectionSection", "useMcpConnectionTitle", "useMcpConnectionDescription", "useMcpConnectionBlock",
       "btnUseMcpConnectionCopy", "useMcpPromptSection", "useMcpPromptTitle", "useMcpPromptDescription", "useMcpPromptBlock", "btnUseMcpPromptCopy"]) {
-      assert.ok(tab.includes(`id="${id}"`), `${id} is in the AI assistants tab`);
+      assert.ok(tab.includes(`id="${id}"`), `${id} is in the MCP tab`);
     }
     // The order the setup follows: the details, then the prompt to paste, then the test of the connection.
     const at = (needle: string) => tab.indexOf(needle);
@@ -231,7 +231,7 @@ describe("admin panel MCP test", () => {
     assert.ok(!/id="useMcpUsage/.test(html), "the section is out of the page");
   });
 
-  it("is an admin-only section of the AI assistants tab that calls the public MCP endpoint with the chosen key", async () => {
+  it("is an admin-only section of the MCP tab that calls the public MCP endpoint with the chosen key", async () => {
     const [html, view, useInApp] = await Promise.all([
       readAdminFile("index.html"),
       readAdminFile("js/views/mcpTest.js"),
@@ -239,7 +239,7 @@ describe("admin panel MCP test", () => {
     ]);
     const tab = tabOf(html, "assistants", "chatbot");
     for (const id of ["useMcpSection", "useMcpKey", "useMcpTool", "useMcpFields", "btnUseMcpConnect", "btnUseMcpCall", "useMcpLog"]) {
-      assert.ok(tab.includes(`id="${id}"`), `${id} is in the AI assistants tab`);
+      assert.ok(tab.includes(`id="${id}"`), `${id} is in the MCP tab`);
     }
     // The page holds one container and no field of its own: a fixed question/k/passage field would be a field for a
     // tool that does not take it.

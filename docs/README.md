@@ -38,7 +38,7 @@ A working browser example of the public API is at [../test_frontend/](../test_fr
 ## Integration in five lines
 
 - Use only versioned routes under `/v1/rag` and `/v1/admin`; the old routes return `404`.
-- Public `/v1/rag` calls send `Authorization: Bearer rsk_...` (a collection access key from the admin panel's **Use in your app** tab) and `x-request-id`. `x-tenant-id` and `x-user-id` count only while an admin has turned off the key requirement. Admin UIs derive those values from the active session instead of sending them.
+- Public `/v1/rag` calls send `Authorization: Bearer rsk_...` (a collection access key from the admin panel's **Access keys** tab) and `x-request-id`. `x-tenant-id` and `x-user-id` count only while an admin has turned off the key requirement. Admin UIs derive those values from the active session instead of sending them.
 - `GET /v1/rag/collections/:collectionId/ready` is the gate for search and answer buttons; it can return `200` while an action is blocked, so read `capabilities`.
 - `retrieve` returns passages. `query` writes an answer and needs a chat LLM; without one it returns `503 CHAT_NOT_CONFIGURED`.
 - Honor `Retry-After` on `429` and `503`; `204` has no body; reindex returns `202`.

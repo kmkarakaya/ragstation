@@ -1,7 +1,7 @@
 import type { DistanceMetric } from "../config.js";
 import { isEmbeddingProvider, type EmbeddingProvider } from "../embeddings/models.js";
 import { INDEX_FORMAT_VERSION } from "../ingestion/chunking.js";
-import { DEFAULT_OCR_LANGUAGES, normalizeOcrLanguages } from "../ocr/settings.js";
+import { LEGACY_OCR_LANGUAGES, normalizeOcrLanguages, storedOcrLanguages } from "../ocr/settings.js";
 import { normalizeJsonMapping, parseJsonMapping, type JsonMapping } from "../ingestion/jsonMapping.js";
 import type { CollectionIndexReason, CollectionIndexSnapshot, CollectionIndexState, RagCollection } from "./types.js";
 
@@ -96,9 +96,7 @@ export function parseCollectionIndexSnapshot(input: unknown): CollectionIndexSna
   try {
     // Stored data can come from another version whose language list or bounds differ. Unknown settings must parse
     // as null (a full rebuild), never as an exception while a collection is merely being read.
-    parsedLanguages = Array.isArray(value.ocrLanguages)
-      ? normalizeOcrLanguages(value.ocrLanguages as string[])
-      : [...DEFAULT_OCR_LANGUAGES];
+    parsedLanguages = storedOcrLanguages(Array.isArray(value.ocrLanguages) ? (value.ocrLanguages as string[]) : null);
   } catch {
     return null;
   }
@@ -210,7 +208,7 @@ function snapshotFieldValue(snapshot: CollectionIndexSnapshot, field: keyof Coll
   if (field === "ocr") return snapshot.ocr === true;
   if (field === "ocrLanguages") {
     if (snapshot.ocr !== true) return null;
-    return snapshot.ocrLanguages ?? [...DEFAULT_OCR_LANGUAGES];
+    return snapshot.ocrLanguages ?? [...LEGACY_OCR_LANGUAGES];
   }
   if (field === "vectorStore") return snapshot.vectorStore ?? DEFAULT_VECTOR_STORE;
   if (field === "jsonMapping") return snapshot.jsonMapping ?? normalizeJsonMapping(null);

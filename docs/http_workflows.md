@@ -63,7 +63,7 @@ Use `/ready` for environment or deployment diagnostics. For collection-specific 
 
 ## 1. Public RAG Flow
 
-The examples send `x-tenant-id` (no access key). An app with a collection access key sends `-H "Authorization: Bearer $ACCESS_KEY"` instead; the key then decides the tenant and allows only its collection. A server with *Public API needs an access key* on (Settings > Apps & websites; the default) answers only requests with a key (or an admin session), so the `x-tenant-id` examples only work after an admin turned it off. Ready-to-use code for a collection: `GET /v1/admin/collections/:collectionId/snippets` (admin panel: **Use in your app**).
+The examples send `x-tenant-id` (no access key). An app with a collection access key sends `-H "Authorization: Bearer $ACCESS_KEY"` instead; the key then decides the tenant and allows only its collection. A server with *Public API needs an access key* on (Settings > Apps & websites; the default) answers only requests with a key (or an admin session), so the `x-tenant-id` examples only work after an admin turned it off. Ready-to-use code for a collection: `GET /v1/admin/collections/:collectionId/snippets` (admin panel: **Code samples**).
 
 ### List visible collections
 

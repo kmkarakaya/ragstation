@@ -121,10 +121,16 @@ function argumentFor(property, value) {
  * else the server's own setting (`maxSearchFiles`, the panel's Settings > Apps & websites), else no cap.
  */
 export function mcpDocumentsLimit(tool, serverLimit) {
-    const stated = Number(schemaProperties(tool)?.files?.maxItems);
-    if (Number.isFinite(stated) && stated > 0) return stated;
+    const stated = mcpDocumentsSchemaLimit(tool);
+    if (stated !== null) return stated;
     const setting = Number(serverLimit);
     return Number.isFinite(setting) && setting > 0 ? setting : null;
+}
+
+/** The number the tool's own schema states for `files` (`maxItems`), or null when it states none. */
+export function mcpDocumentsSchemaLimit(tool) {
+    const stated = Number(schemaProperties(tool)?.files?.maxItems);
+    return Number.isFinite(stated) && stated > 0 ? stated : null;
 }
 
 /**
@@ -150,4 +156,46 @@ export function mcpDocumentList(result) {
 export function mcpCapDocumentChoice(chosen, limit) {
     if (!Number.isFinite(limit) || limit <= 0 || chosen.length <= limit) return { kept: [...chosen], dropped: [] };
     return { kept: chosen.slice(0, limit), dropped: chosen.slice(limit) };
+}
+
+/**
+ * What the MCP test's documents picker shows: one row per document of the collection's list, each with whether it
+ * is checked and whether it can be checked at all, the names that are picked (what a call sends), whether **Clear**
+ * has anything to clear, and the note under the list.
+ *
+ * Pure, so the picker's rules are tested without a browser and the view only draws what this answers. The rows are
+ * check boxes, so choosing and un-choosing one document is the same click, and the limit is visible before anyone
+ * reaches it: a document that does not fit is greyed out rather than refused on the click. `limitLabel` names where
+ * the number comes from, so the note can point at the setting that changes it.
+ */
+export function mcpDocumentsPicker(input = {}) {
+    const names = (Array.isArray(input.names) ? input.names : []).filter((name) => typeof name === "string" && name !== "");
+    const limit = Number.isFinite(input.limit) && input.limit > 0 ? Math.floor(input.limit) : null;
+    const empty = { rows: [], picked: [], clearable: false };
+    if (input.loading) return { ...empty, note: "Loading the collection's documents…" };
+    if (input.error) {
+        return { ...empty, note: `Could not list the documents: ${input.error}. Nothing can be picked, so a call would search the whole collection.` };
+    }
+    if (names.length === 0) {
+        return { ...empty, note: `${input.listNote || "The collection's document list is empty."} Nothing to pick, so a call searches the whole collection.` };
+    }
+
+    const chosen = new Set((Array.isArray(input.chosen) ? input.chosen : []).map(String));
+    // The list's own order, so what a call sends does not depend on the order the documents were checked in.
+    const { kept, dropped } = mcpCapDocumentChoice(names.filter((name) => chosen.has(name)), limit);
+    const picked = new Set(kept);
+    const full = limit !== null && kept.length >= limit;
+    const label = input.limitLabel ? ` (${input.limitLabel})` : "";
+    const parts = [`${kept.length} of ${names.length} picked.`];
+    if (input.listNote) parts.push(`(${input.listNote})`);
+    if (limit !== null) parts.push(`At most ${limit} of them${label}.`);
+    if (full) parts.push("Un-check one to choose another.");
+    if (kept.length === 0) parts.push("None picked searches the whole collection.");
+    if (dropped.length > 0) parts.push(`Over the limit, left out: ${dropped.join(", ")}.`);
+    return {
+        rows: names.map((name) => ({ name, checked: picked.has(name), disabled: full && !picked.has(name) })),
+        picked: kept,
+        clearable: kept.length > 0,
+        note: parts.join(" "),
+    };
 }

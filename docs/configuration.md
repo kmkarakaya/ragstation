@@ -3,7 +3,7 @@
 One server serves one organisation: the admin is the server's owner. Settings live in two places, with one rule: **`.env` is the machine; the admin panel is everything else.**
 
 1. **`.env`** (or the process environment): the machine the server runs on (port, vector database and its address, folders, CPU threads). Set once at install, read at start; a change needs a restart. Every variable is optional.
-2. **The admin panel** (**Settings**, **Users**, **Embedding services**, **Chat services**, **Use in your app**): everything else. It is stored in the registry (`data/registry.sqlite`) and applies at once, without a restart.
+2. **The admin panel** (**Settings**, **Users**, **Embedding services**, **Chat services**, a collection's **Access keys**): everything else. It is stored in the registry (`data/registry.sqlite`) and applies at once, without a restart.
 
 There is no config file. Every setting has a default, so a fresh server runs without any setup; the first start only asks you to create the first admin (see [admin_auth.md](./admin_auth.md)).
 
@@ -101,7 +101,7 @@ API: `GET /v1/admin/settings` and `PUT /v1/admin/settings`, see [admin_api_endpo
 | Housekeeping | Keep log entries (`logRetentionDays`) | empty | 1 to 3650; older operational and audit log entries are deleted daily. Empty = keep all |
 | Housekeeping | Folder check interval (`folderScanIntervalMinutes`) | 5 minutes | 0 to 1440; 0 = never (re-index by hand). How often collections that read a server folder are checked for changed files and re-indexed ([how](./operations.md#index-lifecycle-and-cleanup)); has no effect while `RAG_SOURCE_FOLDERS_DIR` is not set |
 | Housekeeping | Check for new versions (`checkForUpdates`) | **on** | Admins see in the panel when a newer RAGStation release is available. The admin's browser asks GitHub's public releases API (once per page load); the server sends nothing. Off: the panel does not ask |
-| Audit log | Keep questions (`auditQuestionText`) | **off** | On: the audit log keeps the question of each query and retrieve (apps, websites and the Playground), the first 500 characters. Questions can contain personal data (GDPR / KVKK). Answers are never kept |
+| Audit log | Keep questions (`auditQuestionText`) | **off** | On: the audit log keeps the question of each query and retrieve (apps, websites and the panel's Try it tab), the first 500 characters. Questions can contain personal data (GDPR / KVKK). Answers are never kept |
 | Audit log | Keep users' addresses and browsers (`auditClientDetails`) | **off** | On: the audit log keeps the IP address and the user agent (first 200 characters) of each request from apps and websites. Personal data. Refused requests, sign-ins and admin actions always keep the address (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
 
 The "New collections" values are only what a new collection starts with; each collection keeps its own (change it in the collection's settings). The "Answers" values apply to every chat service. A stored value that is no longer valid (for example after an upgrade changed a range) is ignored with a log line and its default is used.
@@ -110,8 +110,8 @@ Other things managed in the panel, each with its own API:
 
 - **Users** and the sign-in: [admin_auth.md](./admin_auth.md).
 - **Embedding services** and **Chat services**: the connections to an embedding or chat API (Ollama, OpenAI, ...), with their API keys. Added at runtime, stored per tenant, no restart. The built-in model needs no service. Which service and model answer `/query` is chosen under **Chat services**.
-- **Use in your app**: access keys and code samples for a collection.
-- **AI assistants**: the same collection's setup for an AI assistant over the [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp) — the one access key the tab works with, the connection details, the setup prompt and a test of the server. What a key did over MCP is in the **Audit log** view.
+- **Access keys**: the collection's access keys, and the code samples that carry one (**Code samples**).
+- **MCP**: the same collection's setup for an AI assistant over the [MCP server](./user_api_endpoints.md#mcp-server-post-v1ragmcp) — the one access key the tab works with, the connection details, the setup prompt and a test of the server. What a key did over MCP is in the **Audit log** view.
 
 API keys of services are stored in the registry, never returned by the API and redacted from errors.
 
@@ -129,7 +129,7 @@ No embedding or chat service comes from `.env` any more. Add them in the admin p
 
 See the README, Level 4 and Level 5.
 
-Access keys for apps and websites are created per collection (admin panel: **Use in your app**); see [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
+Access keys for apps and websites are created per collection (admin panel: **Access keys**); see [Access keys](./user_api_endpoints.md#access-keys-websites-and-cors).
 
 ## Settings that moved or were removed
 

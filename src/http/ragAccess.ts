@@ -68,14 +68,14 @@ function allowOrigin(res: Response, origin: string): void {
  *   are not affected. Access-Control-Allow-Credentials is never sent: cookies never cross websites.
  * - `Authorization: Bearer <access key>`: the request runs as the key's tenant, may read only the key's collection
  *   and is rate limited by the key; the x-tenant-id header is ignored.
- * - Without a key: with "Public API needs an access key" (Settings) only an admin session is accepted (the panel's Playground);
+ * - Without a key: with "Public API needs an access key" (Settings) only an admin session is accepted (the panel's Try it tab);
  *   otherwise the x-tenant-id header is used, as before.
  */
 /** The MCP server's path inside /v1/rag; it takes only access keys. */
 const MCP_PATH = /^\/mcp\/?$/;
 
 export const MCP_ACCESS_KEY_REQUIRED_MESSAGE = "The MCP server needs a collection access key: send it as \"Authorization: Bearer rsk_...\". "
-  + "Admins create keys in the admin panel (the collection's Use in your app page).";
+  + "Admins create keys in the admin panel (the collection's Access keys tab).";
 
 export function createRagAccessMiddleware(deps: {
   registry?: CollectionRegistry;

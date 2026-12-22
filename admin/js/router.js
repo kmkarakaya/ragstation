@@ -8,7 +8,7 @@ import { changeJobsStatusFilter, closeJobDetail, openJobDetail } from "./views/j
 
 /**
  * Hash routes, so reload, back/forward and shared links keep the place in the panel:
- *   #/collections, #/collections/new, #/collections/<id>/<readiness|documents|playground|use-in-your-app|ai-assistants|chatbot|settings>,
+ *   #/collections, #/collections/new, #/collections/<id>/<readiness|documents|playground|access-keys|use-in-your-app|ai-assistants|chatbot|settings>,
  *   #/services/embedding, #/services/chat, #/jobs, #/audit, #/users, #/settings, #/health
  * UI actions record the route (pushState); back/forward and edited URLs apply it.
  */
@@ -25,7 +25,10 @@ const VIEW_ROUTES = {
     health: "health",
 };
 const ROUTE_VIEWS = Object.fromEntries(Object.entries(VIEW_ROUTES).map(([view, route]) => [route, view]));
-const TAB_ROUTES = { ready: "readiness", files: "documents", playground: "playground", use: "use-in-your-app", assistants: "ai-assistants", chatbot: "chatbot", editor: "settings" };
+// `use` keeps its old route name: the tab was the API tab's, and the address `#/collections/<id>/use-in-your-app`
+// was already shared and documented for the code that goes into an app. It opens the code now, which every role can
+// read; the keys of the old tab have their own tab and their own route, `access-keys`.
+const TAB_ROUTES = { ready: "readiness", files: "documents", playground: "playground", keys: "access-keys", use: "use-in-your-app", assistants: "ai-assistants", chatbot: "chatbot", editor: "settings" };
 const ROUTE_TABS = Object.fromEntries(Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab]));
 
 let applying = false;

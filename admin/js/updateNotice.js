@@ -5,9 +5,10 @@ import { elements, state } from "./state.js";
 import { fetchNewerRelease } from "./updateCheck.js";
 
 /**
- * The version link and the "vX.Y.Z available" notice in the sidebar footer. A pure client of GET /v1/admin/server-info
- * (`release`): the notice is for admins (manageSettings) and only while the setting Check for new versions is on. The
- * browser asks GitHub once per page load; any failure shows nothing. GitHub's answer is rendered as text only.
+ * The version link and the "vX.Y.Z available" notice under the name in the sidebar, at the top. A pure client of
+ * GET /v1/admin/server-info (`release`): the notice is for admins (manageSettings) and only while the setting Check
+ * for new versions is on. The browser asks GitHub once per page load; any failure shows nothing. GitHub's answer is
+ * rendered as text only.
  */
 
 /** The newer release found by this page load: { version, url }, or null. */
@@ -19,12 +20,13 @@ function updateShown() {
     return Boolean(release?.checkForUpdates) && canAdminAction("manageSettings");
 }
 
-/** Fills the footer from server-info and, once per page load, looks for a newer release. */
-export function applyVersionFooter() {
+/** Fills the version line from server-info and, once per page load, looks for a newer release. */
+export function applyVersionInfo() {
     const info = state.serverInfo;
     const link = elements.appVersion;
     if (link) {
-        link.textContent = info?.version ? `RAGStation v${info.version}` : "";
+        // The name is the heading above it, so the line carries the version alone.
+        link.textContent = info?.version ? `v${info.version}` : "";
         if (info?.release?.notesUrl) link.setAttribute("href", info.release.notesUrl);
         else link.removeAttribute("href");
     }
