@@ -74,6 +74,30 @@ describe("filesStoredUnderAnotherRoot", () => {
     assert.equal(storedUnderAnotherRoot("/app/hr/policies/leave.pdf.txt", file), false);
   });
 
+  // One collection, two documents whose names end the same way. Only the document the request names stands for a
+  // stored path, so no search of one is ever answered with the other's chunks.
+  const top = { name: "notes.md", sourcePath: "C:/Codes/radar-rag/data/collections/c1/notes.md" };
+  const below = { name: "hr/notes.md", sourcePath: "C:/Codes/radar-rag/data/collections/c1/hr/notes.md" };
+
+  it("never takes another document's path for the document, under this root or under another", () => {
+    assert.equal(storedUnderAnotherRoot(below.sourcePath, top), false,
+      "the path this server builds for hr/notes.md is that document, not notes.md under another root");
+    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/hr/notes.md", top), false, "spelled the same way");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/notes.md", top), false, "hr/notes.md under another root");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/notes/notes.md", top), false, "a sub-folder is not part of the name");
+    assert.equal(storedUnderAnotherRoot(top.sourcePath, top), false, "the path this server builds for notes.md");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/notes.md", top), true, "notes.md itself under another root");
+    assert.equal(storedUnderAnotherRoot("E:/backup/data/collections/c1/hr/notes.md", below), true, "hr/notes.md itself under another root");
+  });
+
+  it("recognises a document under another root with Turkish letters, spaces and either separator", () => {
+    const turkish = { name: "çalışan raporu 2026.md", sourcePath: "C:\\Codes\\radar-rag\\data\\collections\\c1\\çalışan raporu 2026.md" };
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/çalışan raporu 2026.md", turkish), true);
+    assert.equal(storedUnderAnotherRoot("C:/Codes/radar-rag/data/collections/c1/çalışan raporu 2026.md", turkish), true, "the other machine's separator");
+    assert.equal(storedUnderAnotherRoot("D:\\rag\\data\\collections\\c1\\çalışan raporu 2026.md", turkish), true, "a folder that moved");
+    assert.equal(storedUnderAnotherRoot("/app/data/collections/c1/hr/çalışan raporu 2026.md", turkish), false, "the namesake in a sub-folder");
+  });
+
   it("answers the documents of the scope whose chunks are stored under another root, from the adapter's read", async () => {
     const scope = {
       files: ["contract.pdf", "hr/policies/leave.pdf"],
@@ -311,5 +335,53 @@ describe("resolveSearchFiles", () => {
     });
     assert.deepEqual(resolved.files, ["a.md", "a.md"]);
     assert.equal(resolved.documents.length, 1);
+  });
+});
+
+// A collection that reads a server folder: its documents are named by their path inside that folder, and the same
+// two names can end the same way there as in an upload collection.
+describe("the other-root check of a folder collection", () => {
+  let runtimeConfig: ResolvedConfig;
+  let sourceFoldersDir: string;
+  let cleanup: (() => Promise<void>) | undefined;
+  before(async () => {
+    const made = await makeTestRuntimeConfig();
+    sourceFoldersDir = path.join(made.projectRoot, "server-folders");
+    runtimeConfig = { ...made.runtimeConfig, sourceFoldersDir };
+    cleanup = made.cleanup;
+    for (const name of ["hr/notes.md", "hr/policies/notes.md"]) {
+      const target = path.join(sourceFoldersDir, ...name.split("/"));
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, "x");
+    }
+  });
+  after(async () => {
+    await cleanup?.();
+  });
+
+  it("answers the collection's own document under another root, and not the namesake one folder down", async () => {
+    const resolved = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-folder", sourceFolder: "hr" },
+      files: ["notes.md"],
+    });
+    assert.deepEqual(storedPathsOf(resolved), [path.join(sourceFoldersDir, "hr", "notes.md")],
+      "the document is the one at the top of the collection's server folder");
+
+    // The same folder as another checkout of the server would see it, with both documents' chunks stored there.
+    const otherRoot = path.join(path.dirname(runtimeConfig.projectRoot), "another-checkout", "server-folders");
+    const adapter = {
+      async distinctSourcePaths() {
+        return [
+          path.join(otherRoot, "hr", "policies", "notes.md"),
+          path.join(otherRoot, "hr", "notes.md"),
+        ];
+      },
+    } as unknown as Parameters<typeof filesStoredUnderAnotherRoot>[0]["adapter"];
+
+    const found = await filesStoredUnderAnotherRoot({ adapter, collectionName: "rag_default_col-folder", scope: resolved });
+    assert.deepEqual(found.map((entry) => entry.document), resolved.documents);
+    assert.deepEqual(found.map((entry) => entry.storedPaths), [[path.join(otherRoot, "hr", "notes.md")]],
+      "the sub-folder's namesake is another document, so its stored path is not answered for notes.md");
   });
 });
