@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { after, before, describe, it } from "node:test";
-import { normalizeOcrLanguages } from "../src/ocr/settings.js";
+import { normalizeOcrLanguages, storedOcrLanguages } from "../src/ocr/settings.js";
 import { assertDiskSpaceForOcrData, ensureOcrLanguageData, WarmWorkerPool } from "../src/ocr/tesseract.js";
 
 describe("OCR language settings and data cache", () => {
@@ -23,7 +23,9 @@ describe("OCR language settings and data cache", () => {
 
   it("normalizes languages deterministically and validates them", () => {
     assert.deepEqual(normalizeOcrLanguages([" TUR", "eng", "tur", "ENG"]), ["eng", "tur"]);
-    assert.deepEqual(normalizeOcrLanguages(null), ["eng"]);
+    assert.deepEqual(normalizeOcrLanguages(null), ["eng", "tur"], "a new collection reads English and Turkish");
+    assert.deepEqual(storedOcrLanguages(null), ["eng"], "stored data that names none keeps the older default");
+    assert.deepEqual(storedOcrLanguages(["tur", "eng"]), ["eng", "tur"]);
     assert.throws(() => normalizeOcrLanguages(["not-a-language"]), /Unknown OCR language/);
     assert.throws(() => normalizeOcrLanguages(["eng", "tur", "fra", "deu", "spa", "ita"]), /At most 5/);
     // These exist in the large legacy tesseract data, but not in the LSTM-only packages this reader downloads.

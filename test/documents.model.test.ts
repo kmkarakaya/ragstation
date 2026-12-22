@@ -11,6 +11,7 @@ import { collectionFolder } from "../src/documents/collectionFiles.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import { SUPPORTED_EXTENSIONS } from "../src/ingestion/pipeline.js";
 import { recommendedActionFor } from "../src/readiness.js";
+import { DEFAULT_OCR_LANGUAGES } from "../src/ocr/settings.js";
 import {
   buildCreateCollectionInput,
   buildCreateValidationDraft,
@@ -139,6 +140,30 @@ describe("document management model", () => {
     assert.deepEqual(state.changedFields, []);
   });
 
+  it("keeps the languages an existing collection reads when the default of a new one changes", () => {
+    // A collection indexed before the default gained `tur`: its snapshot names its own list.
+    const indexed = {
+      distanceMetric: "l2" as const,
+      chunkSize: 500,
+      chunkOverlap: 200,
+      embeddingProvider: "builtin" as const,
+      embeddingModel: "m",
+      activePhysicalCollection: "rag_x_v1",
+      ocr: true,
+      ocrLanguages: ["eng"],
+    };
+    const state = buildCollectionIndexState(indexed, parseCollectionIndexSnapshot({ ...indexed, ocrLanguages: ["eng"] }));
+    assert.equal(state.status, "synced");
+    assert.deepEqual(state.changedFields, []);
+    // A stored value that names no languages (a registry from before the ocr_languages column) reads the list the
+    // releases of that time meant, not the default a new collection gets today.
+    const unnamed = parseCollectionIndexSnapshot({ ...indexed, ocrLanguages: undefined });
+    assert.deepEqual(unnamed?.ocrLanguages, ["eng"]);
+    const unnamedState = buildCollectionIndexState({ ...indexed, ocrLanguages: ["eng"] }, unnamed);
+    assert.equal(unnamedState.status, "synced");
+    assert.deepEqual(unnamedState.changedFields, []);
+  });
+
   it("treats a stored OCR language list outside the current bounds as unknown settings instead of throwing", () => {
     const malformedSnapshot = {
       distanceMetric: "l2",
@@ -182,7 +207,7 @@ describe("document management model", () => {
   it("defaults OCR off with the default languages, and classifies OCR changes by whether OCR is active", async () => {
     const input = buildCreateCollectionInput({ displayName: "OCR" }, runtimeConfig);
     assert.equal(input.ocr, false);
-    assert.deepEqual(input.ocrLanguages, ["eng"]);
+    assert.deepEqual(input.ocrLanguages, [...DEFAULT_OCR_LANGUAGES]);
 
     const collection = await createCollection();
     const offLanguages = await validateCollectionDraft(
@@ -194,8 +219,9 @@ describe("document management model", () => {
     );
     assert.deepEqual(offLanguages.impact.reindexFields, [], "inactive languages do not shape the index yet");
 
+    // A list that differs from the one the collection already holds (the default it was created with).
     const turningOn = await validateCollectionDraft(
-      buildUpdateValidationDraft(collection, { ocr: true, ocrLanguages: ["tur", "eng"] }),
+      buildUpdateValidationDraft(collection, { ocr: true, ocrLanguages: ["tur", "eng", "fra"] }),
       runtimeConfig,
       registry,
       context,

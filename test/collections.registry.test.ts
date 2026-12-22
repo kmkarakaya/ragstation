@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import Database from "better-sqlite3";
 import { createSqliteCollectionRegistry, STALE_JOB_ERROR } from "../src/collections/sqliteRegistry.js";
 import { createPhysicalCollectionName } from "../src/collections/ids.js";
+import { DEFAULT_OCR_LANGUAGES } from "../src/ocr/settings.js";
 import type {
   CollectionRegistry,
   CreateCollectionInput,
@@ -249,7 +250,9 @@ describe("sqlite collection registry", () => {
     assert.deepEqual((await registry.getVisibleCollection(context, created.id))?.ocrLanguages, ["eng", "tur"]);
 
     const reset = await registry.updateCollection(context, created.id, { ocrLanguages: null });
-    assert.deepEqual(reset.ocrLanguages, ["eng"]);
+    assert.deepEqual(reset.ocrLanguages, [...DEFAULT_OCR_LANGUAGES], "emptying the list resets it to the default");
+    const plain = await registry.createCollection(context, { ...collectionInput, displayName: "OCR default" });
+    assert.deepEqual(plain.ocrLanguages, [...DEFAULT_OCR_LANGUAGES], "a new collection that names none gets the default");
     const off = await registry.updateCollection(context, created.id, { ocr: false, ocrLanguages: ["tur"] });
     assert.equal(off.ocr, false);
     assert.deepEqual(off.ocrLanguages, ["tur"], "the choice is kept while OCR is off");

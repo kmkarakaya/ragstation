@@ -52,7 +52,7 @@ Example response:
     "hybridSearch": true,
     "neighbourPassages": true,
     "ocr": false,
-    "ocrLanguages": ["eng"]
+    "ocrLanguages": ["eng", "tur"]
   },
   "modelDefaults": {
     "embeddingProvider": "builtin",
@@ -119,7 +119,7 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "maxWindow": 3
   },
   "ocr": {
-    "defaultLanguages": ["eng"],
+    "defaultLanguages": ["eng", "tur"],
     "maxLanguages": 5,
     "languages": ["eng", "tur", "..."]
   },
@@ -521,8 +521,9 @@ A collection can OCR scanned PDF pages and image files while indexing. A PDF is 
 | Field | Meaning |
 | --- | --- |
 | `ocr` | `true` or `false`. Left out on create = `false` (also `GET /v1/admin/config/defaults` `collectionDefaults.ocr`). Collections that existed before OCR have `false` until it is switched on. |
-| `ocrLanguages` | 1-5 tesseract.js-data language codes, for example `["tur", "eng"]`. On create, `null` or omitted = `["eng"]` (the default in `GET /v1/admin/server-info` `ocr`); on `PATCH`, omitted leaves them unchanged and `null` resets them to the default. The server lower-cases them, removes duplicates and sorts them. Unknown codes are `400 INVALID_REQUEST_BODY`. |
+| `ocrLanguages` | 1-5 tesseract.js-data language codes, for example `["tur", "eng"]`. On create, `null` or omitted = `["eng", "tur"]`, the default of a new collection (the same list in `GET /v1/admin/server-info` `ocr` and `GET /v1/admin/config/defaults` `collectionDefaults.ocrLanguages`); on `PATCH`, omitted leaves them unchanged and `null` resets them to that default. The server lower-cases them, removes duplicates and sorts them. Unknown codes are `400 INVALID_REQUEST_BODY`. |
 
+- The default reaches **new collections only**. Every collection stores its own list, so a change of that default changes nothing that already exists: an existing collection keeps reading the languages it was created with, it is not marked `reindex_required` by the change, and a collection created before the default was `["eng", "tur"]` keeps `["eng"]` (it gets the new default when you empty its box, which resets it).
 - Changing `ocr`, or changing `ocrLanguages` while OCR is on, makes the collection `reindex_required`. The next re-index is **still incremental** and reads only the files that need OCR (see `ocrNeed` under [the documents endpoints](#get-v1admincollectionscollectionidfiles)): a file whose text OCR does not touch — a PDF whose pages all have a text layer, a text file, anything OCR does not apply to — is copied from the active index with its chunks and vectors. A file whose OCR is not known (never read, or changed since it was read) is read again, which is the safe side. Changing languages while OCR is off is kept but does not by itself require a re-index; they are used when OCR is switched on. (`ocr_changed` was the reason for that rebuild before; jobs recorded by earlier versions still carry it.)
 - The language data is downloaded once per language into the OCR cache under the model cache (`models/ocr` by default), never embedded in the Docker image. If the download or the OCR engine cannot start, the file is skipped with the clear error in `FILE_SKIPPED`. A page that times out, cannot be rendered or exceeds the per-file OCR page limit does not fail the file: the job reports `FILE_WARNING` with `FILE_OCR_INCOMPLETE`; low-confidence text is still indexed and reported as `FILE_OCR_LOW_CONFIDENCE`. Because an incremental re-index copies unchanged files, use a full re-index to try partly OCR'd files again after a transient failure.
 - Limits, so that one file cannot hold OCR or the server's memory: 30 s to recognize a page and 30 s to render it (a render cannot be stopped midway, so a page whose render takes longer ends that file's OCR, and the later pages are named in `FILE_OCR_INCOMPLETE`), at most 100 pages and 15 minutes of OCR per file (the pages after either limit are named in `FILE_OCR_INCOMPLETE`), a page rendered at 1600 pixels wide and at most 8 million pixels (a very tall or thin page is rendered narrower), and an image of at most 40 million pixels (width x height, read from the file's header before it is decoded). An image file that is not a readable PNG or JPEG gives `FILE_OCR_INCOMPLETE`, and a PNG whose chunks or checksums are broken is refused before the OCR engine decodes it, with the same warning and its reason in the message.

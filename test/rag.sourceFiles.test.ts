@@ -7,6 +7,7 @@ import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
 import { fakeVectorStore, fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 import { RagQueryError, retrieveSources, type KeywordChunkFetcher } from "../src/rag.js";
+import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
 
 /** The three files of the keyword index, by the chunk id prefix the fake fetcher uses. */
 const SOURCE_PATHS: Record<string, string> = {
@@ -29,6 +30,8 @@ describe("a retrieval limited to given documents", () => {
       vectorStoreAdapter,
       sourceFiles: {
         files: ["contract.pdf", "hr/izin raporu 2026.pdf"],
+        folder: "/app/data/collections/c1",
+        listed: ["contract.pdf", "hr/izin raporu 2026.pdf"],
         documents: [
           { name: "contract.pdf", sourcePath: "/app/data/collections/c1/contract.pdf" },
           { name: "hr/izin raporu 2026.pdf", sourcePath: "/app/data/collections/c1/hr/izin raporu 2026.pdf" },
@@ -68,6 +71,8 @@ describe("a retrieval limited to given documents", () => {
       fetchKeywordChunks,
       sourceFiles: {
         files: ["a.txt", "hr/izin raporu.txt"],
+        folder: "/app/data/collections/c1",
+        listed: ["a.txt", "b.txt", "hr/izin raporu.txt"],
         documents: [
           { name: "a.txt", sourcePath: SOURCE_PATHS.a! },
           { name: "hr/izin raporu.txt", sourcePath: SOURCE_PATHS.c! },
@@ -96,6 +101,8 @@ describe("a retrieval limited to given documents", () => {
   // The three ways a search that named documents can come back with nothing.
   const named = {
     files: ["contract.pdf", "hr/izin raporu.pdf"],
+    folder: "/srv/rag/data/collections/c1",
+    listed: ["contract.pdf", "hr/izin raporu.pdf"],
     documents: [
       { name: "contract.pdf", sourcePath: "/srv/rag/data/collections/c1/contract.pdf" },
       { name: "hr/izin raporu.pdf", sourcePath: "/srv/rag/data/collections/c1/hr/izin raporu.pdf" },
@@ -184,6 +191,47 @@ describe("a retrieval limited to given documents", () => {
     await store.deleteCollection({ name });
   });
 
+  it("searches the named documents where the index stores them, when another root built the index", async () => {
+    // The index was built by a server that saw the collection's folder under another root (the Docker stack sees
+    // this very folder as /app/data/collections/c1), so its chunks carry that root's paths and the filter this
+    // server builds for them matches none. The chunks ARE the named documents': the search runs on the paths the
+    // index stores, and they come back, instead of a 409 that sends the owner to re-index an index that is fine.
+    const store = createMemoryVectorStoreAdapter();
+    const name = "rag_default_c1";
+    await store.createCollection({ name, distanceMetric: "cosine" });
+    // The vector of the mocked query embedding of this file, so every chunk is at distance 0.
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+    const chunks = named.documents.map((document, index) => new Document({
+      id: `mine:${index}`,
+      pageContent: `the leave policy of ${document.name}`,
+      metadata: {
+        documentId: `mine-${index}`,
+        chunkIndex: index,
+        sourcePath: document.sourcePath.replace("/srv/rag/", "/app/"),
+      },
+    }));
+    await store.vectorStore(name, embeddings as never).addVectors(
+      chunks.map(() => [0.1, 0.2, 0.3]),
+      chunks,
+      { ids: chunks.map((chunk) => chunk.id!) },
+    );
+
+    const result = await retrieveSources("how many leave days?", {
+      collectionName: name,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter: store,
+      sourceFiles: named,
+    });
+
+    assert.deepEqual(result.sources.map((source) => source.documentId).sort(), ["mine-0", "mine-1"],
+      "the named documents' chunks, found under the paths the index stores");
+    // A chunk's stored path that is under a root this server does not have is cited by its file name: no server
+    // path leaves the API (src/paths.ts publicSourcePath), so the answer names the document and not the root.
+    assert.deepEqual(result.sources.map((source) => source.sourcePath).sort(), ["contract.pdf", "izin raporu.pdf"]);
+    await store.deleteCollection({ name });
+  });
+
   it("answers the search as before when the chunks are under this server's root", async () => {
     // Valid names, chunks stored under the current root, and none of them within the threshold: nothing to say.
     const vectorStoreAdapter = fakeVectorStoreAdapter({
@@ -225,5 +273,93 @@ describe("a retrieval limited to given documents", () => {
     assert.deepEqual(result.sources, [], "the threshold still decides");
     assert.equal(result.thresholdLeftOut, 1);
     assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [], "a search that found chunks is never slowed by the check");
+  });
+});
+
+// A collection that holds two documents whose names end the same way (`notes.md` and `hr/notes.md`): a search of
+// one may never be answered with the other's passages, whatever root the index was built under.
+describe("a search that names a document another document shares its name with", () => {
+  const name = "rag_default_c1";
+  /** The query embedding the mocked `BuiltinEmbeddings.embedQuery` answers, so every chunk is at distance 0. */
+  const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+
+  /** A collection whose index holds one chunk, `text`, stored at `storedPath`. */
+  async function storeWith(storedPath: string, text: string): Promise<VectorStoreAdapter> {
+    const store = createMemoryVectorStoreAdapter();
+    await store.createCollection({ name, distanceMetric: "cosine" });
+    const chunk = new Document({
+      id: "chunk:0",
+      pageContent: text,
+      metadata: { documentId: "the-other-document", chunkIndex: 0, sourcePath: storedPath },
+    });
+    await store.vectorStore(name, embeddings as never).addVectors([[0.1, 0.2, 0.3]], [chunk], { ids: [chunk.id!] });
+    return store;
+  }
+
+  it("does not answer a sub-folder's document for a name the collection also holds at its root", async () => {
+    // The collection holds `notes.md` and `hr/notes.md`; the index has the second one's chunk and none of the
+    // first. A search of `notes.md` finds no chunk, and the check must not take `hr/notes.md`'s stored path for
+    // it — that would answer the search with another document's passages.
+    const folder = "C:/Codes/radar-rag/data/collections/c1";
+    const vectorStoreAdapter = await storeWith(`${folder}/hr/notes.md`, "the hr note");
+    const result = await retrieveSources("the note", {
+      collectionName: name,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter,
+      sourceFiles: { files: ["notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
+    });
+    assert.deepEqual(result.sources, [], "notes.md has no chunk in the index, so nothing is answered");
+  });
+
+  it("does not answer a sub-folder's document under another root either", async () => {
+    // The same collection, indexed under the Docker root: the stored path is another root's, which is what the
+    // other-root check is for — but it is another document's path, not this document's.
+    const folder = "C:/Codes/radar-rag/data/collections/c1";
+    const vectorStoreAdapter = await storeWith("/app/data/collections/c1/hr/notes.md", "the hr note");
+    const result = await retrieveSources("the note", {
+      collectionName: name,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter,
+      sourceFiles: { files: ["notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }] },
+    });
+    assert.deepEqual(result.sources, [], "hr/notes.md is another document of the collection, under any root");
+  });
+
+  it("still answers the document that lives in the sub-folder, on either root", async () => {
+    // The fix is not "no sub-folder path": the document the request names by its full name comes back.
+    const folder = "C:/Codes/radar-rag/data/collections/c1";
+    for (const storedPath of [`${folder}/hr/notes.md`, "/app/data/collections/c1/hr/notes.md"]) {
+      const vectorStoreAdapter = await storeWith(storedPath, "the hr note");
+      const result = await retrieveSources("the note", {
+        collectionName: name,
+        ...EMBEDDING,
+        runtimeConfig: config,
+        vectorStoreAdapter,
+        sourceFiles: { files: ["hr/notes.md"], folder, listed: ["notes.md", "hr/notes.md"], documents: [{ name: "hr/notes.md", sourcePath: `${folder}/hr/notes.md` }] },
+      });
+      assert.deepEqual(result.sources.map((source) => source.documentId), ["the-other-document"], storedPath);
+    }
+  });
+
+  it("does not answer a server folder collection's sub-folder namesake for its own document", async () => {
+    // A folder collection reads <source folders root>/hr, and holds `notes.md` and `policies/notes.md` there. Its
+    // documents are named by their path inside that folder, so the same rule applies to a path of another root.
+    const folder = "D:/rag/server-folders/hr";
+    const vectorStoreAdapter = await storeWith("E:/backup/server-folders/hr/policies/notes.md", "the policy note");
+    const result = await retrieveSources("the note", {
+      collectionName: name,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter,
+      sourceFiles: {
+        files: ["notes.md"],
+        folder,
+        listed: ["notes.md", "policies/notes.md"],
+        documents: [{ name: "notes.md", sourcePath: `${folder}/notes.md` }],
+      },
+    });
+    assert.deepEqual(result.sources, [], "policies/notes.md is another document of a folder collection");
   });
 });
