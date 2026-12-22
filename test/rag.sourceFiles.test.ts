@@ -184,6 +184,47 @@ describe("a retrieval limited to given documents", () => {
     await store.deleteCollection({ name });
   });
 
+  it("searches the named documents where the index stores them, when another root built the index", async () => {
+    // The index was built by a server that saw the collection's folder under another root (the Docker stack sees
+    // this very folder as /app/data/collections/c1), so its chunks carry that root's paths and the filter this
+    // server builds for them matches none. The chunks ARE the named documents': the search runs on the paths the
+    // index stores, and they come back, instead of a 409 that sends the owner to re-index an index that is fine.
+    const store = createMemoryVectorStoreAdapter();
+    const name = "rag_default_c1";
+    await store.createCollection({ name, distanceMetric: "cosine" });
+    // The vector of the mocked query embedding of this file, so every chunk is at distance 0.
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+    const chunks = named.documents.map((document, index) => new Document({
+      id: `mine:${index}`,
+      pageContent: `the leave policy of ${document.name}`,
+      metadata: {
+        documentId: `mine-${index}`,
+        chunkIndex: index,
+        sourcePath: document.sourcePath.replace("/srv/rag/", "/app/"),
+      },
+    }));
+    await store.vectorStore(name, embeddings as never).addVectors(
+      chunks.map(() => [0.1, 0.2, 0.3]),
+      chunks,
+      { ids: chunks.map((chunk) => chunk.id!) },
+    );
+
+    const result = await retrieveSources("how many leave days?", {
+      collectionName: name,
+      ...EMBEDDING,
+      runtimeConfig: config,
+      vectorStoreAdapter: store,
+      sourceFiles: named,
+    });
+
+    assert.deepEqual(result.sources.map((source) => source.documentId).sort(), ["mine-0", "mine-1"],
+      "the named documents' chunks, found under the paths the index stores");
+    // A chunk's stored path that is under a root this server does not have is cited by its file name: no server
+    // path leaves the API (src/paths.ts publicSourcePath), so the answer names the document and not the root.
+    assert.deepEqual(result.sources.map((source) => source.sourcePath).sort(), ["contract.pdf", "izin raporu.pdf"]);
+    await store.deleteCollection({ name });
+  });
+
   it("answers the search as before when the chunks are under this server's root", async () => {
     // Valid names, chunks stored under the current root, and none of them within the threshold: nothing to say.
     const vectorStoreAdapter = fakeVectorStoreAdapter({
