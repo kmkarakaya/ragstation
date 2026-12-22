@@ -773,9 +773,11 @@
                 <div id="collectionValidationContent" class="mt-4 space-y-4"></div>
             </div>
 
-            <!-- Tabs Navigation -->
+            <!-- Tabs Navigation. The bar wraps instead of scrolling: a tab that does not fit on the first line
+                 goes to the next, so every tab stays visible and reachable at the panel's narrowest width
+                 (the inspector is full width under `md`), with the mouse and with the arrow keys. -->
             <div id="inspectorTabs" class="flex items-center border-b border-slate-200 mb-6">
-            <div role="tablist" aria-label="Collection" class="flex min-w-0 flex-1 overflow-x-auto">
+            <div role="tablist" aria-label="Collection" class="flex min-w-0 flex-1 flex-wrap">
                 <button type="button" role="tab" aria-controls="tab-ready" aria-selected="true" data-tab="ready" class="tab-btn active px-4 py-2 text-sm font-medium border-b-2 border-indigo-600 text-indigo-600">Status</button>
                 <button type="button" role="tab" aria-controls="tab-files" aria-selected="false" data-tab="files" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Documents</button>
                 <button type="button" role="tab" aria-controls="tab-playground" aria-selected="false" data-tab="playground" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Try it</button>
