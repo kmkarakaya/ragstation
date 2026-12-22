@@ -1,5 +1,5 @@
 import { clearNode, createEl, setButtonLoading } from "../dom.js";
-import { isPassageOfLastSearch, mcpCapDocumentChoice, mcpDocumentsLimit, mcpDocumentList, mcpToolArguments, mcpToolFields, parseMcpResponse, passageChoiceLabel, readablePassages } from "../mcpProtocol.js";
+import { isPassageOfLastSearch, mcpDocumentsLimit, mcpDocumentsPicker, mcpDocumentsSchemaLimit, mcpDocumentList, mcpToolArguments, mcpToolFields, parseMcpResponse, passageChoiceLabel, readablePassages } from "../mcpProtocol.js";
 import { settingValues } from "./settings.js";
 import { API, elements, state } from "../state.js";
 
@@ -191,7 +191,7 @@ function renderField(tool, field) {
     label.htmlFor = fieldId(field);
     box.appendChild(label);
     if (field.control === "passage") renderPassageControl(box, field);
-    else if (field.control === "documents") renderDocumentsControl(box, field);
+    else if (field.control === "documents") renderDocumentsControl(box, field, label);
     else {
         renderPlainControl(box, field);
         if (field.description) noteLine(box, field.description);
@@ -310,29 +310,56 @@ function rememberPassages(result) {
 
 // ---- the documents field of a search ----
 
+/** The picker's own classes. The rows are the panel's check-box rows: the audit log's pickers are drawn the same way. */
+const DOCUMENTS_ROW_CLASS = "flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1 text-sm text-slate-800 transition-colors hover:bg-slate-50";
+const DOCUMENTS_CHECK_CLASS = "mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
+const DOCUMENTS_LIST_CLASS = "mt-1 max-h-64 space-y-1 overflow-auto rounded-xl border border-slate-200 bg-white p-2";
+const DOCUMENTS_CLEAR_CLASS = "shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+
+/** The empty document list, one array for every render, so a render never draws the rows again for nothing. */
+const NO_DOCUMENTS = [];
+
 /**
- * A list of file names: the collection's documents, offered by name. The names are what the list-documents tool
- * answers for this collection (not an admin route: the field shows the assistant exactly what it would send), and
- * at most the server's limit of them can be picked. None picked means the whole collection is searched, which is
- * what the tool does when the argument is left out.
+ * The documents a search is limited to: the collection's document names as a list of check boxes, the way the panel
+ * lets a user choose several things elsewhere (the audit log's pickers). Choosing and un-choosing one document is
+ * the same click on its row (or the space bar on it, so the keyboard does the same), and **Clear** puts the whole
+ * choice back in one click; nothing here is a gesture to guess. A name is drawn as text and never as markup,
+ * because it is whatever whoever uploaded the document wrote.
+ *
+ * The names are what the list-documents tool answers for this collection (not an admin route: the field shows the
+ * assistant exactly what it would send), and at most the server's limit of them can be picked. None picked means
+ * the whole collection is searched, which is what the tool does when the argument is left out.
  */
-function renderDocumentsControl(box, field) {
-    const select = createEl("select", `${FIELD_CLASS} bg-white`);
-    select.id = fieldId(field);
-    select.multiple = true;
-    select.size = 6;
-    box.appendChild(select);
+function renderDocumentsControl(box, field, label) {
+    // The label above names the group of check boxes; a `for` points at one control, and there is no one here.
+    label.id = `useMcpLabel-${field.name}`;
+    label.htmlFor = "";
+    const head = createEl("div", "flex items-start justify-between gap-2");
+    head.appendChild(createEl("p", "text-xs text-slate-500", "Check the documents to search in."));
+    const clear = createEl("button", DOCUMENTS_CLEAR_CLASS, "Clear");
+    clear.type = "button";
+    clear.id = `${fieldId(field)}-clear`;
+    clear.addEventListener("click", () => {
+        if (!documentsView) return;
+        mcp.values[documentsView.field.name] = [];
+        renderDocuments();
+    });
+    head.appendChild(clear);
+    box.appendChild(head);
+    const list = createEl("div", DOCUMENTS_LIST_CLASS);
+    list.id = fieldId(field);
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-labelledby", label.id);
+    box.appendChild(list);
     if (field.description) noteLine(box, field.description);
     const note = noteLine(box);
-    documentsView = { field, select, note, dropped: [] };
-    select.addEventListener("change", onDocumentsChanged);
+    documentsView = { field, list, note, clear, rows: [], names: NO_DOCUMENTS };
     // Once per connection: the names are the same for every call of this key.
     if (!mcp.documents && !mcp.loadingDocuments) {
         mcp.loadingDocuments = true;
         void loadDocuments();
     }
     renderDocuments();
-    return select;
 }
 
 /** How many of them the server takes: the schema's own number when it states one, else the server's setting. */
@@ -340,61 +367,73 @@ function documentsLimit(tool = currentTool()) {
     return mcpDocumentsLimit(tool, settingValues().maxSearchFiles);
 }
 
-/** What the picker holds now, in the list's own order. */
-function pickedDocuments() {
-    if (!documentsView) return [];
-    return Array.from(documentsView.select.options || [])
-        .filter((option) => option.selected)
-        .map((option) => option.value);
+/** Where that number comes from, for the note: the tool's own schema, or the panel's *Files per search* setting. */
+function documentsLimitLabel(tool = currentTool()) {
+    return mcpDocumentsSchemaLimit(tool) ? "this tool's schema" : "Files per search";
 }
 
-function onDocumentsChanged() {
-    if (!documentsView) return;
-    const limit = documentsLimit();
-    const { kept, dropped } = mcpCapDocumentChoice(pickedDocuments(), limit);
-    documentsView.dropped = dropped;
-    mcp.values[documentsView.field.name] = kept;
-    // The ones over the limit are put back out of the picker, so what it shows is what a call would send.
-    renderDocuments();
-}
-
-/** Fills the documents picker and its note from what the list-documents call answered (or from why it did not). */
+/**
+ * Draws the picker from what it holds: the rows, the check state of each, the count against the limit and the
+ * Clear button. The rows are drawn once per document list and only their state changes after that, so a click or
+ * the space bar never rebuilds the list under the user's hands (which would take the keyboard's focus with it).
+ */
 function renderDocuments() {
-    if (!documentsView) return;
-    const { field, select, note, dropped } = documentsView;
-    const limit = documentsLimit();
-    const chosen = Array.isArray(mcp.values[field.name]) ? mcp.values[field.name] : [];
+    const view = documentsView;
+    if (!view) return;
     const listed = mcp.documents;
-    const names = listed?.names || [];
-    clearNode(select);
-    select.disabled = mcp.loadingDocuments || Boolean(listed?.error) || names.length === 0;
-    names.forEach((name) => {
-        const option = createEl("option", "break-all", name);
-        option.value = name;
-        option.selected = chosen.includes(name);
-        // Over the limit the rest cannot be picked: the server would refuse the call with SEARCH_FILES_TOO_MANY.
-        option.disabled = Boolean(limit) && chosen.length >= limit && !chosen.includes(name);
-        select.appendChild(option);
+    const names = listed?.names ?? NO_DOCUMENTS;
+    if (view.names !== names) {
+        drawDocumentRows(view, names);
+        view.names = names;
+    }
+    const state = mcpDocumentsPicker({
+        names,
+        chosen: Array.isArray(mcp.values[view.field.name]) ? mcp.values[view.field.name] : [],
+        limit: documentsLimit(),
+        limitLabel: documentsLimitLabel(),
+        listNote: listed?.note || "",
+        loading: mcp.loadingDocuments,
+        error: listed?.error || "",
     });
+    // What the picker shows is what a call sends: the names over the limit are out of the choice, not in it.
+    mcp.values[view.field.name] = state.picked;
+    state.rows.forEach((row, index) => {
+        const drawn = view.rows[index];
+        if (!drawn) return;
+        drawn.checkbox.checked = row.checked;
+        drawn.checkbox.disabled = row.disabled;
+        // A document over the limit says so where it is: its whole row is greyed, not only its box.
+        drawn.row.classList.toggle("cursor-pointer", !row.disabled);
+        drawn.row.classList.toggle("cursor-not-allowed", row.disabled);
+        drawn.row.classList.toggle("opacity-60", row.disabled);
+    });
+    view.clear.disabled = !state.clearable;
+    view.list.classList.toggle("hidden", state.rows.length === 0);
+    view.note.textContent = state.note;
+}
 
-    if (mcp.loadingDocuments) {
-        note.textContent = "Loading the collection's documents…";
-        return;
-    }
-    if (listed?.error) {
-        note.textContent = `Could not list the documents: ${listed.error}. Nothing can be picked, so a call would search the whole collection.`;
-        return;
-    }
-    const parts = [];
-    if (names.length === 0) {
-        parts.push(listed?.note || "The collection's document list is empty.");
-        parts.push("Nothing to pick, so a call searches the whole collection.");
-    } else {
-        parts.push(`${chosen.length} of ${names.length} picked${listed?.note ? ` (${listed.note})` : ""}; none picked searches the whole collection.`);
-    }
-    if (limit) parts.push(`At most ${limit} of them.`);
-    if (dropped.length > 0) parts.push(`Over the limit, left out: ${dropped.join(", ")}.`);
-    note.textContent = parts.join(" ");
+/** One check box row per document name, each wired to the choice; a name is text and never markup. */
+function drawDocumentRows(view, names) {
+    clearNode(view.list);
+    view.rows = names.map((name) => {
+        const row = createEl("label", DOCUMENTS_ROW_CLASS);
+        const checkbox = createEl("input", DOCUMENTS_CHECK_CLASS);
+        checkbox.type = "checkbox";
+        checkbox.value = name;
+        row.appendChild(checkbox);
+        row.appendChild(createEl("span", "min-w-0 flex-1 break-all", name));
+        checkbox.addEventListener("change", () => {
+            // The field may be gone by now (another tool chosen, the connection lost); then there is nothing to change.
+            if (!documentsView || documentsView !== view) return;
+            const current = Array.isArray(mcp.values[view.field.name]) ? mcp.values[view.field.name] : [];
+            mcp.values[view.field.name] = checkbox.checked
+                ? [...current, name]
+                : current.filter((item) => item !== name);
+            renderDocuments();
+        });
+        view.list.appendChild(row);
+        return { row, checkbox };
+    });
 }
 
 /** The collection's documents, once per connection: what the list-documents tool answers for the key's collection. */

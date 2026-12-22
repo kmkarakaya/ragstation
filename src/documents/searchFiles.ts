@@ -170,7 +170,7 @@ export async function resolveSearchFiles(input: {
     throw new HttpError(400, "SEARCH_FILES_NOT_FOUND", message, { files: suggestions });
   }
 
-  return { documents, files };
+  return { documents, files, folder: source.folder, listed: names };
 }
 
 /**
@@ -184,47 +184,108 @@ export const SOURCE_PATH_READ_TIMEOUT_MS = 30_000;
 export type SearchFile = { name: string; sourcePath: string };
 
 /**
+ * A named document whose chunks the index stores under another root, and the stored paths those chunks carry: the
+ * paths the search can use to find them (`storedUnderAnotherRoot`), whatever root wrote them.
+ */
+export type FileUnderAnotherRoot = { document: SearchFile; storedPaths: string[] };
+
+/**
  * The documents a search is limited to: what the client named and what the index stores. `files` is what the
  * request gave (its order and its repeats, what the answer echoes and the audit row keeps); `documents` are the
- * documents behind it, without repeats, each with the stored path its chunks carry.
+ * documents behind it, without repeats, each with the stored path its chunks carry; `folder` is the collection's
+ * folder on this server, which every document's name is relative to and which the other-root check recognises
+ * inside a stored path (`storedUnderAnotherRoot`).
  */
 export type SearchFileScope = {
   documents: SearchFile[];
   files: readonly string[];
+  /** The collection's folder on this server, which every document's name is relative to. */
+  folder: string;
+  /**
+   * Every name of the collection's document list, not only the ones this search named: a stored path that is the
+   * path of one of the others is never answered for a named document, however alike the two names are.
+   */
+  listed: readonly string[];
 };
 
 /**
  * A path split into the parts to compare: both separators (a path stored on one machine and read on another
- * carries the other one's) and lower case (the file system of the machine that indexed it may not mind the case).
+ * carries the other one's), one spelling of the same letters (a name written on one machine may arrive composed
+ * or decomposed) and lower case (the file system of the machine that indexed it may not mind the case).
  */
 function pathSegments(value: string): string[] {
-  return value.split(/[/\\]/u).filter((segment) => segment !== "").map((segment) => segment.toLowerCase());
+  return value.normalize("NFC").split(/[/\\]/u).filter((segment) => segment !== "").map((segment) => segment.toLowerCase());
 }
 
 /**
- * True when `stored` is a chunk of `file` written under **another root**: it ends with the document's own name
- * (so it is that document, and no other document of one collection has that name), and it is not the path this
- * server builds for it — the index was built elsewhere (an index copied from another machine or root, or chunks
- * an incremental re-index copied from such a build), so no filter on this server's path can find those chunks.
+ * True when `stored` is a chunk of `file` written under **another root**: it is that document's own path — the
+ * whole of `file.name`, sitting directly inside the collection's folder — under a root this server does not have,
+ * so no filter on this server's path can find those chunks (the index was built by a server that saw the same
+ * folder under another root, the Docker stack and a checkout of one `./data`, or chunks an incremental re-index
+ * copied from such a build).
+ *
+ * **How the collection's folder is recognised inside the stored path.** The document's path is
+ * `<the collection's folder>/<file.name>`, and the other root only changes the front of it: the folder keeps its
+ * last part, which is what names the collection's own documents — the collection's id for an upload collection
+ * (`<uploads dir>/<id>`), the collection's server folder for a folder collection (`<server folders root>/<its
+ * sub-folder>`). So `stored` counts when the parts in front of the document's **whole** name end with the last
+ * part of the collection's own folder, which the caller passes as `collectionFolder` (the scope's `folder`, the
+ * folder this server builds the paths from — never read out of the stored path, and never the directory of the
+ * document's own path, which carries the document's sub-folders too).
+ *
+ * **Why that is safe.** Everything in front of that part is another root's own business and is not compared;
+ * everything behind it is the document's name and is compared in full. A document may only ever be answered by a
+ * path that is its own: a namesake one sub-folder down (`hr/notes.md` for a search of `notes.md`) has a part
+ * between the collection's folder and the name, which is not the collection's, so it is refused — under this
+ * server's root as much as under another one. The path this server itself builds for another document of the
+ * collection is refused by the same folder rule, and `storedAsAnotherDocument` settles the rest. What the rule cannot tell apart is two *different* folders that happen
+ * to end the same way and hold the same document name; both would be this collection's documents, and answering
+ * either is the collection's own chunk rather than another collection's, because the stored paths read here are
+ * the ones of this collection's physical collection alone.
  */
-export function storedUnderAnotherRoot(stored: string, file: SearchFile): boolean {
-  const tail = pathSegments(file.name);
+export function storedUnderAnotherRoot(stored: string, file: SearchFile, collectionFolder: string): boolean {
+  // The path this server builds for the document is what the search itself already used: not another root.
+  if (stored === file.sourcePath) return false;
+  const name = pathSegments(file.name);
+  if (name.length === 0) return false;
   const segments = pathSegments(stored);
-  if (tail.length === 0 || segments.length < tail.length) return false;
-  for (let index = 0; index < tail.length; index += 1) {
-    if (tail[index] !== segments[segments.length - tail.length + index]) return false;
+  // The document's whole name must be the end of the path: nothing of another document's path may be under it.
+  const offset = segments.length - name.length;
+  if (offset < 1) return false;
+  for (let index = 0; index < name.length; index += 1) {
+    if (name[index] !== segments[offset + index]) return false;
   }
-  return stored !== file.sourcePath;
+  // In front of it sits the collection's folder under another root, and no other folder: the part that names the
+  // collection is the folder's last one, which no other root takes away.
+  const folder = pathSegments(collectionFolder);
+  return folder.length > 0 && folder[folder.length - 1] === segments[offset - 1];
+}
+
+/**
+ * True when `stored` is the path of one of the collection's **other** documents: a name of its list, other than
+ * the document's own, under the same folder. It is what the folder rule alone cannot settle: when a sub-folder is
+ * named like the collection's own folder (`…/c1/c1/notes.md` for a collection whose folder ends in `c1`), the
+ * stored path fits the named document and a longer one of the collection at once, and only the list says which of
+ * them the chunks belong to. Then the path is left out rather than answered for the shorter name.
+ */
+function storedAsAnotherDocument(stored: string, document: SearchFile, scope: Pick<SearchFileScope, "folder" | "listed">): boolean {
+  return scope.listed.some((name) => name !== document.name
+    && storedUnderAnotherRoot(stored, { name, sourcePath: path.join(scope.folder, name) }, scope.folder));
 }
 
 /**
  * What a search limited to documents reads when it found no chunk at all: the documents whose chunks the index
- * stores under another root (`storedUnderAnotherRoot`), so the caller can say so instead of answering nothing.
+ * stores under another root (`storedUnderAnotherRoot`), each with the stored paths those are, so the caller can
+ * search those chunks instead of answering nothing — the index does hold the documents, under paths this server
+ * did not build (a server that saw the same folder under another root: the Docker stack, another checkout).
  *
  * It asks the adapter for **every distinct** stored path of the collection (`VectorStoreAdapter.distinctSourcePaths`,
  * one call, only on this path: a search that finds chunks never comes here) and answers the documents of `scope`
  * whose chunks it finds among them. The answer is the collection's own, not a sample of the chunks the database
- * happens to give first, so a named document is recognised however many chunks the index holds before it.
+ * happens to give first, so a named document is recognised however many chunks the index holds before it. A stored
+ * path is answered for a named document only when it is that document's (`storedUnderAnotherRoot`) and is no other
+ * document of the collection's (`storedAsAnotherDocument`, which reads `scope.listed`): a search limited to
+ * documents never returns another document's passages.
  *
  * The whole read runs under one deadline (`timeoutMs`, default `SOURCE_PATH_READ_TIMEOUT_MS`), which the caller's
  * `signal` is folded into: an index too large to read in time stops the check, and the caller answers the search as
@@ -242,7 +303,7 @@ export async function filesStoredUnderAnotherRoot(input: {
   scope: SearchFileScope;
   timeoutMs?: number;
   signal?: AbortSignal;
-}): Promise<SearchFile[]> {
+}): Promise<FileUnderAnotherRoot[]> {
   const timeoutMs = input.timeoutMs ?? SOURCE_PATH_READ_TIMEOUT_MS;
   const deadlineController = new AbortController();
   const deadlineTimer = setTimeout(() => {
@@ -257,7 +318,13 @@ export async function filesStoredUnderAnotherRoot(input: {
       signal,
     });
     if (stored.length === 0) return [];
-    return input.scope.documents.filter((file) => stored.some((storedPath) => storedUnderAnotherRoot(storedPath, file)));
+    const underAnotherRoot: FileUnderAnotherRoot[] = [];
+    for (const document of input.scope.documents) {
+      const storedPaths = stored.filter((storedPath) => storedUnderAnotherRoot(storedPath, document, input.scope.folder)
+        && !storedAsAnotherDocument(storedPath, document, input.scope));
+      if (storedPaths.length > 0) underAnotherRoot.push({ document, storedPaths });
+    }
+    return underAnotherRoot;
   } finally {
     clearTimeout(deadlineTimer);
   }
