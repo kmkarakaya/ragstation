@@ -8,7 +8,7 @@ Quick start
 
 1. Start the server with the sample collection: docker compose up -d
 2. Open the admin panel at http://localhost:3010/admin and create the first admin with the setup code.
-3. Wait for the "Sample documents" collection to be indexed, then try a search in the Playground.
+3. Wait for the "Sample documents" collection to be indexed, then try a search in the Try it tab.
 4. Point your application at the public API under /v1/rag to retrieve passages.
 
 Key ideas

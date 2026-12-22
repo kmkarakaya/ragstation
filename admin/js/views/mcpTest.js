@@ -3,7 +3,7 @@ import { isPassageOfLastSearch, mcpDocumentsLimit, mcpDocumentsPicker, mcpDocume
 import { settingValues } from "./settings.js";
 import { API, elements, state } from "../state.js";
 
-// ---- "MCP test" in the "AI assistants" tab: the panel as an MCP client of POST /v1/rag/mcp ----
+// ---- "MCP test" in the "MCP" tab: the panel as an MCP client of POST /v1/rag/mcp ----
 // The server is stateless (no MCP session), so every call is one JSON-RPC request with the chosen access key.
 // The fields of a tool are not drawn from a list the panel keeps: they come from that tool's own inputSchema as
 // tools/list returned it (mcpToolFields), so a tool that takes nothing draws nothing and an argument the panel has
@@ -19,8 +19,8 @@ const DOCUMENTS_TOOL = "ragstation_list_documents";
 const FIELD_CLASS = "w-full p-2 border border-slate-200 rounded-lg text-sm";
 
 // `connected` is what the two steps hang on: the call block is on the screen only while it is true. The key it
-// connects with is not kept here: the AI assistants tab's one picker (useMcpKey) holds it in `state.useInApp.mcpKeyId`,
-// like the code picker holds the Use in your app tab's.
+// connects with is not kept here: the MCP tab's one picker (useMcpKey) holds it in `state.useInApp.mcpKeyId`,
+// like the code picker holds the Code samples tab's.
 // `values` holds what each field holds, by argument name, for every tool seen in this connection: a field the
 // chosen tool does not take is simply not drawn, and its value is not sent, so choosing another tool and coming
 // back finds what was typed still there.

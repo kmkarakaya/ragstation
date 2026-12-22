@@ -51,8 +51,8 @@ export let state = {
     currentView: "collections",
     activeTab: "ready",
     files: { collectionId: null, data: null, loading: false, uploading: false, error: null, rejected: [], upload: null },
-    // The collection's two tabs that work from its access keys (GET .../access-keys, .../snippets): "Use in your app"
-    // shows the app's code for `keyId`, and "AI assistants" the MCP samples for `mcpKeyId` and the test's connection.
+    // The collection's two tabs that work from its access keys (GET .../access-keys, .../snippets): "Code samples"
+    // shows the app's code for `keyId`, and "MCP" the MCP samples for `mcpKeyId` and the test's connection.
     // Each tab keeps the key it picked; both lists are the same keys, so one answer fills `keys` for both.
     useInApp: {
         collectionId: null, keys: [], keysWarnings: [], snippets: null, keyId: "", kind: "chat-widget", mode: "",
@@ -312,6 +312,7 @@ export const elements = {
     readyTabBtn: document.querySelector('.tab-btn[data-tab="ready"]'),
     playgroundTabBtn: document.querySelector('.tab-btn[data-tab="playground"]'),
     filesTabBtn: document.querySelector('.tab-btn[data-tab="files"]'),
+    keysTabBtn: document.querySelector('.tab-btn[data-tab="keys"]'),
     useTabBtn: document.querySelector('.tab-btn[data-tab="use"]'),
     assistantsTabBtn: document.querySelector('.tab-btn[data-tab="assistants"]'),
     chatbotTabBtn: document.querySelector('.tab-btn[data-tab="chatbot"]'),
@@ -394,6 +395,7 @@ export const elements = {
     tabFiles: document.getElementById("tab-files"),
     tabUse: document.getElementById("tab-use"),
     useKeysSection: document.getElementById("useKeysSection"),
+    useKeysForbidden: document.getElementById("useKeysForbidden"),
     useKeysWarnings: document.getElementById("useKeysWarnings"),
     useKeysList: document.getElementById("useKeysList"),
     btnUseKeyNew: document.getElementById("btnUseKeyNew"),

@@ -194,7 +194,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   {
     key: "auditQuestionText", group: "audit", type: "boolean",
     label: "Keep questions",
-    description: "The audit log keeps the question of each query and retrieve (apps, websites and the Playground; the first 500 characters). Shows what users ask; questions can contain personal data. Answers are never kept.",
+    description: "The audit log keeps the question of each query and retrieve (apps, websites and the panel's Try it tab; the first 500 characters). Shows what users ask; questions can contain personal data. Answers are never kept.",
     schema: z.boolean(),
   },
   {

@@ -36,7 +36,7 @@ An item here says what we want, not how it will be built. Before you write code 
 
 ### Admin panel
 
-- **Try search settings in the Playground.** Change K and the reranker settings (on/off, candidates, minimum score) for one try, then save the values that worked to the collection; only for signed-in panel users, so apps cannot make the server download a model or rerank more. Today: change them in Settings (they apply at once), then search again.
+- **Try search settings in the Try it tab.** Change K and the reranker settings (on/off, candidates, minimum score) for one try, then save the values that worked to the collection; only for signed-in panel users, so apps cannot make the server download a model or rerank more. Today: change them in Settings (they apply at once), then search again.
 - **Embedding models only.** Ollama lists chat models next to embedding models, and a chat model fails only when indexing starts. Where a service says what a model is, the panel will show embedding models first and refuse a chat model when the collection is created. The other way round, refusing an embedding-only model as the chat model (without any one provider's own API), is an idea from [#7](https://github.com/kmkarakaya/ragstation/pull/7).
 - **Defaults for new collections: embedding model and reranker.** Today a new collection that names no embedding uses the built-in model, with no reranker. An admin will be able to choose both defaults for new collections, as for chunking and hybrid search today. An idea from [#7](https://github.com/kmkarakaya/ragstation/pull/7).
 - **Clearer embedding services list.** For each service, which collections use it now and which will use it after their next re-index.

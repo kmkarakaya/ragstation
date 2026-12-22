@@ -10,7 +10,7 @@ import { disposeForm, guardNavigation, registerForm } from "../unsavedUi.js";
 import { activateTab, requestCloseInspector } from "./inspector.js";
 import { isPromptDirty, loadDefaultPrompt, promptText, setPromptBadge, syncPromptMeta } from "./promptEditor.js";
 
-// ---- "Chatbot" tab: the collection's own system prompt for Query answers (a client of PATCH /v1/admin/collections/:id).
+// ---- "Chatbot prompt" tab: the collection's own system prompt for Query answers (a client of PATCH /v1/admin/collections/:id).
 // The text shown is the collection's effectiveSystemPrompt (its own, else the tenant default, else the built-in one);
 // the API says which (systemPromptSource). Nothing here decides what a prompt may contain. ----
 
@@ -191,7 +191,7 @@ async function backToDefault() {
 }
 
 async function tryInPlayground() {
-    // Unsaved edits of this prompt are saved first, so the Playground tries what is on screen.
+    // Unsaved edits of this prompt are saved first, so the Try it tab tries what is on screen.
     if (hasUnsavedChatbotChanges() && !el("btnCbSave").disabled) {
         if (!(await saveChatbotPrompt())) return;
     }

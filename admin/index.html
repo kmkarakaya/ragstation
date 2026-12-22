@@ -90,9 +90,17 @@
     <div id="dashboardShell" class="hidden flex h-screen overflow-hidden">
     <!-- Sidebar Navigation -->
     <aside class="w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0">
-        <div class="p-6 flex items-center gap-3 border-b border-slate-800">
+        <!-- The version of what runs, and the "vX.Y.Z available" badge when a newer release is found, sit under the
+             name they belong to (admin/js/updateNotice.js fills both from GET /v1/admin/server-info). -->
+        <div class="flex items-center gap-3 border-b border-slate-800 p-6">
             <img src="/admin/brand/icon-app-128.png" alt="" width="32" height="32" class="w-8 h-8 rounded-lg">
-            <h1 class="text-lg font-bold text-white tracking-tight">RAGStation</h1>
+            <div class="min-w-0">
+                <h1 class="text-lg font-bold text-white tracking-tight">RAGStation</h1>
+                <div class="mt-0.5 flex flex-wrap items-center gap-2">
+                    <a id="appVersion" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-400 hover:text-white hover:underline"></a>
+                    <button type="button" id="updateBadge" class="hidden rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-amber-950 hover:bg-amber-300"></button>
+                </div>
+            </div>
         </div>
 
         <nav class="flex-grow min-h-0 overflow-y-auto p-4 space-y-2">
@@ -142,10 +150,6 @@
             </details>
         </nav>
 
-        <div class="p-4 border-t border-slate-800 text-sm text-slate-300 flex flex-wrap items-center gap-2">
-            <a id="appVersion" target="_blank" rel="noopener noreferrer" class="hover:text-white hover:underline"></a>
-            <button type="button" id="updateBadge" class="hidden rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-amber-950 hover:bg-amber-300"></button>
-        </div>
     </aside>
 
     <!-- Main Content Area -->
@@ -773,15 +777,18 @@
                 <div id="collectionValidationContent" class="mt-4 space-y-4"></div>
             </div>
 
-            <!-- Tabs Navigation -->
+            <!-- Tabs Navigation. The bar wraps instead of scrolling: a tab that does not fit on the first line
+                 goes to the next, so every tab stays visible and reachable at the panel's narrowest width
+                 (the inspector is full width under `md`), with the mouse and with the arrow keys. -->
             <div id="inspectorTabs" class="flex items-center border-b border-slate-200 mb-6">
-            <div role="tablist" aria-label="Collection" class="flex min-w-0 flex-1 overflow-x-auto">
-                <button type="button" role="tab" aria-controls="tab-ready" aria-selected="true" data-tab="ready" class="tab-btn active px-4 py-2 text-sm font-medium border-b-2 border-indigo-600 text-indigo-600">Readiness</button>
+            <div role="tablist" aria-label="Collection" class="flex min-w-0 flex-1 flex-wrap">
+                <button type="button" role="tab" aria-controls="tab-ready" aria-selected="true" data-tab="ready" class="tab-btn active px-4 py-2 text-sm font-medium border-b-2 border-indigo-600 text-indigo-600">Status</button>
                 <button type="button" role="tab" aria-controls="tab-files" aria-selected="false" data-tab="files" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Documents</button>
-                <button type="button" role="tab" aria-controls="tab-playground" aria-selected="false" data-tab="playground" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Playground</button>
-                <button type="button" role="tab" aria-controls="tab-use" aria-selected="false" data-tab="use" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700 whitespace-nowrap">Use in your app</button>
-                <button type="button" role="tab" aria-controls="tab-assistants" aria-selected="false" data-tab="assistants" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700 whitespace-nowrap">AI assistants</button>
-                <button type="button" role="tab" aria-controls="tab-chatbot" aria-selected="false" data-tab="chatbot" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Chatbot</button>
+                <button type="button" role="tab" aria-controls="tab-playground" aria-selected="false" data-tab="playground" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Try it</button>
+                <button type="button" role="tab" aria-controls="tab-keys" aria-selected="false" data-tab="keys" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Access keys</button>
+                <button type="button" role="tab" aria-controls="tab-use" aria-selected="false" data-tab="use" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Code samples</button>
+                <button type="button" role="tab" aria-controls="tab-assistants" aria-selected="false" data-tab="assistants" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">MCP</button>
+                <button type="button" role="tab" aria-controls="tab-chatbot" aria-selected="false" data-tab="chatbot" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Chatbot prompt</button>
                 <button type="button" role="tab" aria-controls="tab-editor" aria-selected="false" data-tab="editor" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Settings</button>
             </div>
             <a id="tabHelp" target="_blank" rel="noopener noreferrer" class="hidden shrink-0 rounded-full px-2 text-slate-400 transition-colors hover:text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">
@@ -789,8 +796,8 @@
             </a>
             </div>
 
-            <!-- Tab: Readiness -->
-            <div id="tab-ready" role="tabpanel" aria-label="Readiness" class="tab-content space-y-6">
+            <!-- Tab: Status -->
+            <div id="tab-ready" role="tabpanel" aria-label="Status" class="tab-content space-y-6">
                 <div id="readinessRefreshNotice" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"></div>
                 <div id="readinessStatusGrid" class="grid grid-cols-1 gap-4">
                     <!-- Health indicators injected by JS -->
@@ -837,8 +844,8 @@
                 <div id="filesList" class="space-y-2"></div>
             </div>
 
-            <!-- Tab: Playground -->
-            <div id="tab-playground" role="tabpanel" aria-label="Playground" class="tab-content hidden space-y-6">
+            <!-- Tab: Try it -->
+            <div id="tab-playground" role="tabpanel" aria-label="Try it" class="tab-content hidden space-y-6">
                 <div class="flex gap-2">
                     <button type="button" data-mode="retrieve" class="mode-btn active px-3 py-1 text-xs font-bold rounded bg-indigo-600 text-white">Retrieve</button>
                     <button type="button" data-mode="query" class="mode-btn px-3 py-1 text-xs font-bold rounded bg-slate-200 text-slate-600 hover:bg-slate-300">Query</button>
@@ -862,13 +869,19 @@
                 </div>
             </div>
 
-            <!-- Tab: Use in your app (access keys: /v1/admin/collections/:id/access-keys; code: .../snippets) -->
-            <div id="tab-use" role="tabpanel" aria-label="Use in your app" class="tab-content hidden space-y-8">
-                <p class="text-sm text-slate-600">Let an app or a website ask this collection through the RAG API: create an access key, then copy the code below.</p>
+            <!-- Tab: Access keys (/v1/admin/collections/:id/access-keys). The code that carries a key is in the
+                 Code samples tab, and the MCP tab's picker: both read the one list this tab keeps in state, so a key
+                 created or deleted here is in both pickers the next time those tabs load. -->
+            <div id="tab-keys" role="tabpanel" aria-label="Access keys" class="tab-content hidden space-y-8">
+                <p class="text-sm text-slate-600">One access key per app, website or AI assistant that asks this collection through the RAG API: it reads one collection, from the websites you allow and up to its own requests-per-minute limit.</p>
+                <!-- Only an admin manages keys (the capability comes from the session), so the one who cannot is told
+                     here instead of being shown an empty tab. -->
+                <p id="useKeysForbidden" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Only an admin can see or create an access key. Ask an admin for a key for this collection.</p>
 
-                <!-- Every sentence about keys and code comes from the API (notes and warnings), written from the actual state. -->
+                <!-- Every sentence about a key comes from the API (notes and warnings), written from the actual state. -->
+                <!-- No heading of its own: the tab is called Access keys, and a second "Access keys" under it said
+                     the same thing twice. -->
                 <section id="useKeysSection" class="hidden space-y-3">
-                    <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Access keys</h4>
                     <ul id="useKeysWarnings" class="hidden space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-6 text-xs text-amber-800 list-disc"></ul>
                     <div id="useKeysList" class="space-y-2"></div>
                     <button type="button" id="btnUseKeyNew" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-xs">New access key</button>
@@ -893,6 +906,12 @@
                         </div>
                     </form>
                 </section>
+            </div>
+
+            <!-- Tab: Code samples (the code the server generates for an app or a website, .../snippets, with the
+                 access key it carries picked here). The keys themselves are managed in the Access keys tab. -->
+            <div id="tab-use" role="tabpanel" aria-label="Code samples" class="tab-content hidden space-y-8">
+                <p class="text-sm text-slate-600">Let an app or a website ask this collection through the RAG API: pick the access key the code carries, then copy it.</p>
 
                 <section class="space-y-3">
                     <h4 class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Code</h4>
@@ -916,16 +935,16 @@
                     <div class="flex flex-wrap items-center gap-3">
                         <button type="button" id="btnUseCodeCopy" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Copy code</button>
                         <button type="button" id="btnUseCodeDownload" class="hidden bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg text-sm font-bold shadow-xs">Download</button>
-                        <p class="text-xs text-slate-500">To try a question without code, use the Playground tab.</p>
+                        <p class="text-xs text-slate-500">To try a question without code, use the Try it tab.</p>
                     </div>
                 </section>
 
             </div>
 
-            <!-- Tab: AI assistants (an AI assistant reaching this collection through POST /v1/rag/mcp). Everything
+            <!-- Tab: MCP (an AI assistant reaching this collection through POST /v1/rag/mcp). Everything
                  about the MCP server is here and nowhere else: the server's two agent-neutral setup samples (the
                  snippets whose audience is "mcp") and the panel's own test of the connection. -->
-            <div id="tab-assistants" role="tabpanel" aria-label="AI assistants" class="tab-content hidden space-y-8">
+            <div id="tab-assistants" role="tabpanel" aria-label="MCP" class="tab-content hidden space-y-8">
                 <p class="text-sm text-slate-600">Connect an AI assistant (a coding agent, an editor's chat, a command-line one) to this collection over MCP: it lists the collection's documents and searches them, and writes nothing.</p>
 
                 <!-- The one access key this tab works with: the two setup samples carry it and the MCP test signs in
@@ -941,7 +960,7 @@
                      copy). The wording depends on whether this user may create a key (useInApp.js, renderNoKeyState). -->
                 <div id="useMcpNoKeyNote" class="hidden space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
                     <p id="useMcpNoKeyText"></p>
-                    <a href="#" id="linkUseMcpCreateKey" class="hidden font-bold underline">Create an access key in the Use in your app tab</a>
+                    <a href="#" id="linkUseMcpCreateKey" class="hidden font-bold underline">Create an access key in the Access keys tab</a>
                 </div>
 
                 <!-- MCP setup: the server's two agent-neutral samples (connection details, setup prompt). Their titles,
@@ -1000,8 +1019,8 @@
                 </section>
             </div>
 
-            <!-- Tab: Chatbot (the collection's system prompt: PATCH /v1/admin/collections/:id { systemPrompt }) -->
-            <div id="tab-chatbot" role="tabpanel" aria-label="Chatbot" class="tab-content hidden space-y-4">
+            <!-- Tab: Chatbot prompt (the collection's system prompt: PATCH /v1/admin/collections/:id { systemPrompt }) -->
+            <div id="tab-chatbot" role="tabpanel" aria-label="Chatbot prompt" class="tab-content hidden space-y-4">
                 <p class="text-sm text-slate-600">Edit Role and Answer style for the character, Additional instructions for your own rules. Changing Grounding rules can lead to made-up answers.</p>
                 <p id="cbNoLlm" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Answers are off: no chat LLM is chosen, so Query returns no written answers and this prompt has no effect yet. Choose a chat service and model in <a href="#" id="linkChatbotChatServices" class="font-semibold underline">Chat services</a> first.</p>
                 <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -1019,7 +1038,7 @@
                         <p id="cbWarning" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800"></p>
                         <div class="flex flex-wrap items-center justify-end gap-3">
                             <span id="cbUnsaved" role="status" class="hidden mr-auto inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>Unsaved changes</span>
-                            <button type="button" id="btnCbPlayground" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Try it in Playground</button>
+                            <button type="button" id="btnCbPlayground" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Try it now</button>
                             <button type="button" id="btnCbReset" class="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-medium">Back to default</button>
                             <button type="submit" id="btnCbSave" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm font-bold shadow-xs">Save</button>
                         </div>

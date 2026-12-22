@@ -2,7 +2,7 @@ import { adminChatSystemPromptUrl, apiRequest } from "../api.js";
 import { state } from "../state.js";
 
 // ---- Shared by the two system prompt editors: the Chat services card (tenant default) and the collection's
-// Chatbot tab. The text, the no-answer signal, the length limit and the built-in prompt all come from
+// Chatbot prompt tab. The text, the no-answer signal, the length limit and the built-in prompt all come from
 // GET /v1/admin/chat-settings/system-prompt; nothing about them is kept here. ----
 
 export function emptyDefaultPromptState() {

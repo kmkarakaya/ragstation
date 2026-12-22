@@ -20,7 +20,7 @@ This file documents the endpoints that third-party user-facing frontends will us
 
 ## Access Keys, Websites And CORS
 
-An app or a website uses a collection with a **collection access key**, created by an admin (admin panel: the collection's **Use in your app** tab, or `POST /v1/admin/collections/:collectionId/access-keys`). The same tab gives ready-to-use code (chat widget, JavaScript, curl, PowerShell, Python, and the setup of an AI assistant for the [MCP server](#mcp-server-post-v1ragmcp)) from `GET /v1/admin/collections/:collectionId/snippets`.
+An app or a website uses a collection with a **collection access key**, created by an admin (admin panel: the collection's **Access keys** tab, or `POST /v1/admin/collections/:collectionId/access-keys`). Ready-to-use code (chat widget, JavaScript, curl, PowerShell, Python, and the setup of an AI assistant for the [MCP server](#mcp-server-post-v1ragmcp)) comes from `GET /v1/admin/collections/:collectionId/snippets`, in the collection's **Code samples** and **MCP** tabs.
 
 Send the key as a bearer token (another `Authorization` scheme, such as a proxy's Basic auth, is not an access key and is ignored here):
 
@@ -46,7 +46,7 @@ Authorization: Bearer rsk_...
 
 A preflight (`OPTIONS`) is answered with CORS headers only when it asks for the `Authorization` header. `Access-Control-Allow-Credentials` is never sent: cookies never cross websites. A file opened from disk has the origin `null`, which only `*` allows.
 
-**Requiring a key.** By default (admin panel: Settings > Apps & websites > *Public API needs an access key*, on) every `/v1/rag` request needs a key or an admin session (the admin panel's Playground uses the session), else `401 ACCESS_KEY_REQUIRED`. `GET /ready` then returns only `{ status, ready, message }` without an admin session. With the setting off, requests without a key work with the `x-tenant-id` header, so anyone who can reach the server reads every collection; keep it on before a server is reachable from the internet. A change applies at once.
+**Requiring a key.** By default (admin panel: Settings > Apps & websites > *Public API needs an access key*, on) every `/v1/rag` request needs a key or an admin session (the admin panel's Try it tab uses the session), else `401 ACCESS_KEY_REQUIRED`. `GET /ready` then returns only `{ status, ready, message }` without an admin session. With the setting off, requests without a key work with the `x-tenant-id` header, so anyone who can reach the server reads every collection; keep it on before a server is reachable from the internet. A change applies at once.
 
 ## System Endpoints
 

@@ -157,14 +157,49 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Add one under Embedding services in the left menu"));
   });
 
-  it("offers access keys and the server's generated code in a Use in your app tab", async () => {
+  it("names the collection's eight tabs in order, and the bar wraps instead of scrolling", async () => {
+    const html = await readAdminFile("index.html");
+    const bar = html.slice(html.indexOf('<div role="tablist"'), html.indexOf("</div>", html.indexOf('data-tab="editor"')));
+    const buttons = [...bar.matchAll(/<button[^>]*data-tab="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map((match) => ({
+      tab: match[1],
+      label: match[2].trim(),
+      controls: /aria-controls="([^"]+)"/.exec(match[0])?.[1],
+    }));
+
+    assert.deepEqual(buttons.map((button) => button.label),
+      ["Status", "Documents", "Try it", "Access keys", "Code samples", "MCP", "Chatbot prompt", "Settings"],
+      "the tabs, in the order the bar shows them");
+    // The ids are the panel's own, and the names behind the addresses in admin/js/router.js.
+    assert.deepEqual(buttons.map((button) => button.tab),
+      ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"]);
+    for (const button of buttons) {
+      assert.equal(button.controls, `tab-${button.tab}`, `the ${button.label} tab selects its own panel`);
+      assert.ok(html.includes(`id="tab-${button.tab}" role="tabpanel"`), `the ${button.label} panel is in the page`);
+    }
+    // The bar wraps, so a tab that does not fit on the first line goes to the next and none is scrolled out of
+    // sight (the inspector is full width under `md`); the arrow keys walk `elements.tabBtns` whatever its shape.
+    assert.match(bar, /role="tablist"[^>]*class="[^"]*\bflex-wrap\b/);
+    assert.doesNotMatch(bar, /overflow-x-auto/, "and it does not scroll sideways");
+  });
+
+  it("offers the collection's access keys in their own tab and the server's generated code in another", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const view = await readAdminFile("js/views/useInApp.js");
 
+    // Two tabs of their own: the keys (where one is made and deleted) and the code that carries one.
+    assert.ok(html.includes('data-tab="keys"'));
+    assert.ok(html.includes('id="tab-keys" role="tabpanel"'));
     assert.ok(html.includes('data-tab="use"'));
     assert.ok(html.includes('id="tab-use" role="tabpanel"'));
-    assert.ok(js.includes('use: "use-in-your-app"'), "the tab has its own route");
-    assert.ok(js.includes("elements.playgroundTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
+    assert.ok(js.includes('keys: "access-keys"'), "the keys tab has its own route");
+    assert.ok(js.includes('use: "use-in-your-app"'), "and the code tab keeps the route the API tab had");
+    assert.ok(js.includes("elements.playgroundTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
+    // One key list for both tabs and for the MCP tab's picker: the fetch of the keys is one function, called by
+    // whichever tab is opened, and the access key form's dot marks the tab the form now sits in.
+    assert.ok(view.includes("export async function loadAccessKeysTab()"), "the keys tab has its own loader");
+    assert.ok(view.includes("export async function loadCodeTab()"), "and so has the code tab");
+    assert.equal(view.match(/apiRequest\(adminCollectionAccessKeysUrl\(collectionId\)\)/g)?.length, 1, "the keys are fetched by one function");
+    assert.ok(view.includes('dot: { tab: "keys" }'), "an unsaved key form marks the Access keys tab");
     // A client of the access keys API and of the snippets API: the code comes from the server, never built here.
     assert.ok(js.includes("`${API.admin}/collections/${encodeURIComponent(id)}/access-keys`"));
     assert.ok(js.includes("`${API.admin}/access-keys/${encodeURIComponent(keyId)}`"));
@@ -187,12 +222,12 @@ describe("admin panel static contract", () => {
     assert.ok(view.includes("appSnippets(data).forEach"), "and nothing else");
   });
 
-  it("edits the system prompt in the Chatbot tab and the Chat services card through the API", async () => {
+  it("edits the system prompt in the Chatbot prompt tab and the Chat services card through the API", async () => {
     const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
     const tab = await readAdminFile("js/views/chatbot.js");
     const card = await readAdminFile("js/views/chatSettings.js");
 
-    // The tab sits after the AI assistants tab and before Settings and has its own route and help topic.
+    // The tab sits after the MCP tab and before Settings and has its own route and help topic.
     assert.ok(html.indexOf('data-tab="use"') < html.indexOf('data-tab="chatbot"') && html.indexOf('data-tab="chatbot"') < html.indexOf('data-tab="editor"'));
     assert.ok(html.includes('id="tab-chatbot" role="tabpanel"'));
     assert.ok(js.includes('chatbot: "chatbot"'), "the tab has its own route");
@@ -457,7 +492,7 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("const hasSnapshot = Boolean(state.selectedReadiness);"), "Readiness refresh should preserve the last known snapshot during refresh");
     assert.ok(js.includes("if (!quiet) setReadinessRefreshNotice(\"Refreshing readiness...\""), "A refresh the user asked for shows a non-blocking notice; background refreshes show none");
     assert.ok(js.includes("if (!quiet || JSON.stringify(readinessResult.value) !== previousReadiness) renderReadinessData"), "Background refreshes redraw readiness only when it changed");
-    assert.ok(!js.includes("if (state.isLoading.readiness) return { enabled: false, reason: \"Readiness is loading.\" };"), "Playground capability should not be disabled just because readiness is refreshing");
+    assert.ok(!js.includes("if (state.isLoading.readiness) return { enabled: false, reason: \"Readiness is loading.\" };"), "the Try it tab's capability should not be disabled just because readiness is refreshing");
     assert.ok(!js.includes("strict=true"), "Health dashboard should not use ready?strict=true");
     assert.ok(js.includes("Promise.allSettled"), "Health dashboard should preserve summaries if details fail");
     assert.ok(html.includes('id="physicalCollectionsSection"'));
