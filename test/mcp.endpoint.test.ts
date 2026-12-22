@@ -1431,6 +1431,9 @@ describe("the MCP endpoint", () => {
       assert.match(text, /^SEARCH_FILES_ROOT_MISMATCH:/);
       assert.match(text, /re-index the collection/i);
       assert.equal(text.includes("/app/data"), false, "no server path reaches the model");
+      // The index may have been built by this same machine under another root (the Docker stack and a checkout of
+      // one ./data), so the text says "another server, container or checkout" and never "another machine".
+      assert.equal(/machine/i.test(text), false, "the sentence is true of one machine seen under two roots too");
       assert.equal(text.includes(own.activePhysicalCollection!), false);
     } finally {
       await made.cleanup();

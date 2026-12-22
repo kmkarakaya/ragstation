@@ -3,7 +3,14 @@
  * They are collection settings (not machine settings): changing them changes what the same scanned file becomes,
  * so they are part of the index snapshot.
  */
-export const DEFAULT_OCR_LANGUAGES = ["eng"] as const;
+export const DEFAULT_OCR_LANGUAGES = ["eng", "tur"] as const;
+/**
+ * What stored data that names no language means: the list every release before this one gave a new collection.
+ * A registry written before the `ocr_languages` column existed reads NULL, and such a collection keeps reading
+ * the list it has always read, so stored data never follows DEFAULT_OCR_LANGUAGES: changing the default of a new
+ * collection must not change what an existing one reads, nor ask it to read its files again.
+ */
+export const LEGACY_OCR_LANGUAGES = ["eng"] as const;
 export const MAX_OCR_LANGUAGES = 5;
 /** The tesseract.js-data variant downloaded: LSTM-only, integer weights. Part of the index fingerprint with OCR on. */
 export const OCR_LANGUAGE_DATA_VARIANT = "4.0.0_best_int";
@@ -30,7 +37,7 @@ export function isOcrLanguage(value: string): boolean {
 
 /**
  * Canonical language list: lower case, duplicates removed, sorted. Order is irrelevant to Tesseract's multi-language
- * mode; sorting makes snapshots and equality checks deterministic. Empty input means the default (English).
+ * mode; sorting makes snapshots and equality checks deterministic. Empty input means the default.
  */
 export function normalizeOcrLanguages(input: readonly string[] | null | undefined): string[] {
   const values = input && input.length > 0 ? input : DEFAULT_OCR_LANGUAGES;
@@ -43,6 +50,15 @@ export function normalizeOcrLanguages(input: readonly string[] | null | undefine
     throw new Error(`At most ${MAX_OCR_LANGUAGES} OCR languages can be chosen.`);
   }
   return normalized.length > 0 ? normalized : [...DEFAULT_OCR_LANGUAGES];
+}
+
+/**
+ * The languages stored data names: the list it holds, or LEGACY_OCR_LANGUAGES when it names none. Every read of a
+ * stored value (a registry row, an index snapshot) goes through this and never through the default of a new
+ * collection, so a change of that default cannot reach a collection that already exists.
+ */
+export function storedOcrLanguages(input: readonly string[] | null | undefined): string[] {
+  return input && input.length > 0 ? normalizeOcrLanguages(input) : [...LEGACY_OCR_LANGUAGES];
 }
 
 export function sameOcrLanguages(left: readonly string[] | null | undefined, right: readonly string[] | null | undefined): boolean {

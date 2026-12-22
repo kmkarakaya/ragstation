@@ -66,6 +66,13 @@ function stubElement(tagName = "div", id = ""): StubNode {
     },
     configurable: true,
   });
+  // A document name is whatever whoever uploaded it wrote, so the panel draws it as text and never as markup: a
+  // write of innerHTML anywhere in what these tests drive fails the run instead of passing silently.
+  Object.defineProperty(extra, "innerHTML", {
+    get: () => "",
+    set: () => { throw new Error("the panel drew markup into the page instead of text"); },
+    configurable: true,
+  });
   extra.appendChild = (child: StubNode) => {
     node.children.push(child);
     node.firstChild = node.children[0] ?? null;
@@ -125,6 +132,10 @@ const panel = (await import(new URL("../admin/js/state.js", import.meta.url).hre
 const useInApp = (await import(new URL("../admin/js/views/useInApp.js", import.meta.url).href)) as {
   setupUseInAppTab(): void;
   loadAssistantsTab(): Promise<void>;
+};
+/** The picker's own rules, without a DOM: what the view draws is what this answers. */
+const picker = (await import(new URL("../admin/js/mcpProtocol.js", import.meta.url).href)) as {
+  mcpDocumentsPicker(input: Record<string, unknown>): { rows: Array<{ name: string; checked: boolean; disabled: boolean }>; picked: string[]; clearable: boolean; note: string };
 };
 
 const KEY = { id: "key_a", name: "Help site", key: "rsk_aaaaaaaaaaaaaaaa", allowedOrigins: [], maxRequestsPerMinute: 60, lastUsedAt: null, notes: [] };
@@ -242,17 +253,24 @@ const settle = async () => { for (let i = 0; i < 60; i += 1) await Promise.resol
 
 const fire = (id: string, name: string) => (panel.elements[id] as unknown as { fire(name: string): void }).fire(name);
 
+/** Every node below `root`, in the order the panel put them there (a text node has no children of its own). */
+function descendants(root: StubNode): StubNode[] {
+  return root.children.flatMap((child) => [child, ...(Array.isArray(child.children) ? descendants(child) : [])]);
+}
+
 /** The fields on screen: each one's label, its control's tag and id, and the words of its notes. */
 function fieldsOnScreen(): Array<{ label: string; control: string; id: string; notes: string[] }> {
   return panel.elements.useMcpFields.children
     .filter((box) => box.children[0]?.tagName === "LABEL")
     .map((box) => {
-    const [label, control, ...rest] = box.children;
+    const label = box.children[0];
+    // The control is the node whose id is the field's own (`useMcpField-<argument>`), wherever the field put it.
+    const control = descendants(box).find((node) => node.id === `useMcpField-${(label?.textContent ?? "").split(" (")[0]}`);
     return {
       label: label?.textContent ?? "",
       control: `${control?.tagName ?? ""}#${control?.id ?? ""}`,
       id: control?.id ?? "",
-      notes: rest.map((node) => node.textContent).filter((text) => text !== ""),
+      notes: box.children.filter((node) => node.tagName === "P").map((node) => node.textContent).filter((text) => text !== ""),
     };
   });
 }
@@ -298,11 +316,46 @@ function typeInto(name: string, value: string) {
   fireNode(node, "input");
 }
 
-/** Picks document names in the picker and fires its change, as clicking them does. */
-function pickDocuments(names: string[]) {
-  const select = controlOf("files");
-  select.options.forEach((option) => { option.selected = names.includes(option.value); });
-  fireNode(select, "change");
+/** One row of the documents picker: the row the user clicks and the check box inside it. */
+type DocumentRow = { name: string; row: StubNode; checkbox: StubNode };
+
+/** The picker's rows, in the order they are drawn. */
+function documentRows(): DocumentRow[] {
+  return controlOf("files").children.map((row) => ({
+    name: String(row.children[0]?.value ?? ""),
+    row,
+    checkbox: row.children[0]!,
+  }));
+}
+
+/** The documents the picker shows as checked, in the order it draws them. */
+function checkedDocuments(): string[] {
+  return documentRows().filter((entry) => entry.checkbox.checked).map((entry) => entry.name);
+}
+
+/** The documents the picker shows as un-checkable (over the server's limit). */
+function disabledDocuments(): string[] {
+  return documentRows().filter((entry) => entry.checkbox.disabled).map((entry) => entry.name);
+}
+
+/** Checks or un-checks one document, as a click on its row does. */
+function toggleDocument(name: string, checked: boolean) {
+  const entry = documentRows().find((row) => row.name === name);
+  assert.ok(entry, `${name} is a row of the picker`);
+  entry.checkbox.checked = checked;
+  fireNode(entry.checkbox, "change");
+}
+
+/** The picker's Clear button. */
+function documentClear(): StubNode {
+  const button = descendants(fieldBox("files")).find((node) => node.id === "useMcpField-files-clear");
+  assert.ok(button, "the picker has a Clear button");
+  return button;
+}
+
+/** Presses Clear, as a click on it does. */
+function clearDocuments() {
+  fireNode(documentClear(), "click");
 }
 
 describe("the MCP test's fields follow the chosen tool", () => {
@@ -325,7 +378,7 @@ describe("the MCP test's fields follow the chosen tool", () => {
     assert.deepEqual(shown.map((field) => [field.label, field.control]), [
       ["question (required)", "INPUT#useMcpField-question"],
       ["k (optional)", "INPUT#useMcpField-k"],
-      ["files (optional)", "SELECT#useMcpField-files"],
+      ["files (optional)", "DIV#useMcpField-files"],
     ], "the fields are the schema's properties, in its order, marked required as the schema says");
     assert.equal((controlOf("k") as unknown as { type: string }).type, "number", "a number argument gets a number field");
     const k = controlOf("k") as unknown as { min: string; max: string; step: string };
@@ -412,14 +465,24 @@ describe("the MCP test's fields follow the chosen tool", () => {
 });
 
 describe("the documents field of the search tool", () => {
-  it("offers the names ragstation_list_documents answers, and none picked sends no files", async () => {
+  it("offers the collection's documents as check boxes, and none picked sends no files", async () => {
     await connect();
     chooseTool("ragstation_search");
     await settle();
-    assert.deepEqual(controlOf("files").options.map((option) => option.value), ["handbook.pdf", "notes.md", "reports/q1.md"],
+    assert.deepEqual(documentRows().map((entry) => entry.name), ["handbook.pdf", "notes.md", "reports/q1.md"],
       "the collection's documents, in the answer's order");
-    assert.match(notesOf("files"), /0 of 3 picked.*none picked searches the whole collection/);
-    assert.match(notesOf("files"), /At most 2 of them\./, "the server's limit is stated");
+    // A check box inside its row's label: a click anywhere on the row, or the space bar on the box, is the choice.
+    assert.deepEqual(documentRows().map((entry) => [entry.row.tagName, (entry.checkbox as unknown as { type: string }).type]),
+      [["LABEL", "checkbox"], ["LABEL", "checkbox"], ["LABEL", "checkbox"]], "one check box per document, in a row that is a label");
+    assert.deepEqual(documentRows().map((entry) => entry.row.textContent),
+      ["handbook.pdf", "notes.md", "reports/q1.md"], "the row says which document it is, as text");
+    assert.equal(controlOf("files").classList.contains("hidden"), false);
+    assert.match(fieldBox("files").textContent, /Check the documents to search in\./, "the field says what to do before anyone has to guess");
+    assert.deepEqual(checkedDocuments(), [], "nothing is picked to start with");
+    assert.match(notesOf("files"), /0 of 3 picked\./);
+    assert.match(notesOf("files"), /At most 2 of them \(Files per search\)\./, "the count is shown against the limit, and says where the limit comes from");
+    assert.match(notesOf("files"), /None picked searches the whole collection\./);
+    assert.equal(documentClear().disabled, true, "there is nothing to clear yet");
     assert.equal(calls.some((call) => call.name === "ragstation_list_documents"), false, "the listing is not a call the log shows as the user's");
 
     typeInto("question", "leave");
@@ -428,45 +491,56 @@ describe("the documents field of the search tool", () => {
     assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "leave" } }, "no files argument at all");
   });
 
-  it("sends the documents picked, one or two, and nothing else", async () => {
+  it("checks a document with one click, un-checks it with the same one, and clears the whole choice with Clear", async () => {
     await connect();
     chooseTool("ragstation_search");
     await settle();
     typeInto("question", "leave");
 
-    pickDocuments(["handbook.pdf"]);
-    assert.deepEqual(controlOf("files").options.filter((option) => option.selected).map((option) => option.value), ["handbook.pdf"]);
-    assert.match(notesOf("files"), /1 of 3 picked/);
+    toggleDocument("notes.md", true);
+    assert.deepEqual(checkedDocuments(), ["notes.md"]);
+    assert.equal(documentClear().disabled, false, "Clear has something to clear now");
+    fire("btnUseMcpCall", "click");
+    await settle();
+    assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "leave", files: ["notes.md"] } });
+
+    // The same click on another row adds it, in the list's own order and not the order they were clicked in.
+    toggleDocument("handbook.pdf", true);
+    assert.deepEqual(checkedDocuments(), ["handbook.pdf", "notes.md"]);
+    assert.match(notesOf("files"), /2 of 3 picked\./);
+
+    // And the same click on a checked row un-checks it: no gesture to guess, and what the picker shows is what a call sends.
+    toggleDocument("notes.md", false);
+    assert.deepEqual(checkedDocuments(), ["handbook.pdf"]);
     fire("btnUseMcpCall", "click");
     await settle();
     assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "leave", files: ["handbook.pdf"] } });
 
-    pickDocuments(["handbook.pdf", "notes.md"]);
-    fire("btnUseMcpCall", "click");
-    await settle();
-    assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "leave", files: ["handbook.pdf", "notes.md"] } },
-      "in the list's own order, and the earlier pick is replaced, not added to");
-
-    pickDocuments([]);
+    clearDocuments();
+    assert.deepEqual(checkedDocuments(), [], "one click puts the whole choice back");
+    assert.equal(documentClear().disabled, true, "and there is nothing left to clear");
     fire("btnUseMcpCall", "click");
     await settle();
     assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "leave" } }, "none picked again is the whole collection");
   });
 
-  it("does not let more than the server takes be picked, and says which were left out", async () => {
+  it("shows the limit as it is reached, and greys out the document that does not fit", async () => {
     await connect();
     chooseTool("ragstation_search");
     await settle();
-    pickDocuments(["handbook.pdf", "notes.md", "reports/q1.md"]);
-    assert.deepEqual(controlOf("files").options.filter((option) => option.selected).map((option) => option.value), ["handbook.pdf", "notes.md"],
-      "the third one is put back out: the server would answer SEARCH_FILES_TOO_MANY");
-    assert.match(notesOf("files"), /Over the limit, left out: reports\/q1\.md\./);
-    assert.deepEqual(controlOf("files").options.filter((option) => option.disabled).map((option) => option.value), ["reports/q1.md"],
-      "with the limit reached the one that does not fit cannot be picked at all");
+    toggleDocument("handbook.pdf", true);
+    toggleDocument("notes.md", true);
+    assert.deepEqual(checkedDocuments(), ["handbook.pdf", "notes.md"]);
+    assert.deepEqual(disabledDocuments(), ["reports/q1.md"], "the one that does not fit cannot be checked at all");
+    assert.equal(documentRows()[2].row.classList.contains("opacity-60"), true, "its whole row is greyed, not only its box");
+    assert.equal(documentRows()[0].row.classList.contains("opacity-60"), false, "a document that can be checked is not");
+    assert.match(notesOf("files"), /At most 2 of them \(Files per search\)\. Un-check one to choose another\./);
 
-    pickDocuments(["handbook.pdf"]);
-    assert.deepEqual(controlOf("files").options.filter((option) => option.disabled).map((option) => option.value), [],
-      "room for one more comes back: only the third one is out again once two are picked");
+    toggleDocument("handbook.pdf", false);
+    assert.deepEqual(disabledDocuments(), [], "room for one more comes back");
+    toggleDocument("reports/q1.md", true);
+    assert.deepEqual(checkedDocuments(), ["notes.md", "reports/q1.md"], "and it can be checked in its place");
+    assert.deepEqual(disabledDocuments(), ["handbook.pdf"]);
   });
 
   it("says so when the collection holds no documents, when the call fails, and when names were left out of the answer", async () => {
@@ -475,10 +549,11 @@ describe("the documents field of the search tool", () => {
       await connect();
       chooseTool("ragstation_search");
       await settle();
-      assert.equal(controlOf("files").options.length, 0);
-      assert.equal(controlOf("files").disabled, true);
+      assert.deepEqual(documentRows(), []);
+      assert.equal(controlOf("files").classList.contains("hidden"), true, "an empty list draws no empty box");
       assert.match(notesOf("files"), /The collection holds no documents yet\./);
       assert.match(notesOf("files"), /Nothing to pick, so a call searches the whole collection\./);
+      assert.equal(documentClear().disabled, true);
     } finally {
       documentsAnswer = { structuredContent: DOCUMENTS };
     }
@@ -489,6 +564,8 @@ describe("the documents field of the search tool", () => {
       chooseTool("ragstation_search");
       await settle();
       assert.match(notesOf("files"), /247 more documents were left out/);
+      assert.deepEqual(documentRows().map((entry) => entry.name), ["handbook.pdf", "notes.md", "reports/q1.md"],
+        "the names that came back are the ones on offer");
     } finally {
       documentsAnswer = { structuredContent: DOCUMENTS };
     }
@@ -499,7 +576,8 @@ describe("the documents field of the search tool", () => {
       await connect();
       chooseTool("ragstation_search");
       await settle();
-      assert.equal(controlOf("files").disabled, true);
+      assert.deepEqual(documentRows(), []);
+      assert.equal(controlOf("files").classList.contains("hidden"), true);
       assert.match(notesOf("files"), /Could not list the documents: COLLECTION_NOT_FOUND/);
       assert.match(notesOf("files"), /a call would search the whole collection\./);
     } finally {
@@ -524,21 +602,23 @@ describe("the documents field of the search tool", () => {
       await connect();
       chooseTool("ragstation_search");
       await settle();
-      assert.match(notesOf("files"), /At most 5 of them\./);
+      assert.match(notesOf("files"), /At most 5 of them \(Files per search\)\./);
+      assert.deepEqual(disabledDocuments(), []);
     } finally {
       setServerLimit(2);
     }
 
     // With no limit to go by (the setting has not arrived and the schema states no maxItems, as today's does not)
-    // nothing is capped: every name of the list stays pickable rather than the panel guessing a number.
+    // nothing is capped: every name of the list stays checkable rather than the panel guessing a number.
     setServerLimit(null);
     try {
       await connect();
       chooseTool("ragstation_search");
       await settle();
       assert.doesNotMatch(notesOf("files"), /At most/);
-      pickDocuments(["handbook.pdf", "notes.md", "reports/q1.md"]);
-      assert.equal(controlOf("files").options.filter((option) => option.selected).length, 3);
+      ["handbook.pdf", "notes.md", "reports/q1.md"].forEach((name) => toggleDocument(name, true));
+      assert.deepEqual(checkedDocuments(), ["handbook.pdf", "notes.md", "reports/q1.md"]);
+      assert.deepEqual(disabledDocuments(), []);
     } finally {
       setServerLimit(2);
     }
@@ -549,9 +629,48 @@ describe("the documents field of the search tool", () => {
       await connect();
       chooseTool("ragstation_search");
       await settle();
-      assert.match(notesOf("files"), /At most 1 of them\./, "the schema's own maxItems wins over the setting");
+      assert.match(notesOf("files"), /At most 1 of them \(this tool's schema\)\./, "the schema's own maxItems wins over the setting, and the note says so");
     } finally {
       TOOLS[2] = original;
     }
+  });
+});
+
+describe("the documents picker's own rules", () => {
+  // The pure helper the view draws (admin/js/mcpProtocol.js), read the way the other panel modules are.
+  const pick = (input: Record<string, unknown>) => picker.mcpDocumentsPicker(input);
+  const names = ["handbook.pdf", "notes.md", "reports/q1.md"];
+
+  it("keeps the list's own order, whatever order the documents were picked in", () => {
+    const state = pick({ names, chosen: ["reports/q1.md", "handbook.pdf"] });
+    assert.deepEqual(state.picked, ["handbook.pdf", "reports/q1.md"]);
+    assert.deepEqual(state.rows.map((row) => row.checked), [true, false, true]);
+    assert.equal(state.clearable, true);
+  });
+
+  it("leaves out a name the collection no longer holds, rather than sending it", () => {
+    const state = pick({ names, chosen: ["handbook.pdf", "gone.pdf"] });
+    assert.deepEqual(state.picked, ["handbook.pdf"]);
+  });
+
+  it("caps the choice at the limit and names what was left out", () => {
+    const state = pick({ names, chosen: names, limit: 2, limitLabel: "Files per search" });
+    assert.deepEqual(state.picked, ["handbook.pdf", "notes.md"]);
+    assert.deepEqual(state.rows.map((row) => [row.checked, row.disabled]), [[true, false], [true, false], [false, true]]);
+    assert.equal(state.note, "2 of 3 picked. At most 2 of them (Files per search). Un-check one to choose another. Over the limit, left out: reports/q1.md.");
+  });
+
+  it("says what there is to say when there is nothing to pick", () => {
+    assert.deepEqual(pick({ names: [], chosen: [] }).note, "The collection's document list is empty. Nothing to pick, so a call searches the whole collection.");
+    assert.equal(pick({ names, chosen: [], loading: true }).note, "Loading the collection's documents…");
+    assert.equal(pick({ names, chosen: ["handbook.pdf"], error: "unauthorised" }).note,
+      "Could not list the documents: unauthorised. Nothing can be picked, so a call would search the whole collection.");
+    assert.deepEqual(pick({ names: [], chosen: [] }).rows, [], "no rows, and nothing to clear");
+  });
+
+  it("counts against the limit when one is set, and says nothing about one when there is none", () => {
+    assert.equal(pick({ names, chosen: ["notes.md"], limit: 3, limitLabel: "Files per search" }).note,
+      "1 of 3 picked. At most 3 of them (Files per search).");
+    assert.equal(pick({ names, chosen: [] }).note, "0 of 3 picked. None picked searches the whole collection.");
   });
 });

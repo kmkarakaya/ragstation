@@ -13,7 +13,7 @@ import {
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
 import { vectorStoreAdapterFor } from "./vectorStores/index.js";
-import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, isVectorStoreUnreachableError, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, isVectorStoreUnreachableError, type SourcePathFilter, type VectorStoreAdapter } from "./vectorStores/types.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -34,7 +34,7 @@ import {
 import { classifyProviderError } from "./providers/openaiCompatible.js";
 import { QueueTimeoutError, Semaphore } from "./http/semaphore.js";
 import { abortError } from "./embeddings/scheduler.js";
-import { filesStoredUnderAnotherRoot, type SearchFile, type SearchFileScope } from "./documents/searchFiles.js";
+import { filesStoredUnderAnotherRoot, type FileUnderAnotherRoot, type SearchFile, type SearchFileScope } from "./documents/searchFiles.js";
 import { publicSourcePath } from "./paths.js";
 import { BUILTIN_SYSTEM_PROMPT, NO_ANSWER_SIGNAL } from "./systemPrompts.js";
 import type { RequestContext } from "./http/requestContext.js";
@@ -1012,15 +1012,17 @@ function sourcePathsOf(scope: SearchFileScope): string[] {
 const MAX_ROOT_MISMATCH_DOCUMENTS = 20;
 
 /**
- * The named documents whose chunks this collection's index stores under another root, and so an empty search of
- * them means "re-index" and not "there is nothing here". A check that cannot run (the read of stored paths fails)
- * answers nothing: the request then keeps the answer it would have had, never a failure of the check.
+ * The named documents whose chunks this collection's index stores under another root, each with the stored paths
+ * those chunks carry: the empty search of them is not "there is nothing here", the index holds them under paths
+ * this server did not build, and the search can read them by those paths. A check that cannot run (the read of
+ * stored paths fails) answers nothing: the request then keeps the answer it would have had, never a failure of
+ * the check.
  */
 async function documentsStoredUnderAnotherRoot(
   adapter: VectorStoreAdapter,
   runtimeConfig: ResolvedConfig,
   input: { collectionName: string; scope: SearchFileScope; abortSignal?: AbortSignal; requestId?: string },
-): Promise<SearchFile[]> {
+): Promise<FileUnderAnotherRoot[]> {
   try {
     return await filesStoredUnderAnotherRoot({
       adapter,
@@ -1042,7 +1044,9 @@ function rootMismatchError(documents: readonly SearchFile[]): RagQueryError {
   const list = named.map((name) => JSON.stringify(name)).join(", ");
   return new RagQueryError(
     "SEARCH_FILES_ROOT_MISMATCH",
-    `This collection's index holds the chunks of ${list}${documents.length > named.length ? " and others" : ""} under the paths of the root they were indexed in, which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.`,
+    // Both roots are named because both happen: another server, and this one under another root of the same folder
+    // (the Docker stack and `npm run dev` on one ./data). "Another machine" would be false for the second.
+    `This collection's index holds the chunks of ${list}${documents.length > named.length ? " and others" : ""} under the paths of the root the index was built in — another server, container or checkout of the same documents — which this server does not have, so a search here finds none of them. Re-index the collection: it writes those paths again.`,
     409,
     { documents: documents.length, files: named },
   );
@@ -1185,53 +1189,69 @@ export async function retrieveSources(
 
     // A search within given documents: the adapter builds its database's own filter, the store hands it to the
     // database, and the database keeps only those files' rows before it takes the closest ones.
-    const scopedSourcePaths = options.sourceFiles ? sourcePathsOf(options.sourceFiles) : undefined;
-    const sourcePathFilter = scopedSourcePaths
-      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths })
-      : undefined;
-
+    let scopedSourcePaths = options.sourceFiles ? sourcePathsOf(options.sourceFiles) : undefined;
+    const searchVectorStore = async (filter: SourcePathFilter | undefined) => {
+      try {
+        return await withTimeout(
+          // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
+          vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount), filter),
+          runtimeConfig.ragTimeoutMs,
+          "Vector store search",
+          options.abortSignal,
+        );
+      } catch (error) {
+        if (isTimeoutOrAbortError(error)) {
+          throw interruptedError("Vector search", interruptionCause(error, options.abortSignal), runtimeConfig.ragTimeoutMs, embeddingDetails);
+        }
+        // The adapter raises the typed error (it is the file that knows its database's message); this only answers it.
+        if (error instanceof EmbeddingDimensionMismatchError) {
+          throw new RagQueryError(
+            "EMBEDDING_DIMENSION_MISMATCH",
+            `The collection was indexed with ${error.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${error.got}. Re-index this collection.`,
+            409,
+            { ...embeddingDetails, expectedDimensions: error.expected, gotDimensions: error.got },
+          );
+        }
+        // What is left goes out as it is: a store that cannot be reached (`VectorStoreUnreachableError`, the typed
+        // error the adapter raises for it — no message is read here; the central handler answers it 503
+        // MODEL_BACKPRESSURE through `vectorStoreErrorToRagQueryError`), a rate limit, a rejected key.
+        throw error;
+      }
+    };
     reportStage({ stage: "searching" });
     const searchStartedAt = Date.now();
-    let docsWithScores;
-    try {
-      docsWithScores = await withTimeout(
-        // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
-        vectorStore.similaritySearchVectorWithScore(queryVector, overFetchCount(rerankCount), sourcePathFilter),
-        runtimeConfig.ragTimeoutMs,
-        "Vector store search",
-        options.abortSignal,
-      );
-    } catch (error) {
-      if (isTimeoutOrAbortError(error)) {
-        throw interruptedError("Vector search", interruptionCause(error, options.abortSignal), runtimeConfig.ragTimeoutMs, embeddingDetails);
-      }
-      // The adapter raises the typed error (it is the file that knows its database's message); this only answers it.
-      if (error instanceof EmbeddingDimensionMismatchError) {
-        throw new RagQueryError(
-          "EMBEDDING_DIMENSION_MISMATCH",
-          `The collection was indexed with ${error.expected}-dimensional vectors, but ${settings.embeddingProvider}/${settings.embeddingModel} produces ${error.got}. Re-index this collection.`,
-          409,
-          { ...embeddingDetails, expectedDimensions: error.expected, gotDimensions: error.got },
-        );
-      }
-      // What is left goes out as it is: a store that cannot be reached (`VectorStoreUnreachableError`, the typed
-      // error the adapter raises for it — no message is read here; the central handler answers it 503
-      // MODEL_BACKPRESSURE through `vectorStoreErrorToRagQueryError`), a rate limit, a rejected key.
-      throw error;
-    }
+    let docsWithScores = await searchVectorStore(scopedSourcePaths
+      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths })
+      : undefined);
 
     // A search within given documents that found no chunk at all: the collection may hold none of them, or the
-    // index may hold them under the paths of the root it was built in, which this server does not have. The second
-    // is answered with the fix instead of an empty result; the read of stored paths happens here and only here, so
-    // a search that finds chunks never pays for it.
+    // index may hold them under the paths of the root it was built in — the same documents under another spelling
+    // of the same folder (the Docker stack sees this repository's ./data as /app/data), another checkout, a folder
+    // that moved. The second is not "nothing here": the search runs again on the paths the index itself stores, so
+    // the named documents' chunks come back whatever root wrote them. Only when the index holds no chunk of them
+    // under any path is the re-index answer the honest one. The read of stored paths happens here and only here,
+    // so a search that finds chunks never pays for it.
     if (options.sourceFiles && docsWithScores.length === 0) {
-      const stale = await documentsStoredUnderAnotherRoot(adapter, runtimeConfig, {
+      const underAnotherRoot = await documentsStoredUnderAnotherRoot(adapter, runtimeConfig, {
         collectionName: options.collectionName,
         scope: options.sourceFiles,
         abortSignal: options.abortSignal,
         requestId: options.context?.requestId,
       });
-      if (stale.length > 0) throw rootMismatchError(stale);
+      if (underAnotherRoot.length > 0) {
+        const storedPaths = underAnotherRoot.flatMap((entry) => entry.storedPaths);
+        scopedSourcePaths = [...(scopedSourcePaths ?? []), ...storedPaths];
+        const found = await searchVectorStore(
+          await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths }),
+        );
+        if (found.length > 0) {
+          docsWithScores = found;
+          logStep(`files search ran on the paths the index stores; collection=${options.collectionName}; documents=${underAnotherRoot.length}; chunks=${found.length}; reqId=${options.context?.requestId || "-"}`);
+        } else {
+          // The index holds the documents' names under another root and none of their chunks: nothing to search.
+          throw rootMismatchError(underAnotherRoot.map((entry) => entry.document));
+        }
+      }
     }
 
     const toSource = (doc: Document, distanceScore: number | undefined, keywordRank?: number): RagSource => chunkToSource(doc, options.runtimeConfig, distanceScore, keywordRank);
