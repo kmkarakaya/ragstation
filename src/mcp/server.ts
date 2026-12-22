@@ -260,7 +260,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
   });
 
   const defaultK = keyCollection?.retrievalK;
-  // The most files one search may name: the server's setting, so the tool's own description says the same number.
+  // The most documents one search may read: the server's setting, so the tool's own description says the number.
   const maxSearchFiles = runtimeConfig.maxSearchFiles;
   server.registerTool(MCP_TOOL_NAMES.search, {
     title: "Search documents",
