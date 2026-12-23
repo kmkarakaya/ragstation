@@ -102,7 +102,7 @@ export type CollectionIndexSnapshot = {
   /** Source folder the index was built from (null = uploaded documents). Absent in older snapshots = null. */
   sourceFolder?: string | null;
   /**
-   * The vector database the index lives in (`VectorStoreAdapter.type`: "chroma", "pgvector", "qdrant", "weaviate"). The desired one is the
+   * The vector database the index lives in (`VectorStoreAdapter.type`: "chroma", "pgvector", "qdrant", "weaviate", "opensearch"). The desired one is the
    * server's (RAG_VECTOR_STORE), so a server switched to another database shows every collection reindex_required.
    * Absent in snapshots from before it = "chroma" (the only database there was).
    */

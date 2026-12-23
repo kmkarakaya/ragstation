@@ -241,7 +241,7 @@ export type VectorStoreAdapter = {
   /**
    * Every distinct `sourcePath` value the collection stores, each one once, in no particular order: what the
    * collection's chunks say about where they were indexed from, however many chunks there are. Where the database
-   * has no distinct aggregation of its own (Chroma, Qdrant, Weaviate) the adapter reads its rows in pages,
+   * has no distinct aggregation of its own (Chroma, Qdrant, Weaviate, OpenSearch) the adapter reads its rows in pages,
    * metadata only, and keeps the distinct values; where it has one (PostgreSQL) it lets the database do it.
    *
    * An empty collection gives an empty list; a collection that does not exist is the typed not-found error, as
