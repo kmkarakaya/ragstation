@@ -13,6 +13,7 @@ import {
   type StageListener,
 } from "../rag.js";
 import type { SearchFileScope } from "../documents/searchFiles.js";
+import type { NormalizedMetadataFilter } from "../metadataFilter.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import type { RagCollection } from "./types.js";
 
@@ -59,6 +60,8 @@ export async function searchCollection(
     k?: number;
     /** The documents this search reads (the caller resolved the request's `files`); absent = all. */
     sourceFiles?: SearchFileScope;
+    /** The metadata conditions the searched chunks satisfy (the caller validated the request's `metadata`). */
+    metadataFilter?: NormalizedMetadataFilter;
     runtimeConfig: ResolvedConfig;
     context: RequestContext;
     abortSignal?: AbortSignal;
@@ -81,6 +84,7 @@ export async function searchCollection(
     collectionName: collection.activePhysicalCollection!,
     k,
     ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
+    ...(input.metadataFilter ? { metadataFilter: input.metadataFilter } : {}),
     runtimeConfig: input.runtimeConfig,
     embeddingProvider: embedding.provider,
     embeddingModel: embedding.model,

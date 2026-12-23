@@ -13,7 +13,8 @@ import {
 } from "./chat.js";
 import { config, type DistanceMetric, type ResolvedConfig } from "./config.js";
 import { vectorStoreAdapterFor } from "./vectorStores/index.js";
-import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, isCollectionNotFoundError, isVectorStoreUnreachableError, type SourcePathFilter, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { CHUNK_DISTANCE_KEY, CollectionNotFoundError, EmbeddingDimensionMismatchError, MetadataFilterNotSupportedError, isCollectionNotFoundError, isVectorStoreUnreachableError, type SearchFilter, type VectorStoreAdapter } from "./vectorStores/types.js";
+import { matchesMetadataFilter, type NormalizedMetadataFilter } from "./metadataFilter.js";
 import {
   BuiltinModelLoadError,
   connectionForTarget,
@@ -395,6 +396,7 @@ export type RagQueryErrorCode =
   | "EMBEDDING_PROVIDER_ERROR"
   | "EMBEDDING_DIMENSION_MISMATCH"
   | "SEARCH_FILES_ROOT_MISMATCH"
+  | "METADATA_FILTER_NEEDS_REINDEX"
   | "CLIENT_CLOSED_REQUEST";
 
 /**
@@ -1103,6 +1105,13 @@ export async function retrieveSources(
      * request that names no file is answered earlier).
      */
     sourceFiles?: SearchFileScope;
+    /**
+     * The metadata conditions of the API's `metadata` (already validated and translated to the stored keys): every
+     * one AND-ed into the vector store's own filter, inside the database, before the top-k — so the k passages are
+     * the k closest of the chunks that satisfy them, exactly like the file limit. Keyword-only hits carry no
+     * metadata the keyword index could check, so they are checked when they are loaded (see fetchByIds below).
+     */
+    metadataFilter?: NormalizedMetadataFilter;
   },
 ): Promise<RetrievalResult & { timings: RetrievalTimings }> {
   const runtimeConfig = options.runtimeConfig;
@@ -1192,7 +1201,7 @@ export async function retrieveSources(
     // A search within given documents: the adapter builds its database's own filter, the store hands it to the
     // database, and the database keeps only those files' rows before it takes the closest ones.
     let scopedSourcePaths = options.sourceFiles ? sourcePathsOf(options.sourceFiles) : undefined;
-    const searchVectorStore = async (filter: SourcePathFilter | undefined) => {
+    const searchVectorStore = async (filter: SearchFilter | undefined) => {
       try {
         return await withTimeout(
           // More than k, so passages left out as repeats (removeOverlappingSources) can be replaced.
@@ -1233,15 +1242,42 @@ export async function retrieveSources(
      * answer one filter over the whole list gives: the chunks closest of all are among the closest of each batch,
      * since every batch asks for that many or more. One batch is one call, exactly as it was.
      */
+    /**
+     * The adapter's own filter of the file list and the metadata conditions together. A collection indexed before
+     * metadata filtering existed raises the adapter's typed error; the answer is the re-index one, in the words of
+     * the other re-index answers of this pipeline (the dimension mismatch above).
+     */
+    const buildSearchFilter = async (sourcePaths?: readonly string[]) => {
+      // Nothing to filter by: no adapter call at all — the search runs without a filter argument, exactly as a
+      // whole-collection search always did (an adapter's filter build can cost a round-trip of its own).
+      if (!sourcePaths && !options.metadataFilter) return undefined;
+      try {
+        return await adapter.searchFilter({
+          collectionName: options.collectionName,
+          ...(sourcePaths ? { sourcePaths: [...sourcePaths] } : {}),
+          ...(options.metadataFilter ? { metadata: options.metadataFilter } : {}),
+        });
+      } catch (error) {
+        if (error instanceof MetadataFilterNotSupportedError) {
+          throw new RagQueryError(
+            "METADATA_FILTER_NEEDS_REINDEX",
+            "This collection was indexed before metadata filtering existed, so its metadata cannot be searched. Re-index this collection to use metadata filters.",
+            409,
+            { collectionName: error.collectionName },
+          );
+        }
+        throw error;
+      }
+    };
     const searchScopedPaths = async (sourcePaths: readonly string[]) => {
       const batch = Math.max(1, runtimeConfig.maxSearchFiles);
       if (sourcePaths.length <= batch) {
-        return searchVectorStore(await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: [...sourcePaths] }));
+        return searchVectorStore(await buildSearchFilter(sourcePaths));
       }
       const found: Array<[Document, number]> = [];
       for (let start = 0; start < sourcePaths.length; start += batch) {
         found.push(...await searchVectorStore(
-          await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: sourcePaths.slice(start, start + batch) }),
+          await buildSearchFilter(sourcePaths.slice(start, start + batch)),
         ));
       }
       return found.sort((left, right) => left[1] - right[1]).slice(0, overFetchCount(rerankCount));
@@ -1250,7 +1286,7 @@ export async function retrieveSources(
     const searchStartedAt = Date.now();
     let docsWithScores = scopedSourcePaths
       ? await searchScopedPaths(scopedSourcePaths)
-      : await searchVectorStore(undefined);
+      : await searchVectorStore(await buildSearchFilter());
 
     // A search within given documents that found no chunk at all: the collection may hold none of them, or the
     // index may hold them under the paths of the root it was built in — the same documents under another spelling
@@ -1335,7 +1371,16 @@ export async function retrieveSources(
               timeoutMs: runtimeConfig.ragTimeoutMs,
               signal: options.abortSignal,
             });
-            return [...known, ...loaded];
+            // A keyword-only hit is a chunk the vector search did not return, so its own filter never saw it. The
+            // keyword index stores no metadata (the schema does not change for this: re-indexing every collection
+            // for a filter few searches use costs more than the check), so the metadata conditions are checked
+            // here, on the chunk the store answers with. The price is the documented one: keyword candidates that
+            // fail the check are gone rather than replaced, so a hybrid search with a narrow metadata filter can
+            // fuse fewer keyword hits than its limit — never wrong ones.
+            const admitted = options.metadataFilter
+              ? loaded.filter((doc) => matchesMetadataFilter(doc.metadata as Record<string, unknown>, options.metadataFilter))
+              : loaded;
+            return [...known, ...admitted];
           },
         });
         try {
@@ -1511,6 +1556,8 @@ export async function answerQuestion(question: string, options: {
   retrievalK?: number;
   /** See retrieveSources: the documents the answer is grounded in; absent = the whole collection. */
   sourceFiles?: SearchFileScope;
+  /** See retrieveSources: the metadata conditions the searched chunks satisfy. */
+  metadataFilter?: NormalizedMetadataFilter;
   embeddingProvider: EmbeddingProvider;
   embeddingModel: string;
   embeddingTarget?: EmbeddingTarget;
@@ -1597,6 +1644,7 @@ export async function answerQuestion(question: string, options: {
       collectionId: options.collectionId,
       k,
       sourceFiles: options.sourceFiles,
+      metadataFilter: options.metadataFilter,
       runtimeConfig,
       embeddingProvider: settings.embeddingProvider,
       embeddingModel: settings.embeddingModel,

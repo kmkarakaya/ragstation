@@ -1,6 +1,7 @@
 import { Document } from "@langchain/core/documents";
 import type { VectorStore } from "@langchain/core/vectorstores";
 import { CollectionNotFoundError, type IndexReader, type VectorStoreAdapter } from "../../src/vectorStores/types.js";
+import { buildChromaStyleFilter } from "../../src/vectorStores/chromaFilter.js";
 
 /** What a fake `VectorStore.similaritySearchVectorWithScore` returns: fixed pairs, or built from (query, k). */
 export type FakeSearchResults =
@@ -58,8 +59,8 @@ export function fakeVectorStoreAdapter(spec: {
   vectorStoreCalls: Array<{ collectionName: string }>;
   readableCalls: number;
   chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }>;
-  /** The collections a file-limited search asked this adapter for its filter. */
-  sourcePathFilterCalls: string[];
+  /** The collections a filtered search asked this adapter for its filter. */
+  searchFilterCalls: string[];
   /** The reads of stored paths the search made (`distinctSourcePaths`): one entry per call. */
   distinctSourcePathsCalls: Array<{ collectionName: string; timeoutMs?: number }>;
   /** The vector store's search calls, each with the filter it was given (`filter` is undefined without a limit). */
@@ -67,21 +68,21 @@ export function fakeVectorStoreAdapter(spec: {
 } {
   const vectorStoreCalls: Array<{ collectionName: string }> = [];
   const chunksByIndexesCalls: Array<{ collectionName: string; chunkIndexes: number[] }> = [];
-  const sourcePathFilterCalls: string[] = [];
+  const searchFilterCalls: string[] = [];
   const distinctSourcePathsCalls: Array<{ collectionName: string; timeoutMs?: number }> = [];
   const store = fakeVectorStore(spec.search ?? []);
   const adapter: VectorStoreAdapter & {
     vectorStoreCalls: typeof vectorStoreCalls;
     readableCalls: number;
     chunksByIndexesCalls: typeof chunksByIndexesCalls;
-    sourcePathFilterCalls: string[];
+    searchFilterCalls: string[];
     distinctSourcePathsCalls: typeof distinctSourcePathsCalls;
     searchCalls: typeof store.calls;
   } = {
     type: "memory",
     vectorStoreCalls,
     chunksByIndexesCalls,
-    sourcePathFilterCalls,
+    searchFilterCalls,
     distinctSourcePathsCalls,
     searchCalls: store.calls,
     readableCalls: 0,
@@ -114,9 +115,9 @@ export function fakeVectorStoreAdapter(spec: {
     },
     // The same shape the Chroma and the memory adapters build, so a test that asserts the filter the search got
     // asserts what the retrieval code sends to the store, whatever database the server runs.
-    async sourcePathFilter(input) {
-      sourcePathFilterCalls.push(input.collectionName);
-      return { sourcePath: { $in: [...input.sourcePaths] } };
+    async searchFilter(input) {
+      searchFilterCalls.push(input.collectionName);
+      return buildChromaStyleFilter(input);
     },
 
     async distinctSourcePaths(input) {

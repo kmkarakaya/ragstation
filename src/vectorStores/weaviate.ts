@@ -3,7 +3,7 @@ import { Document } from "@langchain/core/documents";
 import type { EmbeddingsInterface } from "@langchain/core/embeddings";
 import type { VectorStore } from "@langchain/core/vectorstores";
 import { WeaviateStore } from "@langchain/weaviate";
-import weaviate, { configure, dataType, tokenization, vectors, type FilterValue, type WeaviateClient } from "weaviate-client";
+import weaviate, { Filters, configure, dataType, tokenization, vectors, type FilterValue, type WeaviateClient } from "weaviate-client";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
 import { readAllPages } from "./pagedRead.js";
@@ -16,7 +16,7 @@ import {
   assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
-  type SourcePathFilter,
+  type SearchFilter,
   type StoredChunk,
   type VectorStoreAdapter,
 } from "./types.js";
@@ -463,16 +463,48 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return objects.map((object) => new Document({ id: readChunkId(object), pageContent: readText(object.properties) ?? "", metadata: readMetadata(object.properties) }));
     },
 
-    async sourcePathFilter(input) {
-      assertSourcePaths(input.sourcePaths);
+    async searchFilter(input) {
       // Weaviate's filters are built by a collection handle, so this one needs the client (kept after the first
       // call). `ContainsAny` on the `sourcePath` property (TEXT with FIELD tokenization, so a whole path is one
-      // token) keeps the objects whose path is one of these, and the vector search takes its k from those alone.
+      // token) keeps the objects whose path is one of these; the metadata keys are the properties auto-schema
+      // added on the first write that carried them, so they are filterable like every property. Every condition is
+      // one filter, AND-ed with `Filters.and`, and the vector search takes its k from the admitted objects alone.
+      // The file list is validated before the handle is built: the refusal is the adapter's own rule and must
+      // not depend on the database being reachable.
+      if (input.sourcePaths !== undefined) assertSourcePaths(input.sourcePaths);
       const handle = await collectionOf(input.collectionName);
-      // The client's own filter type is `FilterValue<string[]>` (weaviate-client): an object with `operator`,
-      // `value` and the two optional keys, which is a `SourcePathFilter` as it stands, so no cast is needed.
-      const filter: SourcePathFilter = handle.filter.byProperty("sourcePath").containsAny([...input.sourcePaths]);
-      return filter;
+      const conditions: FilterValue<unknown>[] = [];
+      if (input.sourcePaths !== undefined) {
+        conditions.push(handle.filter.byProperty("sourcePath").containsAny([...input.sourcePaths]));
+      }
+      for (const [key, condition] of Object.entries(input.metadata ?? {})) {
+        // The property is dynamic (a metadata key), so the client's property-typed generics do not apply to it.
+        const property = handle.filter.byProperty(key as never) as {
+          equal(value: unknown): FilterValue<unknown>;
+          containsAny(value: unknown[]): FilterValue<unknown>;
+          greaterThan(value: number): FilterValue<unknown>;
+          greaterOrEqual(value: number): FilterValue<unknown>;
+          lessThan(value: number): FilterValue<unknown>;
+          lessOrEqual(value: number): FilterValue<unknown>;
+        };
+        switch (condition.op) {
+          case "eq":
+            conditions.push(property.equal(condition.value));
+            break;
+          case "in":
+            conditions.push(property.containsAny([...condition.values]));
+            break;
+          case "range":
+            if (condition.gt !== undefined) conditions.push(property.greaterThan(condition.gt));
+            if (condition.gte !== undefined) conditions.push(property.greaterOrEqual(condition.gte));
+            if (condition.lt !== undefined) conditions.push(property.lessThan(condition.lt));
+            if (condition.lte !== undefined) conditions.push(property.lessOrEqual(condition.lte));
+            break;
+        }
+      }
+      if (conditions.length === 0) return undefined;
+      if (conditions.length === 1) return conditions[0] as SearchFilter;
+      return Filters.and(...conditions) as SearchFilter;
     },
 
     async distinctSourcePaths(input) {

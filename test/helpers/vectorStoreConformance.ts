@@ -322,7 +322,7 @@ export function runVectorStoreConformance(
     });
 
     it("searches within one file and within several, and never returns another file's chunks", async () => {
-      // The filter comes from the adapter (`sourcePathFilter`) and goes into the store's search, so what the
+      // The filter comes from the adapter (`searchFilter`) and goes into the store's search, so what the
       // database keeps is what the search ranks: the k are the k closest of the named files alone.
       const adapter = await makeAdapter();
       const name = collectionName("files");
@@ -344,7 +344,7 @@ export function runVectorStoreConformance(
 
       const query = [1, 1, 0];
       const search = async (sourcePaths: readonly string[], k: number) => {
-        const filter = await adapter.sourcePathFilter({ collectionName: name, sourcePaths });
+        const filter = await adapter.searchFilter({ collectionName: name, sourcePaths });
         return store.similaritySearchVectorWithScore(query, k, filter);
       };
 
@@ -410,7 +410,7 @@ export function runVectorStoreConformance(
         new Document({ id: "many-2", pageContent: "c", metadata: { sourcePath: "/data/not-named.txt", chunkIndex: 0 } }),
       ], { ids: ["many-0", "many-1", "many-2"] });
 
-      const filter = await adapter.sourcePathFilter({ collectionName: name, sourcePaths: list });
+      const filter = await adapter.searchFilter({ collectionName: name, sourcePaths: list });
       const results = await store.similaritySearchVectorWithScore([1, 1], 10, filter);
       assert.deepEqual(results.map(([document]) => document.id).sort(), ["many-0", "many-1"]);
       await adapter.deleteCollection({ name });
@@ -426,13 +426,13 @@ export function runVectorStoreConformance(
       await storeOf(first).addVectors([[1, 0]], [new Document({ id: "same-1", pageContent: "of the first", metadata: { sourcePath: "/data/same.txt", chunkIndex: 0 } })], { ids: ["same-1"] });
       await storeOf(second).addVectors([[0, 1]], [new Document({ id: "same-2", pageContent: "of the second", metadata: { sourcePath: "/data/same.txt", chunkIndex: 0 } })], { ids: ["same-2"] });
 
-      const filter = await adapter.sourcePathFilter({ collectionName: second, sourcePaths: ["/data/same.txt"] });
+      const filter = await adapter.searchFilter({ collectionName: second, sourcePaths: ["/data/same.txt"] });
       const results = await storeOf(second).similaritySearchVectorWithScore([1, 0], 5, filter);
       assert.deepEqual(results.map(([document]) => document.id), ["same-2"]);
       const other = await storeOf(first).similaritySearchVectorWithScore([0, 1], 5, filter);
       assert.deepEqual(other.map(([document]) => document.id), ["same-1"]);
       // A file the second collection does not hold answers nothing, not the first collection's chunks.
-      const emptyFilter = await adapter.sourcePathFilter({ collectionName: second, sourcePaths: ["/data/only-first.txt"] });
+      const emptyFilter = await adapter.searchFilter({ collectionName: second, sourcePaths: ["/data/only-first.txt"] });
       assert.deepEqual(await storeOf(second).similaritySearchVectorWithScore([1, 0], 5, emptyFilter), []);
       await adapter.deleteCollection({ name: first });
       await adapter.deleteCollection({ name: second });
@@ -442,9 +442,91 @@ export function runVectorStoreConformance(
       // "These files, none of them" must never become "every file" through a filter a database reads as no filter.
       const adapter = await makeAdapter();
       await assert.rejects(
-        () => adapter.sourcePathFilter({ collectionName: collectionName("files-empty"), sourcePaths: [] }),
+        () => adapter.searchFilter({ collectionName: collectionName("files-empty"), sourcePaths: [] }),
         /at least one file/,
       );
+    });
+
+    it("searches within metadata conditions: equality, lists, ranges and booleans, AND-ed, before the top-k", async () => {
+      // The metadata filter is the adapter's second search dimension after the file list: the database narrows the
+      // candidates by it and only then ranks them, so the k are the k closest of the chunks that satisfy every
+      // condition — never the collection's closest filtered afterwards. The keys here are written verbatim into the
+      // chunks' metadata, as the stored keys of a JSON record are in production (the translation is the server's,
+      // upstream of the adapter).
+      const adapter = await makeAdapter();
+      const name = collectionName("metadata");
+      await adapter.createCollection({ name, distanceMetric: "cosine" });
+      // The five vectors of the file test: distances from [1,1,0] (cosine) are 2: 0.034, 4: 0.143, 1: 0.219,
+      // 0: 0.293, 3: 1.000 — so the collection's own order is 2, 4, 1, 0, 3.
+      const vectors = [[1, 0, 0], [0.9, 0.1, 0], [0.5, 0.866, 0], [0, 0, 1], [0.2, 0.8, 0]];
+      const rows: Array<{ id: string; sourcePath: string; metadata: Record<string, unknown> }> = [
+        { id: "meta-0", sourcePath: "/data/a.txt", metadata: { author: "Smith", year: 2022, kind: "article", draft: false } },
+        { id: "meta-1", sourcePath: "/data/a.txt", metadata: { author: "Smith", year: 2019, kind: "paper" } },
+        // meta-2 is the collection's closest chunk and matches none of the Smith conditions: a database that
+        // ranked first and filtered afterwards would answer it or nothing where the matching chunks are the answer.
+        { id: "meta-2", sourcePath: "/data/a.txt", metadata: { author: "Jones", year: 2023, kind: "article" } },
+        { id: "meta-3", sourcePath: "/data/b.txt", metadata: { author: "Smith", year: 2021, kind: "article" } },
+        // meta-4 has no author at all: a condition on author must never return it, whatever the operator.
+        { id: "meta-4", sourcePath: "/data/b.txt", metadata: { year: 2022 } },
+      ];
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors(
+        vectors,
+        rows.map((row, index) => new Document({
+          id: row.id,
+          pageContent: `chunk ${row.id}`,
+          metadata: { sourcePath: row.sourcePath, documentId: `doc-${row.id}`, chunkIndex: index, ...row.metadata },
+        })),
+        { ids: rows.map((row) => row.id) },
+      );
+
+      const query = [1, 1, 0];
+      const search = async (metadata: Record<string, never> | object, k = 10, sourcePaths?: string[]) => {
+        const filter = await adapter.searchFilter({
+          collectionName: name,
+          metadata: metadata as never,
+          ...(sourcePaths ? { sourcePaths } : {}),
+        });
+        return store.similaritySearchVectorWithScore(query, k, filter);
+      };
+      const ids = (results: Array<[Document, number]>) => results.map(([document]) => document.id).sort();
+
+      // Equality of a string: the two Smith chunks of the years asked, never Jones, never the chunk without one.
+      assert.deepEqual(ids(await search({ author: { op: "eq", value: "Smith" } })), ["meta-0", "meta-1", "meta-3"]);
+      // Equality of a number, stored and compared as a number.
+      assert.deepEqual(ids(await search({ year: { op: "eq", value: 2022 } })), ["meta-0", "meta-4"]);
+      // Equality of a boolean.
+      assert.deepEqual(ids(await search({ draft: { op: "eq", value: false } })), ["meta-0"]);
+      // A value no chunk carries matches nothing, rather than everything.
+      assert.deepEqual(await search({ author: { op: "eq", value: "Nobody" } }), []);
+      // List membership.
+      assert.deepEqual(ids(await search({ kind: { op: "in", values: ["paper"] } })), ["meta-1"]);
+      assert.deepEqual(ids(await search({ kind: { op: "in", values: ["article", "paper"] } })), ["meta-0", "meta-1", "meta-2", "meta-3"]);
+      // A range, both bounds: 2021 and 2022 pass, the boundary years 2019 and 2023 do not.
+      assert.deepEqual(ids(await search({ year: { op: "range", gte: 2020, lt: 2023 } })), ["meta-0", "meta-3", "meta-4"]);
+      // An open range: one bound alone.
+      assert.deepEqual(ids(await search({ year: { op: "range", gte: 2023 } })), ["meta-2"]);
+      // Several keys are AND-ed: Smith, but only the ones of 2020 on — 2019 falls away.
+      assert.deepEqual(ids(await search({ author: { op: "eq", value: "Smith" }, year: { op: "range", gte: 2020 } })), ["meta-0", "meta-3"]);
+      // Files and metadata are AND-ed too: Smith across both files, but only a.txt's chunks asked for.
+      assert.deepEqual(
+        ids(await search({ author: { op: "eq", value: "Smith" } }, 10, ["/data/a.txt"])),
+        ["meta-0", "meta-1"],
+      );
+      // Before the top-k: the closest chunk of the collection is meta-2, which is no Smith chunk. k = 1 with the
+      // author condition is meta-1 (the closest *matching* one, at 0.219) — empty or meta-2 would mean the database
+      // ranked first and filtered afterwards.
+      const first = await search({ author: { op: "eq", value: "Smith" } }, 1);
+      assert.deepEqual(first.map(([document]) => document.id), ["meta-1"]);
+      const expected = canonicalDistance("cosine", query, vectors[1]!);
+      assert.ok(Math.abs(first[0]![1] - expected) <= 1e-5, `meta-1: ${first[0]![1]} != ${expected}`);
+      await adapter.deleteCollection({ name });
+    });
+
+    it("searches with no filter when neither files nor metadata are given", async () => {
+      const adapter = await makeAdapter();
+      assert.equal(await adapter.searchFilter({ collectionName: collectionName("no-filter") }), undefined);
+      assert.equal(await adapter.searchFilter({ collectionName: collectionName("no-filter"), metadata: {} }), undefined);
     });
 
     it("gives every stored path once, whatever the number of chunks, and nothing from an empty collection", async () => {

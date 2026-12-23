@@ -7,6 +7,7 @@ import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
 import { listVisibleRagCollections, requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
 import { collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
+import { normalizeMetadataFilter, MetadataFilterError, type NormalizedMetadataFilter } from "../metadataFilter.js";
 import { resolveSearchFiles } from "../documents/searchFiles.js";
 import { auditSafeText } from "../observability/auditThrottle.js";
 import { answerQuestion } from "../rag.js";
@@ -141,10 +142,23 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   // `files` is bounded by the setting maxSearchFiles, which a running server can change, so the count is checked
   // in the handler (SEARCH_FILES_TOO_MANY) and not here.
   const searchFiles = z.array(z.string().trim().min(1)).min(1).optional();
+  // `metadata` is validated by normalizeMetadataFilter, not by zod: the conditions' errors are worded for the
+  // caller ("metadata.year.gte must be a number"), which a zod union of every shape would not survive readably.
+  const metadataConditions = z.record(z.string(), z.unknown()).optional();
+  /** The request's `metadata` as the normalized stored-key filter, or the 400 its own words describe. */
+  const parseMetadataFilter = (value: unknown): NormalizedMetadataFilter | undefined => {
+    try {
+      return normalizeMetadataFilter(value);
+    } catch (error) {
+      if (error instanceof MetadataFilterError) throw new HttpError(400, "INVALID_METADATA_FILTER", error.message);
+      throw error;
+    }
+  };
   const retrieveSchema = z.strictObject({
     question: z.string().trim().min(1),
     k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
     files: searchFiles,
+    metadata: metadataConditions,
   });
 
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
@@ -191,6 +205,10 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       // Which documents were searched, so an operator can tell a filtered search from a whole-collection one.
       if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
+      // The metadata conditions the chunks must satisfy, validated and translated to the stored keys; the audit
+      // row keeps the request's own field paths (already bounded: few keys, short values), not the hashed keys.
+      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
+      if (metadataFilter && parsed.data.metadata) audit.metadataFilter = parsed.data.metadata;
       res.locals.auditDetails = audit;
       // resolveCollection already checked that the active physical collection is readable in the vector store.
       const { k, result } = await searchCollection(parsed.data.question, {
@@ -198,6 +216,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         embedding,
         k: parsed.data.k,
         sourceFiles: searched,
+        metadataFilter,
         runtimeConfig,
         context,
         abortSignal,
@@ -231,6 +250,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   const querySchema = z.strictObject({
     question: z.string().trim().min(1),
     files: searchFiles,
+    metadata: metadataConditions,
   });
 
   router.post("/collections/:collectionId/query", requireRegistry, async (req, res, next) => {
@@ -278,10 +298,13 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
 
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
+      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
+      if (metadataFilter && parsed.data.metadata) audit.metadataFilter = parsed.data.metadata;
       res.locals.auditDetails = audit;
       const result = await answer(parsed.data.question, {
         collectionId: collection.id,
         sourceFiles: searched,
+        metadataFilter,
         collectionName: collection.activePhysicalCollection!,
         retrievalK: collection.retrievalK,
         runtimeConfig,

@@ -250,6 +250,10 @@ paths:
             this may be this machine seen under two roots), which this server does not have, and the search on those
             paths finds no chunk of them; details contains documents and files. Re-index the collection, which
             writes those paths again.
+            METADATA_FILTER_NEEDS_REINDEX (a request with metadata conditions): the collection was indexed before
+            metadata filtering existed and its index holds nothing the database can match them on (an OpenSearch
+            index; the other databases filter what they already hold). Re-index the collection and the same search
+            works.
           content:
             application/json:
               schema:
@@ -376,6 +380,10 @@ paths:
             this may be this machine seen under two roots), which this server does not have, and the search on those
             paths finds no chunk of them; details contains documents and files. Re-index the collection, which
             writes those paths again.
+            METADATA_FILTER_NEEDS_REINDEX (a request with metadata conditions): the collection was indexed before
+            metadata filtering existed and its index holds nothing the database can match them on (an OpenSearch
+            index; the other databases filter what they already hold). Re-index the collection and the same search
+            works.
           content:
             application/json:
               schema:
@@ -3169,6 +3177,8 @@ components:
             - SEARCH_FILES_TOO_MANY
             - SEARCH_FILES_NOT_FOUND
             - SEARCH_FILES_ROOT_MISMATCH
+            - INVALID_METADATA_FILTER
+            - METADATA_FILTER_NEEDS_REINDEX
             - PASSAGE_NOT_FOUND
             - EMBEDDING_SERVICE_NOT_FOUND
             - EMBEDDING_SERVICE_IN_USE
@@ -4489,6 +4499,35 @@ components:
       items:
         type: string
         minLength: 1
+    MetadataFilter:
+      type: object
+      description: >-
+        The metadata conditions the searched chunks satisfy, for collections that hold JSON or JSON Lines files:
+        the keys are the record field paths the files carry (`author`, `year`, a nested field `author.name` — the
+        paths the collection's jsonMapping copies into metadata, never the hashed keys they are stored under), and
+        every key is one condition, the keys AND-ed. A scalar value is the equality shorthand (`{"author":
+        "Smith"}`); an object holds operators: `in` (a non-empty list of scalars: the stored value is one of them),
+        `gt`/`gte`/`lt`/`lte` (a numeric range, one bound or several — mixed with each other but never with `in`).
+        Values are strings, numbers or booleans, compared as what they are: a number does not match its text. A
+        chunk that does not carry the field never matches its condition, and a condition that no chunk satisfies
+        answers an empty search, not an error — filtering by a field the records do not have is a valid search.
+        At most 8 keys, at most 32 values in one `in` list, string values at most 512 characters; anything else is
+        400 INVALID_METADATA_FILTER, whose message names the key and the reason. The conditions narrow the
+        candidates inside the vector database before the top-k — exactly like `files` — so `k`, the distance
+        threshold, the reranker and hybrid search behave as they do over the whole collection; the keyword half of
+        a hybrid search checks them when its hits are loaded (the keyword index stores no metadata), so a narrow
+        filter can fuse fewer keyword hits than the limit, never wrong ones. A collection indexed before this
+        feature existed holds nothing the database could match, so a filtered search of one is 409
+        METADATA_FILTER_NEEDS_REINDEX until it is re-indexed (OpenSearch indexes only; the other databases filter
+        what they already hold).
+      additionalProperties:
+        description: >-
+          One condition of one field path: a scalar for equality, or an object of operators (`in` with a list,
+          or the numeric range bounds `gt`/`gte`/`lt`/`lte`).
+      example:
+        author: "Smith"
+        year: { gte: 2020, lt: 2024 }
+        kind: { in: ["article", "paper"] }
     RetrieveRequest:
       type: object
       required: [question]
@@ -4503,6 +4542,8 @@ components:
           maximum: 50
         files:
           $ref: "#/components/schemas/SearchFiles"
+        metadata:
+          $ref: "#/components/schemas/MetadataFilter"
     RetrieveResponse:
       type: object
       description: >-
@@ -4962,6 +5003,8 @@ components:
           minLength: 1
         files:
           $ref: "#/components/schemas/SearchFiles"
+        metadata:
+          $ref: "#/components/schemas/MetadataFilter"
     QueryResponse:
       type: object
       description: >-

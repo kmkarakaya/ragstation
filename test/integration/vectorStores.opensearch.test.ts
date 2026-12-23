@@ -10,7 +10,7 @@ import {
   openSearchDocumentId,
   openSearchIndexName,
 } from "../../src/vectorStores/opensearch.js";
-import { canonicalDistance, CollectionNotFoundError, type VectorStoreAdapter } from "../../src/vectorStores/types.js";
+import { canonicalDistance, CollectionNotFoundError, MetadataFilterNotSupportedError, type VectorStoreAdapter } from "../../src/vectorStores/types.js";
 import { runVectorStoreConformance } from "../helpers/vectorStoreConformance.js";
 import { deadPort } from "../helpers/unreachableStore.js";
 
@@ -207,6 +207,83 @@ describe("vectorStores.opensearch", { skip: url ? false : "RAG_TEST_OPENSEARCH_U
       );
     } finally {
       await client.indices.delete({ index: openSearchIndexName(name) }).catch(() => {});
+      await client.close();
+    }
+  });
+
+  it("a version-1 index (before metadata filtering) answers the typed re-index error, and the shapes a version-2 index gets", async () => {
+    const adapter = shared!;
+    const client = createOpenSearchClient(url!);
+    // An index as createCollection wrote it before metadata filtering existed: `_meta.ragstation` 1, metadata in
+    // _source but not indexed. The file filter keeps working on it (sourcePath was always a keyword field); the
+    // metadata filter is the typed error, never silence.
+    const legacy = `rag_default_legacy-${randomBytes(4).toString("hex")}`;
+    const legacyIndex = openSearchIndexName(legacy);
+    try {
+      await client.indices.create({
+        index: legacyIndex,
+        body: {
+          settings: { index: { knn: true, number_of_shards: 1, number_of_replicas: 0 } },
+          mappings: {
+            _meta: { ragstation: 1, name: legacy, metric: "cosine" },
+            properties: {
+              content: { type: "text", index: false },
+              embedding: { type: "knn_vector", dimension: 2, method: { name: "hnsw", space_type: "cosinesimil", engine: "faiss" } },
+              chunkId: { type: "keyword" },
+              sourcePath: { type: "keyword" },
+              documentId: { type: "keyword" },
+              chunkIndex: { type: "integer" },
+              metadata: { type: "object", enabled: false },
+            },
+          },
+        } as never,
+      });
+      // Files alone: built without reading the version (the terms clause is unchanged since version 1).
+      assert.deepEqual(await adapter.searchFilter({ collectionName: legacy, sourcePaths: ["/data/a.txt"] }), {
+        terms: { sourcePath: ["/data/a.txt"] },
+      });
+      await assert.rejects(
+        () => adapter.searchFilter({ collectionName: legacy, metadata: { json_author_x: { op: "eq", value: "Smith" } } }),
+        (error: unknown) => error instanceof MetadataFilterNotSupportedError,
+      );
+    } finally {
+      await client.indices.delete({ index: legacyIndex }).catch(() => {});
+    }
+
+    // A version-2 index (what createCollection writes now): the clause shapes the knn query gets, one per operator,
+    // several AND-ed under a bool's filter context.
+    const name = `rag_default_shapes-${randomBytes(4).toString("hex")}`;
+    await adapter.createCollection({ name, distanceMetric: "cosine" });
+    try {
+      const author = "json_author_0123456789";
+      const year = "json_year_0123456789";
+      assert.deepEqual(await adapter.searchFilter({ collectionName: name, metadata: { [author]: { op: "eq", value: "Smith" } } }), {
+        term: { [`metadata.${author}`]: "Smith" },
+      });
+      assert.deepEqual(await adapter.searchFilter({ collectionName: name, metadata: { [author]: { op: "in", values: ["Smith", "Jones"] } } }), {
+        terms: { [`metadata.${author}`]: ["Smith", "Jones"] },
+      });
+      assert.deepEqual(await adapter.searchFilter({ collectionName: name, metadata: { [year]: { op: "range", gte: 2020, lt: 2024 } } }), {
+        range: { [`metadata.${year}`]: { gte: 2020, lt: 2024 } },
+      });
+      assert.deepEqual(
+        await adapter.searchFilter({
+          collectionName: name,
+          sourcePaths: ["/data/a.txt"],
+          metadata: { [author]: { op: "eq", value: "Smith" }, [year]: { op: "range", gte: 2020 } },
+        }),
+        {
+          bool: {
+            filter: [
+              { terms: { sourcePath: ["/data/a.txt"] } },
+              { term: { [`metadata.${author}`]: "Smith" } },
+              { range: { [`metadata.${year}`]: { gte: 2020 } } },
+            ],
+          },
+        },
+      );
+    } finally {
+      await adapter.deleteCollection({ name }).catch(() => {});
       await client.close();
     }
   });

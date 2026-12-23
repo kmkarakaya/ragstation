@@ -484,11 +484,38 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
       return rows.map((row) => new Document({ id: row.id, pageContent: row.text ?? "", metadata: { ...(row.metadata ?? {}) } }));
     },
 
-    async sourcePathFilter(input) {
-      assertSourcePaths(input.sourcePaths);
-      // LangChain's MetadataFilter for "one of these values": it builds a bound `metadata ->> $n IN (...)` clause,
-      // so PostgreSQL filters the table's rows and the LIMIT takes the k closest of the named files alone.
-      return { sourcePath: { in: [...input.sourcePaths] } };
+    async searchFilter(input) {
+      // LangChain's MetadataFilter: every key's clause is AND-ed into the WHERE of the ranking query, so PostgreSQL
+      // filters the table's rows and the LIMIT takes the k closest of the admitted rows alone. The comparisons go
+      // through `metadata ->> key`, which textifies what jsonb holds — so equality and `in` operands are bound as
+      // their text (a numeric parameter would be a type error against the text on the left), while the range
+      // operators are the database's own `::numeric` casts of both sides, which compare numbers as numbers.
+      const filter: Record<string, unknown> = {};
+      if (input.sourcePaths !== undefined) {
+        assertSourcePaths(input.sourcePaths);
+        filter.sourcePath = { in: [...input.sourcePaths] };
+      }
+      const asText = (value: string | number | boolean): string => String(value);
+      for (const [key, condition] of Object.entries(input.metadata ?? {})) {
+        switch (condition.op) {
+          case "eq":
+            filter[key] = asText(condition.value);
+            break;
+          case "in":
+            filter[key] = { in: condition.values.map(asText) };
+            break;
+          case "range": {
+            const bounds: Record<string, number> = {};
+            if (condition.gt !== undefined) bounds.gt = condition.gt;
+            if (condition.gte !== undefined) bounds.gte = condition.gte;
+            if (condition.lt !== undefined) bounds.lt = condition.lt;
+            if (condition.lte !== undefined) bounds.lte = condition.lte;
+            filter[key] = bounds;
+            break;
+          }
+        }
+      }
+      return Object.keys(filter).length === 0 ? undefined : filter;
     },
 
     async distinctSourcePaths(input) {

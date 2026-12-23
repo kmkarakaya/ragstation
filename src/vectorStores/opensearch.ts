@@ -13,6 +13,7 @@ import {
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
+  MetadataFilterNotSupportedError,
   assertSourcePaths,
   type IndexReader,
   type IndexedChunk,
@@ -189,6 +190,8 @@ type CollectionInfo = {
   dimensions: number | null;
   /** The dimension currently in the mapping, also of the empty placeholder. */
   declaredDimension: number;
+  /** The `_meta.ragstation` mapping version: 2 indexes can filter on metadata, 1 indexes predate it. */
+  mappingVersion: number;
 };
 
 type OpenSearchState = {
@@ -406,7 +409,35 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
         },
       },
       mappings: {
-        _meta: { ragstation: 1, name: input.name, metric: input.metric },
+        // Version 2: metadata is mapped (dynamic templates below) so a search can filter on it; version 1 indexes
+        // hold metadata in _source only, and a metadata filter on one is the typed re-index error, never silence.
+        _meta: { ragstation: 2, name: input.name, metric: input.metric },
+        dynamic_templates: [
+          {
+            metadata_strings: {
+              path_match: "metadata.*",
+              match_mapping_type: "string",
+              mapping: { type: "keyword", ignore_above: 8191 },
+            },
+          },
+          {
+            metadata_longs: {
+              path_match: "metadata.*",
+              match_mapping_type: "long",
+              mapping: { type: "double" },
+            },
+          },
+          {
+            // OpenSearch knows no multi-type match (Elasticsearch's `long|double` is not in its parser), so the
+            // integers and the floats are two templates; both become double, so a range query compares numbers as
+            // numbers however they were written.
+            metadata_doubles: {
+              path_match: "metadata.*",
+              match_mapping_type: "double",
+              mapping: { type: "double" },
+            },
+          },
+        ],
         properties: {
           content: { type: "text", index: false },
           embedding: {
@@ -423,7 +454,10 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
           sourcePath: { type: "keyword" },
           documentId: { type: "keyword" },
           chunkIndex: { type: "integer" },
-          metadata: { type: "object", enabled: false },
+          // Booleans under metadata map themselves (dynamic mapping's own boolean type); the templates cover the
+          // strings and the numbers. Every key stays a scalar — ingestion flattens the JSON fields — so nothing
+          // nested is ever created here.
+          metadata: { type: "object" },
         },
       },
     };
@@ -450,7 +484,7 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
     const { index, entry } = await indexEntry(name);
     const mappings = isRecord(entry.mappings) ? entry.mappings : {};
     const meta = isRecord(mappings._meta) ? mappings._meta : {};
-    if (meta.ragstation !== 1 || meta.name !== name) {
+    if ((meta.ragstation !== 1 && meta.ragstation !== 2) || meta.name !== name) {
       throw new Error(`The OpenSearch index ${index} exists, but it is not the RAGStation collection ${name}.`);
     }
     const metric = (Object.keys(SPACE_TYPES) as DistanceMetric[]).find((key) => key === meta.metric);
@@ -461,7 +495,7 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
     if (declaredDimension === null) throw new Error(`The OpenSearch index ${index} has no knn_vector embedding dimension.`);
     const countResponse = await client.count({ index });
     const count = isRecord(countResponse.body) && typeof countResponse.body.count === "number" ? countResponse.body.count : 0;
-    const described: CollectionInfo = { index, metric, dimensions: count > 0 ? declaredDimension : null, declaredDimension };
+    const described: CollectionInfo = { index, metric, dimensions: count > 0 ? declaredDimension : null, declaredDimension, mappingVersion: meta.ragstation as number };
     if (described.dimensions !== null) fixed.set(name, described);
     return described;
   }
@@ -651,12 +685,46 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
       }, { timeoutMs: input.timeoutMs ?? runtimeConfig.ragTimeoutMs, label: `OpenSearch neighbouring chunks in ${name}`, abortSignal: input.signal });
     },
 
-    async sourcePathFilter(input) {
-      assertSourcePaths(input.sourcePaths);
-      // A query-DSL filter inside the knn query: OpenSearch applies it during vector search, so the k are the k
-      // closest chunks of the named files alone. `sourcePath` is an explicit keyword field, independent of dynamic
-      // metadata mapping.
-      return { terms: { sourcePath: [...input.sourcePaths] } };
+    async searchFilter(input) {
+      // Query-DSL clauses AND-ed inside the knn query's filter: OpenSearch applies them during vector search, so
+      // the k are the k closest chunks of the admitted rows alone. `sourcePath` is an explicit keyword field; the
+      // metadata keys are the dynamic-template fields under `metadata` (keyword for strings, double for numbers),
+      // which version-2 indexes carry — a version-1 index holds nothing to match them against, so a metadata
+      // filter there is the typed re-index error rather than an empty or unfiltered answer.
+      const metadataEntries = Object.entries(input.metadata ?? {});
+      if (metadataEntries.length > 0) {
+        const info = await describe(input.collectionName);
+        if (info.mappingVersion < 2) throw new MetadataFilterNotSupportedError(input.collectionName);
+      }
+      const clauses: Array<Record<string, unknown>> = [];
+      if (input.sourcePaths !== undefined) {
+        assertSourcePaths(input.sourcePaths);
+        clauses.push({ terms: { sourcePath: [...input.sourcePaths] } });
+      }
+      for (const [key, condition] of metadataEntries) {
+        const field = `metadata.${key}`;
+        switch (condition.op) {
+          case "eq":
+            clauses.push({ term: { [field]: condition.value } });
+            break;
+          case "in":
+            clauses.push({ terms: { [field]: [...condition.values] } });
+            break;
+          case "range": {
+            const bounds: Record<string, number> = {};
+            if (condition.gt !== undefined) bounds.gt = condition.gt;
+            if (condition.gte !== undefined) bounds.gte = condition.gte;
+            if (condition.lt !== undefined) bounds.lt = condition.lt;
+            if (condition.lte !== undefined) bounds.lte = condition.lte;
+            clauses.push({ range: { [field]: bounds } });
+            break;
+          }
+        }
+      }
+      if (clauses.length === 0) return undefined;
+      if (clauses.length === 1) return clauses[0];
+      // The knn filter takes one query, so several clauses go under a bool's filter context — AND-ed, unscored.
+      return { bool: { filter: clauses } };
     },
 
     async distinctSourcePaths(input) {

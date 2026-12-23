@@ -435,12 +435,37 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       return points.map((point) => new Document({ id: readChunkId(point), pageContent: readText(point.payload) ?? "", metadata: readMetadata(point.payload) }));
     },
 
-    async sourcePathFilter(input) {
-      assertSourcePaths(input.sourcePaths);
-      // Qdrant's own filter: a keyword `match: { any: [...] }` on the payload key the collection is indexed on
-      // (`createPayloadIndex` above), so the search is served by that index and the k are the k closest of the
-      // named files alone.
-      return { must: [{ key: "metadata.sourcePath", match: { any: [...input.sourcePaths] } }] };
+    async searchFilter(input) {
+      // Qdrant's own filter: every condition one entry of `must`, all AND-ed, so the k are the k closest of the
+      // admitted points alone. `metadata.sourcePath` is served by the payload index createCollection makes; the
+      // metadata keys of a JSON/JSONL file are not indexed (there is no fixed list of them), which costs scan time
+      // on a large collection but never correctness — Qdrant filters any payload key, indexed or not.
+      const must: Array<Record<string, unknown>> = [];
+      if (input.sourcePaths !== undefined) {
+        assertSourcePaths(input.sourcePaths);
+        must.push({ key: "metadata.sourcePath", match: { any: [...input.sourcePaths] } });
+      }
+      for (const [key, condition] of Object.entries(input.metadata ?? {})) {
+        const field = `metadata.${key}`;
+        switch (condition.op) {
+          case "eq":
+            must.push({ key: field, match: { value: condition.value } });
+            break;
+          case "in":
+            must.push({ key: field, match: { any: [...condition.values] } });
+            break;
+          case "range": {
+            const bounds: Record<string, number> = {};
+            if (condition.gt !== undefined) bounds.gt = condition.gt;
+            if (condition.gte !== undefined) bounds.gte = condition.gte;
+            if (condition.lt !== undefined) bounds.lt = condition.lt;
+            if (condition.lte !== undefined) bounds.lte = condition.lte;
+            must.push({ key: field, range: bounds });
+            break;
+          }
+        }
+      }
+      return must.length === 0 ? undefined : { must };
     },
 
     async distinctSourcePaths(input) {

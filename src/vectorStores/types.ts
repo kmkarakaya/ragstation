@@ -2,6 +2,7 @@ import type { Document } from "@langchain/core/documents";
 import type { EmbeddingsInterface } from "@langchain/core/embeddings";
 import type { VectorStore } from "@langchain/core/vectorstores";
 import type { DistanceMetric } from "../config.js";
+import type { NormalizedMetadataFilter } from "../metadataFilter.js";
 
 /**
  * The one score scale of every adapter: a distance, lower is better, defined per metric from the two vectors:
@@ -128,12 +129,27 @@ export const CHUNK_DISTANCE_KEY = "__distance";
  * database keeps only the rows the filter names and takes the top-k **after** it. Which keys and operators it has
  * is the adapter's business and no caller's; `src/vectorStores/` is the only home of a database's query shape.
  */
-export type SourcePathFilter = Record<string, unknown>;
+export type SearchFilter = Record<string, unknown>;
 
 /**
- * The empty-list rule of `VectorStoreAdapter.sourcePathFilter`, in one place: every adapter calls it first, so
+ * The empty-list rule of `VectorStoreAdapter.searchFilter`, in one place: every adapter calls it first, so
  * "no files" is an error on every database instead of a filter one of them reads as "every file".
  */
+/**
+ * A metadata-filtered search on a collection whose index was built before metadata became filterable: the rows
+ * are there, but the database holds nothing it could match the conditions against, so answering would mean
+ * silently ignoring the filter. Re-indexing the collection builds the index in the filterable shape.
+ */
+export class MetadataFilterNotSupportedError extends Error {
+  readonly collectionName: string;
+
+  constructor(collectionName: string) {
+    super(`The collection ${collectionName} was indexed before metadata filtering existed; re-index it to search by metadata.`);
+    this.name = "MetadataFilterNotSupportedError";
+    this.collectionName = collectionName;
+  }
+}
+
 export function assertSourcePaths(sourcePaths: readonly string[]): void {
   if (sourcePaths.length === 0) {
     throw new Error("A search limited to files needs at least one file name; a request that names none is answered before the search.");
@@ -224,20 +240,27 @@ export type VectorStoreAdapter = {
     signal?: AbortSignal;
   }): Promise<Document[]>;
   /**
-   * The filter that limits a search to these source files, **in the words of this adapter's database**: each
-   * adapter builds it in its own file and its database applies it to its own rows before the top-k, so a search
-   * over a few files of a large index still returns k passages of those files. The retrieval code hands it to the
-   * store's `similaritySearchVectorWithScore` as that store's own `filter` argument; nothing outside
-   * `src/vectorStores/` reads what it holds.
+   * The filter that limits a search, **in the words of this adapter's database**: each adapter builds it in its
+   * own file and its database applies it to its own rows before the top-k, so a search over a few files of a large
+   * index still returns k passages of those files, and a metadata condition narrows the candidates inside the
+   * database rather than after them. The retrieval code hands it to the store's `similaritySearchVectorWithScore`
+   * as that store's own `filter` argument; nothing outside `src/vectorStores/` reads what it holds.
    *
-   * A store with no database of its own (the in-memory one, used by tests) filters the chunks it holds the same
-   * way, before it ranks them.
+   * `sourcePaths` limits the search to those files, `metadata` to the chunks whose stored metadata satisfies every
+   * condition (`src/metadataFilter.ts`; the keys are already stored keys, the conditions already validated); both
+   * present are AND-ed. Neither present resolves to `undefined` — no filter — so the caller can pass the result
+   * straight through. A store with no database of its own (the in-memory one, used by tests) filters the chunks it
+   * holds the same way, before it ranks them.
    *
-   * An empty list is refused with an error: "these files, none of them" must never turn into "every file" through
-   * an adapter whose database reads an empty filter as no filter at all. A caller that has no file to search
-   * answers before it searches.
+   * An empty file list is refused with an error: "these files, none of them" must never turn into "every file"
+   * through an adapter whose database reads an empty filter as no filter at all. A caller that has no file to
+   * search answers before it searches.
    */
-  sourcePathFilter(input: { collectionName: string; sourcePaths: readonly string[] }): Promise<SourcePathFilter>;
+  searchFilter(input: {
+    collectionName: string;
+    sourcePaths?: readonly string[];
+    metadata?: NormalizedMetadataFilter;
+  }): Promise<SearchFilter | undefined>;
   /**
    * Every distinct `sourcePath` value the collection stores, each one once, in no particular order: what the
    * collection's chunks say about where they were indexed from, however many chunks there are. Where the database

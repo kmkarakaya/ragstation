@@ -39,7 +39,7 @@ describe("a retrieval limited to given documents", () => {
       },
     });
 
-    assert.deepEqual(vectorStoreAdapter.sourcePathFilterCalls, ["rag_default_c1"], "the filter came from the adapter");
+    assert.deepEqual(vectorStoreAdapter.searchFilterCalls, ["rag_default_c1"], "the filter came from the adapter");
     assert.deepEqual(vectorStoreAdapter.searchCalls[0]!.filter, {
       sourcePath: { $in: ["/app/data/collections/c1/contract.pdf", "/app/data/collections/c1/hr/izin raporu 2026.pdf"] },
     }, "the filter went into the search, so the database applies it before the top-k");
@@ -93,7 +93,7 @@ describe("a retrieval limited to given documents", () => {
       runtimeConfig: config,
       vectorStoreAdapter,
     });
-    assert.deepEqual(vectorStoreAdapter.sourcePathFilterCalls, []);
+    assert.deepEqual(vectorStoreAdapter.searchFilterCalls, []);
     assert.equal(vectorStoreAdapter.searchCalls[0]!.filter, undefined);
     assert.deepEqual(vectorStoreAdapter.distinctSourcePathsCalls, [], "no read of stored paths without a file limit");
   });
@@ -317,9 +317,9 @@ describe("a retrieval limited to given documents", () => {
     const filterInputs: string[][] = [];
     const vectorStoreAdapter = {
       ...store,
-      sourcePathFilter: async (input: { collectionName: string; sourcePaths: readonly string[] }) => {
-        filterInputs.push([...input.sourcePaths]);
-        return store.sourcePathFilter(input);
+      searchFilter: async (input: { collectionName: string; sourcePaths?: readonly string[] }) => {
+        filterInputs.push([...(input.sourcePaths ?? [])]);
+        return store.searchFilter(input);
       },
     } as unknown as Parameters<typeof retrieveSources>[1]["vectorStoreAdapter"];
 

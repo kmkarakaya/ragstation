@@ -2,16 +2,16 @@ import { Document } from "@langchain/core/documents";
 import type { EmbeddingsInterface } from "@langchain/core/embeddings";
 import { VectorStore } from "@langchain/core/vectorstores";
 import type { DistanceMetric } from "../config.js";
+import { buildChromaStyleFilter, matchesChromaStyleFilter } from "./chromaFilter.js";
 import {
   canonicalDistance,
   CHUNK_DISTANCE_KEY,
   CollectionNotFoundError,
   EmbeddingDimensionMismatchError,
   VectorStoreUnreachableError,
-  assertSourcePaths,
   type IndexedChunk,
   type IndexReader,
-  type SourcePathFilter,
+  type SearchFilter,
   type StoredChunk,
   type VectorStoreAdapter,
 } from "./types.js";
@@ -47,23 +47,6 @@ function assertQueryDimension(collection: MemoryCollection, query: number[]): vo
   if (collection.dimensions !== undefined && collection.dimensions !== query.length) {
     throw new EmbeddingDimensionMismatchError(collection.dimensions, query.length);
   }
-}
-
-/**
- * The file list of a search filter, as the in-memory adapter builds it (`sourcePathFilter` below): the `$in` shape
- * of a "one of these values" filter, the one the Chroma adapter sends to Chroma, so a test of the retrieval code
- * writes the same filter it would write against a database. Null when the filter names no files (every chunk).
- */
-function sourcePathFilterValues(filter: SourcePathFilter | undefined): Set<string> | null {
-  const clause = filter?.sourcePath;
-  if (!isRecord(clause)) return null;
-  const values = clause.$in;
-  if (!Array.isArray(values)) return null;
-  return new Set(values.map(String));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 /**
@@ -117,16 +100,18 @@ export class MemoryVectorStore extends VectorStore {
     return this.addVectors(vectors, documents, options);
   }
 
-  async similaritySearchVectorWithScore(query: number[], k: number, filter?: SourcePathFilter): Promise<[Document, number][]> {
+  async similaritySearchVectorWithScore(query: number[], k: number, filter?: SearchFilter): Promise<[Document, number][]> {
     const collection = this.collection();
     assertQueryDimension(collection, query);
     // The file limit is applied to the chunks before they are scored and sorted, so the k returned are the k best
     // of the named files — what a database does with the same filter — and not the first k of the whole collection.
-    const allowed = sourcePathFilterValues(filter);
     const scored: Array<[Document, number]> = [];
     for (const [id, chunk] of collection.chunks) {
       if (!chunk.embedding) continue;
-      if (allowed !== null && !allowed.has(String(chunk.metadata.sourcePath))) continue;
+      // The filter is the adapter's own (Chroma-shaped) where document, applied to the chunks before they are
+      // scored and sorted: the k returned are the k best of what the filter admits — what a database does with the
+      // same filter — and not the first k of the whole collection.
+      if (!matchesChromaStyleFilter(chunk.metadata, filter)) continue;
       const distance = canonicalDistance(collection.distanceMetric, query, chunk.embedding);
       scored.push([new Document({
         id,
@@ -230,11 +215,10 @@ export function createMemoryVectorStoreAdapter(input: { unreachable?: boolean } 
       return docs;
     },
 
-    async sourcePathFilter(input) {
+    async searchFilter(input) {
       refuse();
-      assertSourcePaths(input.sourcePaths);
       // The shape `MemoryVectorStore.similaritySearchVectorWithScore` reads (the one Chroma sends to Chroma).
-      return { sourcePath: { $in: [...input.sourcePaths] } };
+      return buildChromaStyleFilter(input);
     },
 
     async distinctSourcePaths(input) {

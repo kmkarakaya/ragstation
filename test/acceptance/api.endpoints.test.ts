@@ -24,7 +24,7 @@ import type { RateLimitInput, RequestRateLimiter } from "../../src/http/rateLimi
 import type { OperationalLogEvent } from "../../src/observability/logger.js";
 import { RagQueryError } from "../../src/rag.js";
 import { INDEX_FORMAT_VERSION } from "../../src/ingestion/chunking.js";
-import { DEFAULT_JSON_MAPPING } from "../../src/ingestion/jsonMapping.js";
+import { DEFAULT_JSON_MAPPING, jsonMetadataKey } from "../../src/ingestion/jsonMapping.js";
 import { DEFAULT_OCR_LANGUAGES } from "../../src/ocr/settings.js";
 import { writeCollectionFiles } from "../helpers/collections.js";
 import { addTestEmbeddingService, chooseTestChat } from "../helpers/chatChoice.js";
@@ -3861,6 +3861,97 @@ describe("v1 admin and rag api endpoints", () => {
       await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q" });
       const plain = operationalLogs.find((event) => event.operation === "retrieve");
       assert.equal("files" in ((plain?.details ?? {}) as any), false);
+    } finally {
+      resolveReadableCollectionOverride = undefined;
+    }
+  });
+
+  it("search by metadata: the conditions reach the search as stored keys, the refusals are 400, and the audit records them", async () => {
+    const send = (method: string, route: string, body: unknown) => request(route, {
+      method,
+      headers: { "content-type": "application/json", "x-tenant-id": "default", "x-user-id": "local-dev", "x-request-id": "metadata-search" },
+      body: JSON.stringify(body),
+    });
+    const created = await (await send("POST", "/v1/admin/collections", { displayName: "Metadata Search Collection", embeddingProvider: "builtin" })).json() as any;
+    const id = created.collection.id as string;
+    const ctx = { tenantId: "default", userId: "local-dev", requestId: "metadata-search" };
+    const physical = "rag_default_metadata_search_v1";
+    await registry.updateCollection(ctx, id, {
+      status: "ready",
+      activePhysicalCollection: physical,
+      activeVersion: "v1",
+      activeEmbeddingProvider: "builtin",
+      activeEmbeddingModel: builtinEmbeddingModelIds()[0],
+    });
+    readablePhysicalCollections.set(physical, 3);
+    await fs.mkdir(path.join(config.uploadsDir, id), { recursive: true });
+    await fs.writeFile(path.join(config.uploadsDir, id, "records.jsonl"), "{}");
+    resolveReadableCollectionOverride = async (req, deps) => {
+      const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
+      assert.ok(collection);
+      return collection;
+    };
+
+    try {
+      // /retrieve: the field paths become the stored keys, the shorthand becomes equality, ranges stay ranges.
+      retrieveCalls.length = 0;
+      const retrieved = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q",
+        metadata: { author: "Smith", year: { gte: 2020, lt: 2024 }, kind: { in: ["article", "paper"] } },
+      });
+      assert.equal(retrieved.status, 200);
+      const filter = retrieveCalls.at(-1)?.metadataFilter as Record<string, unknown> | undefined;
+      assert.ok(filter, "the search got the metadata filter");
+      assert.deepEqual(filter, {
+        [jsonMetadataKey("author")]: { op: "eq", value: "Smith" },
+        [jsonMetadataKey("year")]: { op: "range", gte: 2020, lt: 2024 },
+        [jsonMetadataKey("kind")]: { op: "in", values: ["article", "paper"] },
+      });
+
+      // /query: the same filter reaches the answer's retrieval.
+      answerCalls.length = 0;
+      const answered = await send("POST", `/v1/rag/collections/${id}/query`, { question: "q", metadata: { author: "Smith" } });
+      assert.equal(answered.status, 200);
+      assert.deepEqual(answerCalls.at(-1)?.metadataFilter, { [jsonMetadataKey("author")]: { op: "eq", value: "Smith" } });
+
+      // Combined with files: both reach the search.
+      retrieveCalls.length = 0;
+      const combined = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q", files: ["records.jsonl"], metadata: { author: "Smith" },
+      });
+      assert.equal(combined.status, 200);
+      assert.ok(retrieveCalls.at(-1)?.sourceFiles, "the file limit is there too");
+      assert.ok(retrieveCalls.at(-1)?.metadataFilter, "and the metadata filter");
+
+      // Without metadata: no filter, as before.
+      retrieveCalls.length = 0;
+      await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q" });
+      assert.equal(retrieveCalls.at(-1)?.metadataFilter, undefined);
+
+      // The audit row records the request's own field paths, not the hashed keys.
+      operationalLogs.length = 0;
+      await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", metadata: { author: "Smith", year: { gte: 2020 } } });
+      const row = operationalLogs.find((event) => event.operation === "retrieve");
+      assert.deepEqual((row?.details as any)?.metadataFilter, { author: "Smith", year: { gte: 2020 } });
+
+      // The refusals: a malformed condition, a key that is no field path, too many keys — all 400 before the search.
+      for (const [metadata, match] of [
+        [{ author: { ne: "Smith" } }, /unknown or mixed operators/],
+        [{ author: {} }, /empty condition/],
+        [{ year: { gte: "2020" } }, /gte must be a number/],
+        [{ "a..b": "x" }, /field paths/],
+        [Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`k${index}`, 1])), /at most 8/],
+      ] as Array<[Record<string, unknown>, RegExp]>) {
+        retrieveCalls.length = 0;
+        for (const endpoint of ["retrieve", "query"]) {
+          const refused = await send("POST", `/v1/rag/collections/${id}/${endpoint}`, { question: "q", metadata });
+          assert.equal(refused.status, 400, `${endpoint}: ${JSON.stringify(metadata)}`);
+          const body = await refused.json() as any;
+          assert.equal(body.code, "INVALID_METADATA_FILTER");
+          assert.match(body.message, match);
+        }
+        assert.equal(retrieveCalls.length, 0, "refused before the search ran");
+      }
     } finally {
       resolveReadableCollectionOverride = undefined;
     }

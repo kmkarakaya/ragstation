@@ -18,6 +18,7 @@ import {
   type StoredChunk,
   type VectorStoreAdapter,
 } from "./types.js";
+import { buildChromaStyleFilter } from "./chromaFilter.js";
 
 /** Connection parameters of the Chroma client, from the machine setting RAG_CHROMA_URL. */
 export function chromaClientParams(runtimeConfig: ResolvedConfig): Omit<ChromaClientArgs, "path"> {
@@ -476,11 +477,8 @@ export function createChromaVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       }));
     },
 
-    async sourcePathFilter(input) {
-      assertSourcePaths(input.sourcePaths);
-      // Chroma's own "one of these values" where document: one top-level key, `$in` with an array operand. The
-      // store's search passes it as `where`, so Chroma filters its rows before it takes the k closest.
-      return { sourcePath: { $in: [...input.sourcePaths] } };
+    async searchFilter(input) {
+      return buildChromaStyleFilter(input);
     },
 
     async distinctSourcePaths(input) {
