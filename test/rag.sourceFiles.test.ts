@@ -3,7 +3,7 @@ import { describe, it, mock } from "node:test";
 import { config } from "../src/config.js";
 import { BuiltinEmbeddings } from "../src/embeddings/builtin.js";
 import { Document } from "@langchain/core/documents";
-import { SqliteKeywordIndex } from "../src/keywordIndex/index.js";
+import { SqliteKeywordIndex, type KeywordIndex } from "../src/keywordIndex/index.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
 import { fakeVectorStore, fakeVectorStoreAdapter } from "./helpers/fakeVectorStore.js";
 import { RagQueryError, retrieveSources, type KeywordChunkFetcher } from "../src/rag.js";
@@ -287,6 +287,90 @@ describe("a retrieval limited to given documents", () => {
         return true;
       },
     );
+  });
+
+  it("keeps every filter of the second search within maxSearchFiles, searching the stored paths in batches", async () => {
+    // The setting bounds what a request names; the second search's list adds the paths the index stores the named
+    // documents under, and one document can sit under several roots (an index built by more than one server, or
+    // copied from one to another). Two documents under three roots each: eight paths against a limit of four, so no
+    // one database call may be handed more paths than a request may name — and every root's chunks still come back.
+    const roots = ["/app/data/collections/c1", "/home/dev/radar-rag/data/collections/c1", "/mnt/rag/c1"];
+    const store = createMemoryVectorStoreAdapter();
+    const collectionName = "rag_default_c1";
+    await store.createCollection({ name: collectionName, distanceMetric: "cosine" });
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+    const chunks = named.documents.flatMap((document, documentIndex) => roots.map((root, rootIndex) => new Document({
+      id: `mine-${documentIndex}:${rootIndex}`,
+      pageContent: `the leave policy of ${document.name} under the root ${root}`,
+      metadata: {
+        documentId: `mine-${documentIndex}`,
+        chunkIndex: documentIndex * roots.length + rootIndex,
+        sourcePath: `${root}/${document.name}`,
+      },
+    })));
+    await store.vectorStore(collectionName, embeddings as never).addVectors(
+      chunks.map(() => [0.1, 0.2, 0.3]),
+      chunks,
+      { ids: chunks.map((chunk) => chunk.id!) },
+    );
+
+    const filterInputs: string[][] = [];
+    const vectorStoreAdapter = {
+      ...store,
+      sourcePathFilter: async (input: { collectionName: string; sourcePaths: readonly string[] }) => {
+        filterInputs.push([...input.sourcePaths]);
+        return store.sourcePathFilter(input);
+      },
+    } as unknown as Parameters<typeof retrieveSources>[1]["vectorStoreAdapter"];
+
+    const result = await retrieveSources("how many leave days?", {
+      collectionName,
+      ...EMBEDDING,
+      runtimeConfig: { ...config, maxSearchFiles: 4 },
+      vectorStoreAdapter,
+      sourceFiles: named,
+      k: 10,
+    });
+
+    // The first filter is the first search, on the documents' own paths; the ones after it are the second search's.
+    assert.deepEqual(filterInputs[0], named.documents.map((document) => document.sourcePath));
+    const batches = filterInputs.slice(1);
+    for (const paths of batches) {
+      assert.ok(paths.length <= 4, `one filter carried ${paths.length} paths, more than the limit of 4`);
+    }
+    assert.ok(batches.length > 1, `the stored paths were searched in batches, in ${batches.length} filter calls`);
+    const everyPath = [...named.documents.map((document) => document.sourcePath), ...chunks.map((chunk) => String(chunk.metadata.sourcePath))];
+    assert.deepEqual([...batches.flat()].sort(), [...everyPath].sort(), "every path was searched exactly once");
+    assert.deepEqual(new Set(result.sources.map((source) => source.documentId)), new Set(["mine-0", "mine-1"]),
+      "the chunks of both documents, under every root, came back");
+    await store.deleteCollection({ name: collectionName });
+  });
+
+  it("hands the keyword index the same file bound the vector filters are held to", async () => {
+    // The keyword half of a hybrid search reads the same list of paths, so the bound has to reach its SQL too and
+    // not stop at the vector store's filter: there, a longer list is searched in batches of that many.
+    const calls: Array<{ sourcePaths: readonly string[] | undefined; maxSourcePathsPerQuery: number | undefined }> = [];
+    const keywordIndex = {
+      hasTable: () => true,
+      search: (_collection: string, _query: string, _limit: number, sourcePaths?: readonly string[], maxSourcePathsPerQuery?: number) => {
+        calls.push({ sourcePaths, maxSourcePathsPerQuery });
+        return [];
+      },
+    } as unknown as KeywordIndex;
+    const vectorStoreAdapter = fakeVectorStoreAdapter({ count: 1, search: [] });
+    await retrieveSources("the ZX77 spare part", {
+      collectionName: "rag_default_c1",
+      ...EMBEDDING,
+      runtimeConfig: { ...config, maxSearchFiles: 7 },
+      vectorStoreAdapter,
+      hybrid: { weight: 5 },
+      keywordIndex,
+      fetchKeywordChunks: async () => [],
+      sourceFiles: named,
+    });
+    assert.equal(calls.length, 1, "the keyword search ran once");
+    assert.deepEqual(calls[0]!.sourcePaths, named.documents.map((document) => document.sourcePath), "the same files the vector search read");
+    assert.equal(calls[0]!.maxSourcePathsPerQuery, 7, "the bound of the setting, not an open-ended list");
   });
 
   it("answers the search as before when the chunks are under this server's root", async () => {

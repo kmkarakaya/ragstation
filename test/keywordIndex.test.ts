@@ -176,6 +176,38 @@ describe("SqliteKeywordIndex", () => {
     index.close();
   });
 
+  it("searches a file list longer than one statement may carry in batches, ranked as one list would", () => {
+    // The file list of a search is not only what a request named: a search that also reads the paths the index
+    // stores its documents under can name more files than the setting allows, and SQLite binds at most
+    // SQLITE_MAX_VARIABLE_NUMBER parameters in one statement. A bound of two over these six paths: the hits must be
+    // the ones one statement over the whole list gives, in the same order, and a chunk of two batches counts once.
+    const index = new SqliteKeywordIndex(":memory:");
+    const paths = ["/data/a.txt", "/data/b.txt", "/data/c.txt", "/data/d.txt", "/data/e.txt", "/data/f.txt"];
+    index.addChunks("c1", [
+      chunk("a1", "alpha of the first contract", { sourcePath: paths[0]! }),
+      chunk("a2", "alpha alpha again in the first contract", { sourcePath: paths[0]! }),
+      chunk("c1", "alpha of the third contract", { sourcePath: paths[2]! }),
+      // The same chunk id in two files, so two batches: it is one hit, at its better score.
+      chunk("shared", "alpha", { sourcePath: paths[1]! }),
+      chunk("shared", "alpha alpha alpha budget", { sourcePath: paths[3]! }),
+      chunk("e1", "alpha of the fifth contract", { sourcePath: paths[4]! }),
+      chunk("out", "alpha outside the list", { sourcePath: "/data/other.txt" }),
+    ]);
+    const query = buildKeywordQuery("alpha")!;
+    const whole = index.search("c1", query, 10, paths);
+    assert.deepEqual(index.search("c1", query, 10, paths, 2), whole, "the batches are ranked as one statement is");
+    assert.deepEqual(index.search("c1", query, 1, paths, 1), [{ id: "shared", rank: 1 }], "the limit still applies to the merged hits");
+    assert.deepEqual(whole.map((hit) => hit.id), ["shared", "a2", "a1", "c1", "e1"], "the hits of the named files, best first");
+    assert.deepEqual(whole.map((hit) => hit.rank), [1, 2, 3, 4, 5], "and counted once, in rank order");
+    // A bound of one and of the whole length are the two ends: every size in between answers the same.
+    for (const bound of [1, 2, 3, 5, 6, 7]) {
+      assert.deepEqual(index.search("c1", query, 10, paths, bound), whole, `bound ${bound}`);
+    }
+    // Without a bound nothing changes: the whole list is one statement, as it always was.
+    assert.deepEqual(index.search("c1", query, 10, paths), whole);
+    index.close();
+  });
+
   it("keeps physical collections apart", () => {
     const index = new SqliteKeywordIndex(":memory:");
     index.addChunks("c1", [chunk("a", "alpha")]);

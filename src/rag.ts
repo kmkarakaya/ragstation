@@ -1220,11 +1220,37 @@ export async function retrieveSources(
         throw error;
       }
     };
+    /**
+     * A search limited to documents, on a list of stored paths.
+     *
+     * One list is one file filter, which is one database call, and its length is held to the setting `maxSearchFiles`
+     * like every other length of a search: that is the bound a request is refused over and the longest list every
+     * adapter is tested with (`files-200` in test/helpers/vectorStoreConformance.ts). The documents a request names
+     * are already within it (`resolveSearchFiles` refuses the rest), but the second search below adds the paths the
+     * index stores the same documents under, and one document can be stored under several roots — an index built by
+     * more than one server, or copied from one to another — so that list can be longer. It is then searched in
+     * batches of `maxSearchFiles` paths and the closest `overFetchCount` of all the batches are kept, which is the
+     * answer one filter over the whole list gives: the chunks closest of all are among the closest of each batch,
+     * since every batch asks for that many or more. One batch is one call, exactly as it was.
+     */
+    const searchScopedPaths = async (sourcePaths: readonly string[]) => {
+      const batch = Math.max(1, runtimeConfig.maxSearchFiles);
+      if (sourcePaths.length <= batch) {
+        return searchVectorStore(await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: [...sourcePaths] }));
+      }
+      const found: Array<[Document, number]> = [];
+      for (let start = 0; start < sourcePaths.length; start += batch) {
+        found.push(...await searchVectorStore(
+          await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: sourcePaths.slice(start, start + batch) }),
+        ));
+      }
+      return found.sort((left, right) => left[1] - right[1]).slice(0, overFetchCount(rerankCount));
+    };
     reportStage({ stage: "searching" });
     const searchStartedAt = Date.now();
-    let docsWithScores = await searchVectorStore(scopedSourcePaths
-      ? await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths })
-      : undefined);
+    let docsWithScores = scopedSourcePaths
+      ? await searchScopedPaths(scopedSourcePaths)
+      : await searchVectorStore(undefined);
 
     // A search within given documents that found no chunk at all: the collection may hold none of them, or the
     // index may hold them under the paths of the root it was built in — the same documents under another spelling
@@ -1243,9 +1269,7 @@ export async function retrieveSources(
       if (underAnotherRoot.length > 0) {
         const storedPaths = underAnotherRoot.flatMap((entry) => entry.storedPaths);
         scopedSourcePaths = [...(scopedSourcePaths ?? []), ...storedPaths];
-        const found = await searchVectorStore(
-          await adapter.sourcePathFilter({ collectionName: options.collectionName, sourcePaths: scopedSourcePaths }),
-        );
+        const found = await searchScopedPaths(scopedSourcePaths);
         if (found.length > 0) {
           docsWithScores = found;
           logStep(`files search ran on the paths the index stores; collection=${options.collectionName}; documents=${underAnotherRoot.length}; chunks=${found.length}; reqId=${options.context?.requestId || "-"}`);
@@ -1290,8 +1314,10 @@ export async function retrieveSources(
           physicalCollection: options.collectionName,
           // The same number of candidates the vector search fetched.
           limit: overFetchCount(rerankCount),
-          // The same files the vector search was limited to (the keyword rows carry the same stored sourcePath).
+          // The same files the vector search was limited to (the keyword rows carry the same stored sourcePath),
+          // and the same bound on how many of them one statement carries.
           sourcePaths: scopedSourcePaths,
+          maxSourcePathsPerQuery: runtimeConfig.maxSearchFiles,
           fetchByIds: async (ids) => {
             const known: Document[] = [];
             const missing: string[] = [];
