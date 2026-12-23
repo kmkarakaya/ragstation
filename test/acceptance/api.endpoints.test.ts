@@ -3653,6 +3653,7 @@ describe("v1 admin and rag api endpoints", () => {
     await fs.mkdir(path.join(folder, "hr", "policies"), { recursive: true });
     await fs.writeFile(path.join(folder, "contract.pdf"), "contract");
     await fs.writeFile(path.join(folder, "hr", "policies", "leave.pdf"), "leave");
+    await fs.writeFile(path.join(folder, "hr", "notice.md"), "notice");
     await fs.writeFile(path.join(folder, "çalışan raporu 2026.md"), "rapor");
     resolveReadableCollectionOverride = async (req, deps) => {
       const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
@@ -3695,6 +3696,28 @@ describe("v1 admin and rag api endpoints", () => {
         .map((block) => ({ event: /^event: (.*)$/m.exec(block)?.[1] ?? "message", data: JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "null") }));
       assert.equal(events.at(-1)!.event, "result");
       assert.deepEqual(events.at(-1)!.data.files, ["contract.pdf"]);
+
+      // A folder with its trailing slash: every document under it, recursively, and the echo is the folder itself.
+      retrieveCalls.length = 0;
+      const foldered = await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", files: ["hr/"] });
+      assert.equal(foldered.status, 200);
+      assert.deepEqual((await foldered.json() as any).files, ["hr/"]);
+      assert.deepEqual(storedPathsOf(retrieveCalls.at(-1))!.sort(), [
+        path.join(folder, "hr", "notice.md"),
+        path.join(folder, "hr", "policies", "leave.pdf"),
+      ].sort(), "the folder expanded to every document under it, recursively");
+
+      // A sub-folder reaches only its own subtree, mixed with a file; the overlap is searched once.
+      retrieveCalls.length = 0;
+      const mixed = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q", files: ["contract.pdf", "hr/policies/", "hr/policies/leave.pdf"],
+      });
+      assert.equal(mixed.status, 200);
+      assert.deepEqual((await mixed.json() as any).files, ["contract.pdf", "hr/policies/", "hr/policies/leave.pdf"]);
+      assert.deepEqual(storedPathsOf(retrieveCalls.at(-1)), [
+        path.join(folder, "contract.pdf"),
+        path.join(folder, "hr", "policies", "leave.pdf"),
+      ], "a file inside a named folder is searched once");
     } finally {
       resolveReadableCollectionOverride = undefined;
     }
@@ -3722,6 +3745,7 @@ describe("v1 admin and rag api endpoints", () => {
     await fs.mkdir(path.join(folder, "hr"), { recursive: true });
     await fs.writeFile(path.join(folder, "contract.pdf"), "contract");
     await fs.writeFile(path.join(folder, "hr", "leave.pdf"), "leave");
+    await fs.writeFile(path.join(folder, "hr", "notice.md"), "notice");
     await fs.writeFile(path.join(folder, "çalışan raporu 2026.md"), "rapor");
     resolveReadableCollectionOverride = async (req, deps) => {
       const collection = await deps.registry.getVisibleCollection(ctx, req.params.collectionId as string);
@@ -3763,6 +3787,17 @@ describe("v1 admin and rag api endpoints", () => {
       assert.equal(empty.status, 400);
       assert.equal((await empty.json() as any).code, "INVALID_REQUEST_BODY");
 
+      // A folder the collection holds no document in is refused like a wrong file name, before the stream starts.
+      const noFolder = await send("POST", route, { question: "q", files: ["accounting/"] }, { accept: "text/event-stream" });
+      assert.equal(noFolder.status, 400);
+      const noFolderBody = await noFolder.json() as any;
+      assert.equal(noFolderBody.code, "SEARCH_FILES_NOT_FOUND");
+      assert.match(noFolderBody.message, /"accounting\/" is not a folder of this collection\./);
+      // The root folder is not a search limit: leaving files out already searches the whole collection.
+      const root = await send("POST", route, { question: "q", files: ["/"] });
+      assert.equal(root.status, 400);
+      assert.equal((await root.json() as any).code, "INVALID_REQUEST_BODY");
+
       // More names than the setting allows: the setting is the server's, and it applies at once.
       const two = await send("PUT", "/v1/admin/settings", { values: { maxSearchFiles: 2 } });
       assert.equal(two.status, 200);
@@ -3773,6 +3808,12 @@ describe("v1 admin and rag api endpoints", () => {
         const manyBody = await many.json() as any;
         assert.equal(manyBody.code, "SEARCH_FILES_TOO_MANY");
         assert.deepEqual(manyBody.details, { maxSearchFiles: 2, given: 3 });
+        // Two entries that expand to three documents are over the same limit: the documents read are what counts.
+        const expanded = await send("POST", route, { question: "q", files: ["contract.pdf", "hr/"] });
+        assert.equal(expanded.status, 400);
+        const expandedBody = await expanded.json() as any;
+        assert.equal(expandedBody.code, "SEARCH_FILES_TOO_MANY");
+        assert.deepEqual(expandedBody.details, { maxSearchFiles: 2, documents: 3 });
       } finally {
         await send("PUT", "/v1/admin/settings", { values: { maxSearchFiles: null } });
       }

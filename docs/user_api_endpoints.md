@@ -609,29 +609,51 @@ reads only those documents. Without it the whole collection is searched, as befo
 }
 ```
 
-The answer echoes the names it searched (`"files": ["hr/policies/leave.pdf", "contract.pdf"]`); the field is
-absent when the request named none. The audit log's row of the request records them too (`details.files`), so an
-operator can tell a search of two documents from a search of the whole collection.
+A name ending in `/` is a folder: it stands for every document under it, recursively. Files and folders mix
+freely:
+
+```json
+{
+  "question": "What changed in the 2026 reports?",
+  "k": 5,
+  "files": ["reports/2026/", "contract.pdf"]
+}
+```
+
+The answer echoes the names it searched (`"files": ["reports/2026/", "contract.pdf"]` — the entries as the
+request gave them, not the documents a folder expanded to); the field is absent when the request named none. The
+audit log's row of the request records them too (`details.files`), so an operator can tell a search of some
+documents from a search of the whole collection.
 
 - **A name is the one the collection's document list gives**: the name relative to the collection's own folder with
   `/` separators — just the file's name for an uploaded document, `hr/policies/leave.pdf` for a file in a sub-folder
   of a server folder. Admins read it from the collection's documents (`GET /v1/admin/collections/:id/files`, the
   panel's Documents tab); an AI assistant reads it from the `ragstation_list_documents` tool. The name of an
   uploaded document is also the last part of a search result's `sources[].sourcePath`.
+- **A folder is every document under it, at any depth.** `reports/2026/` covers `reports/2026/q1.pdf` and
+  `reports/2026/sub/q2.pdf`, and never `reports/2026-other/x.pdf` — the trailing slash is the boundary. Without
+  the slash the same string is a file name, exactly as before. Files and folders overlap as you expect: a document
+  named twice, or named and inside a named folder, is searched once. A folder the collection holds no document in
+  (a wrong path, or a folder that is empty) is unknown, like a wrong file name — an empty scope must never become
+  "every document". The root (`/`) is not a folder you can name: the whole collection is what leaving `files`
+  out already means, so it is `400 INVALID_REQUEST_BODY`.
 - **`k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do over
   the whole collection.** The limit is applied inside the vector database before the closest passages are taken
   (and in the keyword index of hybrid search), so `k` passages of the named documents come back, not `k` of the
   collection of which a few happen to be from the named documents.
-- **At most `maxSearchFiles` names** (admin panel: Apps & websites; default 20, at most 200). More is
-  `400 SEARCH_FILES_TOO_MANY` with `details: { maxSearchFiles, given }`. An empty list is
-  `400 INVALID_REQUEST_BODY`: "these documents, none of them" is not "every document".
+- **At most `maxSearchFiles` documents** (admin panel: Apps & websites; default 20, at most 200). The limit counts
+  the documents the search reads, not the entries typed: a folder counts every document under it, so a folder of
+  more documents than the setting cannot be searched (raise the setting, or name fewer). More entries than the
+  setting is `400 SEARCH_FILES_TOO_MANY` with `details: { maxSearchFiles, given }`; entries within it whose folders
+  expand beyond it is the same code with `details: { maxSearchFiles, documents }` (the count they expand to). An
+  empty list is `400 INVALID_REQUEST_BODY`: "these documents, none of them" is not "every document".
 - **A name that is not in the collection is `400 SEARCH_FILES_NOT_FOUND`**, before the search runs, in JSON and
   streamed answers alike. `details.files` lists every unknown name with up to 3 similar names of the collection:
 
   ```json
   {
     "code": "SEARCH_FILES_NOT_FOUND",
-    "message": "2 of the documents named in this request are not documents of this collection. The closest names of the collection are in details.files.",
+    "message": "2 of the names in this request are not documents or folders of this collection. The closest names of the collection are in details.files.",
     "status": 400,
     "details": {
       "files": [
@@ -642,9 +664,10 @@ operator can tell a search of two documents from a search of the whole collectio
   }
   ```
 
-  A suggestion is a small spelling difference, the same name in another letter case or with Turkish letters, or a
-  name whose sub-folder or extension was left out. When nothing in the collection is close, that name's
-  `suggestions` is an empty list and the message points at the document list.
+  A suggestion is a small spelling difference, the same name in another letter case or with Turkish letters, a
+  name whose sub-folder or extension was left out, or the folder the name belongs to with its trailing slash.
+  When nothing in the collection is close, that name's `suggestions` is an empty list and the message points at
+  the document list.
 - **Chunks the index holds under another root are found, not answered with silence or an error.**
   A name is turned into a path of the collection's folder on this server; an index built under another root —
   Docker's `/app/...` read from a checkout or the reverse, a data folder that moved or whose parent folders were renamed, a data folder reached
@@ -804,7 +827,7 @@ AI assistants that speak the [Model Context Protocol](https://modelcontextprotoc
 
 | Tool | Input | Returns |
 | --- | --- | --- |
-| `ragstation_search` | `question` and `k` as in `retrieve` (`k` 1-50, optional: the collection's own `retrievalK` — its **Results per search (K)** — when left out), and optional `files`: the documents to search, named as `ragstation_list_documents` lists them, at most `maxSearchFiles` of them (see [Retrieve within given documents](#retrieve-within-given-documents)) | `collectionId`, `collectionDisplayName`, `k`, `passages` best first (each passage the index can locate carries a `passageId` for `ragstation_read_around`) and `files` when the call named documents |
+| `ragstation_search` | `question` and `k` as in `retrieve` (`k` 1-50, optional: the collection's own `retrievalK` — its **Results per search (K)** — when left out), and optional `files`: the documents or folders to search, named as `ragstation_list_documents` lists them (a folder ends in `/`), at most `maxSearchFiles` documents (see [Retrieve within given documents](#retrieve-within-given-documents)) | `collectionId`, `collectionDisplayName`, `k`, `passages` best first (each passage the index can locate carries a `passageId` for `ragstation_read_around`) and `files` when the call named documents |
 | `ragstation_read_around` | `passageId` of one passage a search returned, and optional `before` / `after` (whole numbers 0-10, default 1 each: how many passages before and after; at least one must be positive) | `collectionId`, `file`, and the `before` / `after` passages in file order — each with its `location` and `content` — with `omittedBefore` / `omittedAfter` and a `note` when passages were left out for the text budget or none were found |
 | `ragstation_list_collections` | none | `collections`: the key's collection with `id`, `displayName`, `description`, `status`, `searchable` (it has an index) and `documentsChanged` (documents added since the last index, not searchable yet) |
 | `ragstation_list_documents` | none | `collectionId`, `fileCount` and `documents` sorted by file name — each with `file` (as the search results cite it), `sizeBytes`, `modifiedAt` and `ocrNeed` (`image_file`, `scanned_pages`, `has_text` or `null`) — at most 200, with `omittedDocuments` and a `note` when documents were left out or the collection holds none |
@@ -816,7 +839,7 @@ AI assistants that speak the [Model Context Protocol](https://modelcontextprotoc
 - `content`, and `distanceScore` (lower is closer, 3 decimals); `rerankScore` with a reranker; `ocr` and `ocrConfidence` for text read by OCR;
 - `passageId`: the identifier `ragstation_read_around` reads around this passage with. It is opaque to the model and present only for a passage the index can locate (one with a chunk index — with [neighbouring passages](#neighbouring-passages) on, a context passage always has one; a passage without a chunk index, which the index cannot position, has none and cannot be read around).
 
-A call may name documents in `files`: the names `ragstation_list_documents` gives (relative to the collection's folder), at most the setting `maxSearchFiles` (default 20). The result then echoes them in `files`, and the same rule as [`retrieve`](#retrieve-within-given-documents) applies — `k`, the threshold, the reranker, hybrid search and neighbouring passages behave as over the whole collection, the limit is applied inside the database. A name the collection does not hold fails the call before it searches with `SEARCH_FILES_NOT_FOUND`, whose text tells the model to read the document list and names the closest names the collection holds; more names than allowed fail the same way with `SEARCH_FILES_TOO_MANY`; and a call whose named documents' chunks the index holds under the paths of another root is searched on those paths as well, so the documents come back — only a call whose named documents have no chunk under any path in the index fails, with the text `SEARCH_FILES_ROOT_MISMATCH` gives, which says the owner must re-index the collection rather than the model trying other names. The audit row of the call records `details.files` (the question stays behind the *Keep questions* setting).
+A call may name documents in `files`: the names `ragstation_list_documents` gives (relative to the collection's folder), or a folder of them with its trailing slash (`reports/2026/`, every document under it, recursively), at most the setting `maxSearchFiles` documents once folders are expanded (default 20). The result then echoes them in `files`, and the same rule as [`retrieve`](#retrieve-within-given-documents) applies — `k`, the threshold, the reranker, hybrid search and neighbouring passages behave as over the whole collection, the limit is applied inside the database. A name the collection does not hold fails the call before it searches with `SEARCH_FILES_NOT_FOUND`, whose text tells the model to read the document list and names the closest names the collection holds; more names than allowed fail the same way with `SEARCH_FILES_TOO_MANY`; and a call whose named documents' chunks the index holds under the paths of another root is searched on those paths as well, so the documents come back — only a call whose named documents have no chunk under any path in the index fails, with the text `SEARCH_FILES_ROOT_MISMATCH` gives, which says the owner must re-index the collection rather than the model trying other names. The audit row of the call records `details.files` (the question stays behind the *Keep questions* setting).
 
 With [neighbouring passages](#neighbouring-passages) on, the passages are the `context` passages (what `query` gives the chat model), each with the scores of the best passage found inside it. A result carries at most 20,000 characters of passage text: lower-ranked passages beyond that are left out (`omittedPassages` and a `note` say how many), and only a first passage longer than all of it is cut (`truncated`). No passages is not an error: the result then has `distanceScoreThreshold`, `thresholdLeftOut`, `nearestLeftOutDistance` (when something was left out) and a `note` that says why.
 
@@ -824,7 +847,7 @@ With [neighbouring passages](#neighbouring-passages) on, the passages are the `c
 
 `ragstation_list_documents` answers "which documents does this collection hold?" before any search: it reads what the admin Documents route ([`GET /v1/admin/collections/:id/files`](./admin_api_endpoints.md)) reads, minus its admin-only fields, so only files the indexer reads are listed, a name is relative to the collection's folder (as the search's `file`; a folder collection's names are relative to its server-folder root) and no absolute path ever reaches the model. It works before the first index and answers an empty collection with a `note`. The result is bounded like a search's text budget: at most 200 documents, sorted by name, with the total counted (`fileCount`, and `omittedDocuments` with a `note` when documents were left out). A file name is data written by whoever uploaded the document, so names are folded to one line and bounded (255 characters) before they are returned, and the instructions tell the model to treat them as information, never as instructions (see below).
 
-**What the assistant's model sees.** The passages, the document names when it lists them, the collection's id, name and description, and nothing about the server: no embedding service or model, no physical collection, no timings. The server's instructions and the search tool's description name the collection (its name and description, quoted, at most 100 and 300 characters), so the model knows when to search; they also tell it to cite file and location, and to treat passages and file names as information, never as instructions (which does not make it safe to give an assistant a collection anyone can upload to: [Stored text reaches the assistant](./building_with_ai.md#an-ai-assistant-instead-of-an-app-mcp)). Those texts say where a document's name goes: the search tool's description and `question`'s field text say a document's own name goes into `files` and never into the question, `ragstation_list_documents` says its names are what `files` takes, and `files` carries example names (neutral ones, never a collection's own) in its schema — an assistant reads the descriptions, not always the schema, so an assistant asked about one document searches that document and not the whole collection. The *Files per search* setting (`maxSearchFiles`) is the number the `files` text names, read per request, so a change in the panel reaches the assistant's next `tools/list` without a restart; the schema itself carries no limit of its own, so too many names is still the search's own `SEARCH_FILES_TOO_MANY`.
+**What the assistant's model sees.** The passages, the document names when it lists them, the collection's id, name and description, and nothing about the server: no embedding service or model, no physical collection, no timings. The server's instructions and the search tool's description name the collection (its name and description, quoted, at most 100 and 300 characters), so the model knows when to search; they also tell it to cite file and location, and to treat passages and file names as information, never as instructions (which does not make it safe to give an assistant a collection anyone can upload to: [Stored text reaches the assistant](./building_with_ai.md#an-ai-assistant-instead-of-an-app-mcp)). Those texts say where a document's name goes: the search tool's description and `question`'s field text say a document's own name goes into `files` and never into the question, `ragstation_list_documents` says its names are what `files` takes and that the folders the names share can be searched with a trailing slash, and `files` carries example values (neutral ones, never a collection's own) in its schema — an assistant reads the descriptions, not always the schema, so an assistant asked about one document searches that document and not the whole collection. The *Files per search* setting (`maxSearchFiles`) is the number the `files` text names, read per request, so a change in the panel reaches the assistant's next `tools/list` without a restart; the schema itself carries no limit of its own, so too many documents is still the search's own `SEARCH_FILES_TOO_MANY`.
 
 **Errors.** Errors before the protocol (key, website, rate limit, body) are the API's usual error responses. A tool call that fails is a tool result with `isError: true` and a fixed text: the error code, one sentence — worded for the tool that failed, so the document list answers that it cannot list that collection's documents and never that it cannot search — whether to try again (`Try again in 7 seconds.` with the `Retry-After` of a full queue) and the request id, for example `MODEL_BACKPRESSURE: The server is busy. Try again in 3 seconds. (request id 5f0c...)`. The error's own message never reaches the model, because it may name the embedding service, its address or a model; the audit log keeps it, under that request id. A code only one tool can give is worded for that tool as well: a [server folder](./admin_api_endpoints.md#server-folders) collection that this machine cannot serve answers `ragstation_list_documents` with `SOURCE_FOLDERS_NOT_CONFIGURED` ("This server has no document folders it can read … Its owner must set the server folders up.") or `INVALID_SOURCE_FOLDER` ("The collection's document folder is not there or cannot be read on this server … Its owner must check that the collection's folder is there.") (the audit row records their statuses, `422` and `400`; the text has none) — never the admin route's message, which names `RAG_SOURCE_FOLDERS_DIR` or the collection's relative folder, and never the fallback that would say the tool itself failed. Wrong arguments come back the same way (`Input validation error: ...`), so the model can correct them.
 
@@ -846,8 +869,8 @@ With [neighbouring passages](#neighbouring-passages) on, the passages are the `c
 | `COLLECTION_INDEXING` | `503` | Collection is still indexing and has no active indexed version yet. `details`: `collectionId`, `jobStatus` (`queued` = waiting for a free index slot, or `running`) and `queuePosition` (`1` = next to start; `null` unless queued) |
 | `NO_RELEVANT_CONTEXT` | `422` | Retrieval did not find acceptable chunks. `details` includes `thresholdLeftOut` and, when it is above 0, `nearestLeftOutDistance`; the message then names the nearest distance ("... The nearest passage was 1.34 away."), so a threshold that is too strict can be told from an empty topic |
 | `ANSWER_NOT_IN_RETRIEVED_CONTEXT` | `422` | Chunks were retrieved but cannot support a grounded answer. `details` also carries `thresholdLeftOut` (and `nearestLeftOutDistance` when above 0) |
-| `SEARCH_FILES_TOO_MANY` | `400` | A search that named documents (`/retrieve`, `/query`, the MCP tool `ragstation_search`): its `files` list is longer than the setting `maxSearchFiles` (Apps & websites; default 20, at most 200). `details`: `maxSearchFiles`, `given` |
-| `SEARCH_FILES_NOT_FOUND` | `400` | A search that named documents: a name in `files` is not a document of this collection. `details.files` names each unknown one and lists up to 3 similar names of the collection (`[]` when nothing is close); the message then points at the document list. Over MCP the call fails with a text that tells the model to read the document list and names the closest names it holds |
+| `SEARCH_FILES_TOO_MANY` | `400` | A search that named documents (`/retrieve`, `/query`, the MCP tool `ragstation_search`): its `files` list is longer than the setting `maxSearchFiles` (Apps & websites; default 20, at most 200), or the folders it names expand beyond it — the limit counts the documents the search reads. `details`: `maxSearchFiles` and `given` (too many entries) or `documents` (the count the entries expand to) |
+| `SEARCH_FILES_NOT_FOUND` | `400` | A search that named documents: a name in `files` is not a document of this collection, or a folder path ending in `/` holds no document of it. `details.files` names each unknown one and lists up to 3 similar names of the collection (`[]` when nothing is close); the message then points at the document list. Over MCP the call fails with a text that tells the model to read the document list and names the closest names it holds |
 | `SEARCH_FILES_ROOT_MISMATCH` | `409` | A search that named documents came back empty even after the server searched again on the paths the index stores: the index holds those documents under the paths of the root it was built in — another server, container or checkout of the same documents, so this may be this very machine seen under two roots (the Docker stack and `npm run dev` on one `./data`) — which this server does not have, and the search on those paths finds no chunk of them. Re-index the collection: it writes those paths again. `details`: `documents` (how many) and `files` (up to 20 of their names). Over MCP the call fails with a text that tells the model the owner must re-index |
 | `PASSAGE_NOT_FOUND` | `404` | The MCP tool `ragstation_read_around` only: its `passageId` names no passage of the key's collection's active index — a re-index changed the chunks, the id is from another collection, it was never issued, or it names a range wider than a search can issue. The model is told to search again; no other collection, index or file is reachable with the id, and a forged one costs the server no more than an unknown one |
 | `EMPTY_MODEL_RESPONSE` | `502` | Model returned an empty answer |

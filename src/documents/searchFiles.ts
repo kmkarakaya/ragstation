@@ -11,10 +11,14 @@ import { listCollectionFiles, resolveCollectionSource } from "./collectionFiles.
  *
  * A client names a document the way the collection's document list names it (the name relative to the
  * collection's own folder, "/" separated — the same string the search results and `ragstation_list_documents`
- * give); the server turns that into the absolute path each chunk carries in `metadata.sourcePath` by joining the
- * collection's folder, which is the mapping the delete route already uses. Names are checked against the document
- * list, so a wrong name is refused whatever root the index was built under, and an unknown one is answered with
- * the collection's own closest names as suggestions.
+ * give), or a folder of documents by its path with a trailing slash (`reports/2026/`, every document under it,
+ * recursively); the server turns that into the absolute paths each chunk carries in `metadata.sourcePath` by
+ * joining the collection's folder, which is the mapping the delete route already uses. A folder is expanded
+ * here, against the document list, so the vector stores keep their one exact-match filter shape — no database's
+ * filter language offers a portable path-prefix match (docs/architecture.md), and the same list limits the
+ * keyword index of hybrid search. Names are checked against the document list, so a wrong name is refused
+ * whatever root the index was built under, and an unknown one is answered with the collection's own closest
+ * names as suggestions.
  */
 
 /** How many similar names of the collection one unknown name is answered with. */
@@ -110,16 +114,67 @@ export function fileNameMatcher(listed: readonly string[]): (requested: string) 
 }
 
 /**
+ * The folder paths of a collection's document list, each with its trailing slash, in the order the scan first
+ * shows them: `hr/policies/leave.pdf` gives `hr/` and `hr/policies/`. A file at the root is in no folder. Empty
+ * folders are not here — they hold no document, so a search cannot name them either.
+ */
+function folderNamesOf(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const folders: string[] = [];
+  for (const name of names) {
+    const parts = name.split("/");
+    let prefix = "";
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      prefix += `${parts[index]}/`;
+      if (!seen.has(prefix)) {
+        seen.add(prefix);
+        folders.push(prefix);
+      }
+    }
+  }
+  return folders;
+}
+
+/**
+ * The document names under one folder, in the scan's order: every name below `requested` (which ends in `/`),
+ * so the trailing slash is also the boundary — `reports/2026/` matches `reports/2026/sub/a.pdf` and never
+ * `reports/2026-other/b.pdf`. Empty when the collection holds no document under that folder.
+ *
+ * Exact and folded matching work as `fileNameMatcher` does for one file: a folder path the list holds word for
+ * word is used as it is, whatever else folds to it; only when nothing matches exactly does the folded prefix
+ * (letter case and Turkish letters are not a difference) take over. A folded request then names the one folder
+ * of its first match, as one folded file name matches one file — on a case-sensitive file system `Rapor/` and
+ * `rapor/` can both exist, and a request that is neither must not search both.
+ */
+function expandFolder(names: readonly string[], requested: string): string[] {
+  const wanted = requested.normalize("NFC");
+  const exact = names.filter((name) => name.normalize("NFC").startsWith(wanted));
+  if (exact.length > 0) return exact;
+  const foldedWanted = normalizeForKeywords(wanted);
+  const folded = names.filter((name) => normalizeForKeywords(name).startsWith(foldedWanted));
+  if (folded.length === 0) return [];
+  const depth = wanted.split("/").length - 1;
+  const canonical = `${folded[0]!.split("/").slice(0, depth).join("/")}/`;
+  return folded.filter((name) => name.startsWith(canonical));
+}
+
+/**
  * Checks a request's `files` against the collection's document list and answers the stored `sourcePath` of each.
  *
- * Throws `HttpError` 400 `SEARCH_FILES_TOO_MANY` when the list is longer than the setting `maxSearchFiles`, and
- * 400 `SEARCH_FILES_NOT_FOUND` when a name is not a document of the collection; the second's `details.files` lists
- * every unknown name with up to `MAX_FILE_SUGGESTIONS` similar names of the collection, and the message points to
- * the document list when nothing is close.
+ * A name ending in `/` is a folder: it stands for every document under it, recursively, as the document list
+ * names them. A folder that holds no document of the collection is unknown, as a wrong file name is — an empty
+ * scope must never silently search everything or nothing.
  *
- * The returned documents are in the order the request gave them, with repeats left out. A document the collection
- * holds but has never indexed (an unsupported file type, or a change not indexed yet) is a document of the
- * collection: it is accepted and simply has no chunks to return.
+ * Throws `HttpError` 400 `SEARCH_FILES_TOO_MANY` when the list is longer than the setting `maxSearchFiles` or the
+ * folders it names expand beyond it (the limit counts the documents the search reads, not the entries typed),
+ * and 400 `SEARCH_FILES_NOT_FOUND` when a name is not a document or folder of the collection; the second's
+ * `details.files` lists every unknown name with up to `MAX_FILE_SUGGESTIONS` similar names of the collection,
+ * and the message points to the document list when nothing is close.
+ *
+ * The returned documents are in the order the request gave them, a folder's documents in the document list's
+ * order, with repeats left out — a file named twice, or already inside a named folder, is searched once.
+ * A document the collection holds but has never indexed (an unsupported file type, or a change not indexed yet)
+ * is a document of the collection: it is accepted and simply has no chunks to return.
  */
 export async function resolveSearchFiles(input: {
   runtimeConfig: ResolvedConfig;
@@ -137,6 +192,11 @@ export async function resolveSearchFiles(input: {
       `A search names at most ${maxSearchFiles} documents (the server setting maxSearchFiles); this one named ${files.length}.`,
       { maxSearchFiles, given: files.length });
   }
+  // The root as a folder is the whole collection, which is no search limit: `files` left out already means that.
+  if (files.some((name) => /^\/+$/.test(name))) {
+    throw new HttpError(400, "INVALID_REQUEST_BODY",
+      "A folder that means the whole collection is not a search limit: leave `files` out to search the whole collection.");
+  }
 
   const source = await resolveCollectionSource(runtimeConfig, collection);
   const listed = await listCollectionFiles(source.folder);
@@ -146,28 +206,52 @@ export async function resolveSearchFiles(input: {
   const documents: SearchFile[] = [];
   const unknown: string[] = [];
   const seen = new Set<string>();
+  const addDocument = (listedName: string) => {
+    if (seen.has(listedName)) return;
+    seen.add(listedName);
+    documents.push({ name: listedName, sourcePath: path.join(source.folder, listedName) });
+  };
   for (const name of files) {
+    if (name.endsWith("/")) {
+      const expanded = expandFolder(names, name);
+      if (expanded.length === 0) {
+        unknown.push(name);
+        continue;
+      }
+      for (const listedName of expanded) addDocument(listedName);
+      continue;
+    }
     const listedName = matchName(name);
     if (listedName === undefined) {
       unknown.push(name);
       continue;
     }
-    if (seen.has(listedName)) continue;
-    seen.add(listedName);
-    documents.push({ name: listedName, sourcePath: path.join(source.folder, listedName) });
+    addDocument(listedName);
   }
 
   if (unknown.length > 0) {
-    const suggestions: FileSuggestion[] = unknown.map((name) => ({ name, suggestions: suggestFileNames(name, names) }));
+    // Folders are offered next to the files: a forgotten sub-folder may be a folder search waiting for its
+    // trailing slash, and a folder typo is closest to the folder that exists.
+    const suggestions: FileSuggestion[] = unknown.map((name) => ({ name, suggestions: suggestFileNames(name, [...names, ...folderNamesOf(names)]) }));
     const nothingClose = suggestions.every((entry) => entry.suggestions.length === 0);
     const named = unknown.length === 1
-      ? `${JSON.stringify(unknown[0])} is not a document of this collection.`
-      : `${unknown.length} of the documents named in this request are not documents of this collection.`;
+      ? unknown[0]!.endsWith("/")
+        ? `${JSON.stringify(unknown[0])} is not a folder of this collection.`
+        : `${JSON.stringify(unknown[0])} is not a document of this collection.`
+      : `${unknown.length} of the names in this request are not documents or folders of this collection.`;
     // With nothing close there is nothing in details to read, so the message says where the names are.
     const message = nothingClose
       ? `${named} Nothing in it is close to ${unknown.length === 1 ? "that name" : "those names"}. See the collection's document list for the names it holds.`
       : `${named} The closest names of the collection are in details.files.`;
     throw new HttpError(400, "SEARCH_FILES_NOT_FOUND", message, { files: suggestions });
+  }
+
+  // The limit counts the documents the search reads: one folder entry can stand for many, and the database
+  // filter carries every one of them.
+  if (documents.length > maxSearchFiles) {
+    throw new HttpError(400, "SEARCH_FILES_TOO_MANY",
+      `A search reads at most ${maxSearchFiles} documents (the server setting maxSearchFiles); the names given here expand to ${documents.length}.`,
+      { maxSearchFiles, documents: documents.length });
   }
 
   return { documents, files, folder: source.folder, listed: names };

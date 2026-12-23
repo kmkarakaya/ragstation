@@ -74,7 +74,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   {
     key: "maxSearchFiles", group: "apps", type: "integer", min: 1, max: 200,
     label: "Files per search",
-    description: "The most file names one search may name in its files option (retrieve, query and the MCP search tool); every name must be a document of the collection.",
+    description: "The most documents one search may read through its files option (retrieve, query and the MCP search tool); a folder named with a trailing slash counts every document under it.",
     schema: int(1, 200),
   },
   {

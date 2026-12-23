@@ -554,8 +554,8 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   EMBEDDING_DIMENSION_MISMATCH: "The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it.",
   INVALID_REQUEST_BODY: "The arguments of the call are not valid.",
   // A search that named documents: the model can act on this one, so the sentence says what to do next.
-  SEARCH_FILES_NOT_FOUND: `One of the files you named is not a document of this collection, so nothing was searched. Call ${MCP_TOOL_NAMES.documents} to read the names the collection holds and search again with one of them.`,
-  SEARCH_FILES_TOO_MANY: "You named more files than one search may read. Search again with fewer, or search the whole collection by leaving the files out.",
+  SEARCH_FILES_NOT_FOUND: `One of the files or folders you named is not in this collection, so nothing was searched. Call ${MCP_TOOL_NAMES.documents} to read the names the collection holds and search again with one of them.`,
+  SEARCH_FILES_TOO_MANY: "The files you named, or the folders you named after their documents are counted, are more than one search may read. Search again with fewer, or search the whole collection by leaving the files out.",
   // Not something the model can work around: the index itself carries the paths of the root it was built in, which
   // may be another server or this one under another root of the same folder (the Docker stack and a checkout).
   SEARCH_FILES_ROOT_MISMATCH: "This collection's index holds those files under the paths of the root the index was built in — another server, container or checkout of the same documents — which this server does not have, so a search here cannot find them. Its owner must re-index the collection, which writes those paths again.",

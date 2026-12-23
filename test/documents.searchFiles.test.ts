@@ -374,6 +374,175 @@ describe("resolveSearchFiles", () => {
     assert.deepEqual(resolved.files, ["a.md", "a.md"]);
     assert.equal(resolved.documents.length, 1);
   });
+
+  it("expands a folder to every document under it, recursively", async () => {
+    await documents("col-folder", {
+      "reports/2026/q1.md": "a",
+      "reports/2026/sub/q2.md": "b",
+      "reports/2025/q1.md": "c",
+      "welcome.txt": "d",
+    });
+    const folder = path.join(runtimeConfig.uploadsDir, "col-folder");
+    const year = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-folder", sourceFolder: null },
+      files: ["reports/2026/"],
+    });
+    assert.deepEqual(year.documents.map((document) => document.name).sort(), ["reports/2026/q1.md", "reports/2026/sub/q2.md"]);
+    assert.deepEqual(storedPathsOf(year).sort(), [
+      path.join(folder, "reports", "2026", "q1.md"),
+      path.join(folder, "reports", "2026", "sub", "q2.md"),
+    ]);
+    // The parent folder holds both years, and nothing of the root.
+    const parent = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-folder", sourceFolder: null },
+      files: ["reports/"],
+    });
+    assert.deepEqual(parent.documents.map((document) => document.name).sort(), [
+      "reports/2025/q1.md",
+      "reports/2026/q1.md",
+      "reports/2026/sub/q2.md",
+    ]);
+  });
+
+  it("keeps the folder boundary: reports/2026/ is never reports/2026-other/", async () => {
+    await documents("col-boundary", {
+      "reports/2026/a.md": "a",
+      "reports/2026-other/b.md": "b",
+    });
+    const resolved = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-boundary", sourceFolder: null },
+      files: ["reports/2026/"],
+    });
+    assert.deepEqual(resolved.documents.map((document) => document.name), ["reports/2026/a.md"]);
+  });
+
+  it("mixes files and folders, and a file inside a named folder is searched once", async () => {
+    await documents("col-mixed", {
+      "contract.pdf": "a",
+      "reports/2026/q1.md": "b",
+      "reports/2026/q2.md": "c",
+    });
+    const resolved = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-mixed", sourceFolder: null },
+      files: ["contract.pdf", "reports/2026/", "reports/2026/q1.md"],
+    });
+    // The echo is what the request gave, overlaps included; the paths behind it are deduplicated.
+    assert.deepEqual(resolved.files, ["contract.pdf", "reports/2026/", "reports/2026/q1.md"]);
+    assert.deepEqual(resolved.documents.map((document) => document.name), ["contract.pdf", "reports/2026/q1.md", "reports/2026/q2.md"]);
+  });
+
+  it("matches a folder by letter case and Turkish letters, as a file", async () => {
+    await documents("col-folded-folder", { "çalışan/raporlar/2026.md": "a" });
+    for (const name of ["çalışan/raporlar/", "ÇALIŞAN/RAPORLAR/", "calisan/raporlar/"]) {
+      const resolved = await resolveSearchFiles({
+        runtimeConfig,
+        collection: { id: "col-folded-folder", sourceFolder: null },
+        files: [name],
+      });
+      assert.deepEqual(resolved.documents.map((document) => document.name), ["çalışan/raporlar/2026.md"], name);
+    }
+  });
+
+  it("accepts a folder whose documents cannot be indexed, as it accepts their files", async () => {
+    await documents("col-unsupported", { "reports/notes.xyz": "a" });
+    const resolved = await resolveSearchFiles({
+      runtimeConfig,
+      collection: { id: "col-unsupported", sourceFolder: null },
+      files: ["reports/"],
+    });
+    assert.deepEqual(resolved.documents.map((document) => document.name), ["reports/notes.xyz"]);
+  });
+
+  it("refuses a folder the collection holds no document in, with the closest folders as suggestions", async () => {
+    await documents("col-no-folder", { "reports/2026/q1.md": "a", "contract.pdf": "b" });
+    // A folder can exist on disk and still be unknown to a search: it holds no document of the collection.
+    await fs.mkdir(path.join(runtimeConfig.uploadsDir, "col-no-folder", "empty"), { recursive: true });
+    await assert.rejects(
+      () => resolveSearchFiles({
+        runtimeConfig,
+        collection: { id: "col-no-folder", sourceFolder: null },
+        files: ["report/2026/"],
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpError);
+        assert.equal(error.statusCode, 400);
+        assert.equal(error.code, "SEARCH_FILES_NOT_FOUND");
+        assert.match(error.message, /"report\/2026\/" is not a folder of this collection\./);
+        assert.deepEqual(error.details, { files: [{ name: "report/2026/", suggestions: ["reports/2026/"] }] });
+        return true;
+      },
+    );
+    // The empty folder on disk holds no document either, and nothing in the collection is close to it.
+    await assert.rejects(
+      () => resolveSearchFiles({
+        runtimeConfig,
+        collection: { id: "col-no-folder", sourceFolder: null },
+        files: ["empty/"],
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpError);
+        assert.equal(error.code, "SEARCH_FILES_NOT_FOUND");
+        assert.deepEqual(error.details, { files: [{ name: "empty/", suggestions: [] }] });
+        return true;
+      },
+    );
+  });
+
+  it("offers the folder a forgotten trailing slash belongs to", async () => {
+    await documents("col-forgot-slash", { "reports/2026/q1.md": "a" });
+    await assert.rejects(
+      () => resolveSearchFiles({
+        runtimeConfig,
+        collection: { id: "col-forgot-slash", sourceFolder: null },
+        files: ["reports/2026"],
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpError);
+        assert.equal(error.code, "SEARCH_FILES_NOT_FOUND");
+        const suggestions = (error.details as { files: Array<{ name: string; suggestions: string[] }> }).files;
+        assert.deepEqual(suggestions, [{ name: "reports/2026", suggestions: ["reports/2026/"] }]);
+        return true;
+      },
+    );
+  });
+
+  it("refuses the root folder: the whole collection is what leaving files out already means", async () => {
+    await documents("col-root", { "a.md": "a" });
+    await assert.rejects(
+      () => resolveSearchFiles({ runtimeConfig, collection: { id: "col-root", sourceFolder: null }, files: ["/"] }),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpError);
+        assert.equal(error.statusCode, 400);
+        assert.equal(error.code, "INVALID_REQUEST_BODY");
+        assert.match(error.message, /leave `files` out/);
+        return true;
+      },
+    );
+  });
+
+  it("counts the documents a folder expands to against the setting, not the entries typed", async () => {
+    await documents("col-expanded-many", { "reports/a.md": "a", "reports/b.md": "b", "reports/sub/c.md": "c" });
+    runtimeConfig.maxSearchFiles = 2;
+    try {
+      await assert.rejects(
+        () => resolveSearchFiles({ runtimeConfig, collection: { id: "col-expanded-many", sourceFolder: null }, files: ["reports/"] }),
+        (error: unknown) => {
+          assert.ok(error instanceof HttpError);
+          assert.equal(error.statusCode, 400);
+          assert.equal(error.code, "SEARCH_FILES_TOO_MANY");
+          assert.deepEqual(error.details, { maxSearchFiles: 2, documents: 3 });
+          assert.match(error.message, /expand to 3/);
+          return true;
+        },
+      );
+    } finally {
+      runtimeConfig.maxSearchFiles = 20;
+    }
+  });
 });
 
 // A collection that reads a server folder: its documents are named by their path inside that folder, and the same
