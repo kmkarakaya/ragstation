@@ -45,6 +45,17 @@ describe("docs/openapi.yaml", () => {
     assert.deepEqual(missing, []);
   });
 
+  it("lists every location field on a context passage, which carries the same ones", async () => {
+    // A context passage is a found passage merged with its neighbours, so it answers with the location fields of
+    // its format too; one left out here is a field the API answers but the contract does not name.
+    const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
+    const schemas = (parseDocument(text).toJS() as any).components.schemas;
+    const locationFields: string[] = schemas.AdminServerInfoResponse.properties.uploads.properties.formats.items.properties.locations.items.enum;
+    assert.ok(locationFields.length > 0);
+    const missing = locationFields.filter((field) => !(field in schemas.ContextPassage.properties));
+    assert.deepEqual(missing, [], "ContextPassage is missing location fields");
+  });
+
   it("types every latency as a whole number of milliseconds", async () => {
     const text = await fs.readFile(path.resolve(process.cwd(), "docs/openapi.yaml"), "utf8");
     const spec = parseDocument(text).toJS() as any;
@@ -98,6 +109,7 @@ describe("docs/openapi.yaml", () => {
     assert.ok(schemas.RagSource.properties.recordId);
     const locationEnum = schemas.AdminServerInfoResponse.properties.uploads.properties.formats.items.properties.locations.items.enum;
     assert.ok(locationEnum.includes("recordId"));
+    assert.ok(schemas.ContextPassage.properties.recordId, "a JSON context passage names its record");
     assert.match(schemas.IndexJobEvent.properties.code.description ?? "", /FILE_RECORDS_SKIPPED/);
   });
 });

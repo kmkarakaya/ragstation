@@ -4629,7 +4629,8 @@ components:
       type: object
       description: >-
         One context passage: a passage found merged with the chunks just before and after it in the same file
-        (consecutive chunks joined without their overlap). In query it is what the chat model got.
+        (consecutive chunks joined without their overlap). A run stops where the record changes, so a passage of a
+        JSON record file holds one record only and names it. In query it is what the chat model got.
       required: [content]
       properties:
         sourcePath:
@@ -4665,6 +4666,8 @@ components:
           $ref: "#/components/schemas/RagSource/properties/pageEnd"
         slideNumber:
           $ref: "#/components/schemas/RagSource/properties/slideNumber"
+        recordId:
+          $ref: "#/components/schemas/RagSource/properties/recordId"
         ocr:
           $ref: "#/components/schemas/RagSource/properties/ocr"
         ocrConfidence:
