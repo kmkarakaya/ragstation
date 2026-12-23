@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { createChromaVectorStoreAdapter } from "../src/vectorStores/chroma.js";
 import { createPgvectorVectorStoreAdapter } from "../src/vectorStores/pgvector.js";
+import { createOpenSearchVectorStoreAdapter } from "../src/vectorStores/opensearch.js";
 import { createQdrantVectorStoreAdapter } from "../src/vectorStores/qdrant.js";
 import { createWeaviateVectorStoreAdapter } from "../src/vectorStores/weaviate.js";
 import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
@@ -42,7 +43,7 @@ async function silentPort(): Promise<{ port: number; close: () => Promise<void> 
   };
 }
 
-/** The four databases, each built against `port`, with a short deadline of its own. */
+/** The five databases, each built against `port`, with a short deadline of its own. */
 const STORES: Array<{ type: string; config(port: number): ResolvedConfig; build(config: ResolvedConfig): VectorStoreAdapter }> = [
   {
     type: "chroma",
@@ -63,6 +64,11 @@ const STORES: Array<{ type: string; config(port: number): ResolvedConfig; build(
     type: "weaviate",
     config: (port) => loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: `http://127.0.0.1:${port}`, RAG_WEAVIATE_GRPC_URL: `http://127.0.0.1:${port}` }),
     build: createWeaviateVectorStoreAdapter,
+  },
+  {
+    type: "opensearch",
+    config: (port) => loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: `http://127.0.0.1:${port}` }),
+    build: createOpenSearchVectorStoreAdapter,
   },
 ];
 

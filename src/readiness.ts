@@ -18,6 +18,7 @@ function vectorStoreAddressVariables(store: ResolvedConfig["vectorStore"] | null
   if (store === "pgvector") return "RAG_PGVECTOR_URL";
   if (store === "qdrant") return "RAG_QDRANT_URL";
   if (store === "weaviate") return "RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL";
+  if (store === "opensearch") return "RAG_OPENSEARCH_URL";
   return "RAG_CHROMA_URL";
 }
 
@@ -27,6 +28,7 @@ export function recommendedActionFor(code: string, runtimeConfig: ResolvedConfig
       if (runtimeConfig.vectorStore === "pgvector") return "Start PostgreSQL with the pgvector extension and check its connection string (RAG_PGVECTOR_URL in .env).";
       if (runtimeConfig.vectorStore === "qdrant") return "Start Qdrant and check its address (RAG_QDRANT_URL in .env; with the Docker profile it is http://qdrant:6333).";
       if (runtimeConfig.vectorStore === "weaviate") return "Start Weaviate and check its addresses (RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL in .env; with the Docker profile it is http://weaviate:8080).";
+      if (runtimeConfig.vectorStore === "opensearch") return "Start OpenSearch and check its address (RAG_OPENSEARCH_URL in .env; with the Docker profile it is http://opensearch:9200).";
       return "Start the vector store and check its address (RAG_CHROMA_URL in .env; with Docker it is http://chroma:8000).";
     case "PREVIOUS_VECTOR_STORE_REACHABLE":
       return "Re-index the collections still in the previous vector store (dependencies.previousVectorStore.collectionsRemaining); each re-index moves one collection into the database RAG_VECTOR_STORE names. When none remain, remove RAG_VECTOR_STORE_PREVIOUS from .env and restart the server.";

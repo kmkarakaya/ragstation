@@ -1,6 +1,7 @@
 import type { ResolvedConfig, VectorStoreType } from "../config.js";
 import { chromaVectorStoreAdapter, createChromaVectorStoreAdapter } from "./chroma.js";
 import { createPgvectorVectorStoreAdapter } from "./pgvector.js";
+import { createOpenSearchVectorStoreAdapter } from "./opensearch.js";
 import { createQdrantVectorStoreAdapter } from "./qdrant.js";
 import { createWeaviateVectorStoreAdapter } from "./weaviate.js";
 import type { VectorStoreAdapter } from "./types.js";
@@ -59,6 +60,8 @@ function createVectorStoreAdapterOfType(runtimeConfig: ResolvedConfig, type: Vec
       return createQdrantVectorStoreAdapter(runtimeConfig);
     case "weaviate":
       return createWeaviateVectorStoreAdapter(runtimeConfig);
+    case "opensearch":
+      return createOpenSearchVectorStoreAdapter(runtimeConfig);
     case "chroma":
       return createChromaVectorStoreAdapter(runtimeConfig);
   }
@@ -72,6 +75,7 @@ function createVectorStoreAdapterOfType(runtimeConfig: ResolvedConfig, type: Vec
 export function vectorStoreDisplayUrl(runtimeConfig: ResolvedConfig, type: VectorStoreType = runtimeConfig.vectorStore): string {
   if (type === "qdrant" && runtimeConfig.qdrantUrl) return withoutCredentials(runtimeConfig.qdrantUrl);
   if (type === "weaviate" && runtimeConfig.weaviateUrl) return withoutCredentials(runtimeConfig.weaviateUrl);
+  if (type === "opensearch" && runtimeConfig.opensearchUrl) return withoutCredentials(runtimeConfig.opensearchUrl);
   if (type !== "pgvector" || !runtimeConfig.pgvectorUrl) return runtimeConfig.chromaUrl;
   try {
     const url = new URL(runtimeConfig.pgvectorUrl);

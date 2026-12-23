@@ -6,6 +6,7 @@ chroma_data/
 pgvector_data/
 qdrant_data/
 weaviate_data/
+opensearch_data/
 npm-debug.log*
 *.log
 data/*.sqlite

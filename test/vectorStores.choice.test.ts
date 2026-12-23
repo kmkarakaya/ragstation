@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { withEfSearch } from "../src/vectorStores/pgvector.js";
 import { createVectorStoreAdapter, vectorStoreAdapterFor, vectorStoreDisplayUrl } from "../src/vectorStores/index.js";
+import { createOpenSearchClient } from "../src/vectorStores/opensearch.js";
 
 // The one place that chooses the vector database (RAG_VECTOR_STORE); none of this needs a running database: an
 // adapter connects on its first call, never when it is built.
@@ -22,6 +26,10 @@ describe("vectorStores: choosing the database", () => {
     await adapter.close?.();
 
     assert.equal(vectorStoreAdapterFor(loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "http://qdrant:6333" })).type, "qdrant");
+    const opensearch = vectorStoreAdapterFor(loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "http://opensearch:9200" }));
+    assert.equal(opensearch.type, "opensearch");
+    assert.equal(typeof opensearch.close, "function", "an adapter with a client closes it");
+    await opensearch.close?.();
     const weaviate = vectorStoreAdapterFor(loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "http://weaviate:8080" }));
     assert.equal(weaviate.type, "weaviate");
     assert.equal(typeof weaviate.close, "function", "an adapter with a client closes it");
@@ -46,6 +54,34 @@ describe("vectorStores: choosing the database", () => {
       vectorStoreDisplayUrl(loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "https://user:secret@weaviate.internal:8443/?key=x" })),
       "https://weaviate.internal:8443",
     );
+    assert.equal(
+      vectorStoreDisplayUrl(loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "https://user:secret@opensearch.internal:9200/prefix/?key=x" })),
+      "https://opensearch.internal:9200/prefix",
+    );
+  });
+
+
+  it("passes OpenSearch basic-auth credentials from the URL, decoded, with the path prefix kept", async () => {
+    const seen: { authorization?: string; url?: string } = {};
+    const server = http.createServer((request, response) => {
+      seen.authorization = request.headers.authorization;
+      seen.url = request.url;
+      response.statusCode = 200;
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const port = (server.address() as AddressInfo).port;
+    const client = createOpenSearchClient(`http://user%40example.com:s%3Aecret@127.0.0.1:${port}/prefix`);
+    try {
+      await client.ping();
+    } finally {
+      await client.close();
+      server.close();
+      await once(server, "close");
+    }
+    assert.equal(seen.authorization, `Basic ${Buffer.from("user@example.com:s:ecret").toString("base64")}`);
+    assert.equal(seen.url, "/prefix/");
   });
 
   it("sets hnsw.ef_search for every connection, next to the options the connection string has", () => {

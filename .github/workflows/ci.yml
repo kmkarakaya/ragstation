@@ -113,6 +113,11 @@ jobs:
             env: |
               RAG_WEAVIATE_URL=http://localhost:8080
               RAG_TEST_WEAVIATE_URL=http://localhost:8080
+          - store: opensearch
+            ready: curl -sf http://localhost:9200
+            env: |
+              RAG_OPENSEARCH_URL=http://localhost:9200
+              RAG_TEST_OPENSEARCH_URL=http://localhost:9200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

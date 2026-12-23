@@ -13,8 +13,10 @@
 # PostgreSQL or start the `pgvector` service below with `docker compose --profile pgvector up -d` (then
 # RAG_PGVECTOR_URL=postgres://ragstation:<PGVECTOR_PASSWORD>@pgvector:5432/ragstation). Qdrant the same way:
 # RAG_VECTOR_STORE=qdrant and RAG_QDRANT_URL (your own Qdrant, or `docker compose --profile qdrant up -d` and
-# RAG_QDRANT_URL=http://qdrant:6333), and Weaviate the same way: RAG_VECTOR_STORE=weaviate and RAG_WEAVIATE_URL
-# (your own, or `docker compose --profile weaviate up -d` and RAG_WEAVIATE_URL=http://weaviate:8080). Existing
+# RAG_QDRANT_URL=http://qdrant:6333), Weaviate the same way: RAG_VECTOR_STORE=weaviate and RAG_WEAVIATE_URL
+# (your own, or `docker compose --profile weaviate up -d` and RAG_WEAVIATE_URL=http://weaviate:8080), and
+# OpenSearch the same way: RAG_VECTOR_STORE=opensearch and RAG_OPENSEARCH_URL (your own, or
+# `docker compose --profile opensearch up -d` and RAG_OPENSEARCH_URL=http://opensearch:9200). Existing
 # collections show that they need a re-index after a switch; see docs/configuration.md.
 #
 # First start: `docker compose logs backend` shows a setup code. Open http://localhost:3010/admin and create the
@@ -94,6 +96,48 @@ services:
       - ./weaviate_data:/var/lib/weaviate
     restart: unless-stopped
 
+  # Optional: only with `--profile opensearch` (see the top of this file). Its API port is published on this
+  # computer's loopback only (OPENSEARCH_HOST_PORT, default 9200). Single-node, security plugin off: this profile
+  # is for local development and trusted private networks, not for exposing an unauthenticated database. OpenSearch
+  # Dashboards is not part of the stack; the backend only needs the API service. The heap is bounded at 1 GiB;
+  # total memory use is higher (JVM, file cache and the host's other services).
+  # OpenSearch runs as uid/gid 1000 and its image cannot change the owner of a bind-mounted data folder. On
+  # Linux Docker creates a missing host folder as root, which the database then cannot write; this one-shot
+  # service gives the folder to that uid before OpenSearch starts. It uses the same image, so nothing extra is pulled.
+  opensearch-init:
+    image: opensearchproject/opensearch:3.9.0
+    profiles: ["opensearch"]
+    user: root
+    entrypoint: ["sh", "-c"]
+    command: ["mkdir -p /data && chown 1000:1000 /data"]
+    volumes:
+      - ./opensearch_data:/data
+    restart: "no"
+
+  opensearch:
+    image: opensearchproject/opensearch:3.9.0
+    profiles: ["opensearch"]
+    depends_on:
+      opensearch-init:
+        condition: service_completed_successfully
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      DISABLE_SECURITY_PLUGIN: "true"
+      bootstrap.memory_lock: "true"
+    ports:
+      - "127.0.0.1:${OPENSEARCH_HOST_PORT:-9200}:9200"
+    volumes:
+      - ./opensearch_data:/usr/share/opensearch/data
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    restart: unless-stopped
+
   backend:
     image: ghcr.io/kmkarakaya/ragstation:latest
     build: .
@@ -102,7 +146,8 @@ services:
     environment:
       RAG_CHROMA_URL: http://chroma:8000
       # The vector database: empty = chroma; pgvector needs RAG_PGVECTOR_URL, qdrant RAG_QDRANT_URL, weaviate
-      # RAG_WEAVIATE_URL (and RAG_WEAVIATE_GRPC_URL when gRPC is not on port 50051 of that host; see the top).
+      # RAG_WEAVIATE_URL (and RAG_WEAVIATE_GRPC_URL when gRPC is not on port 50051 of that host), opensearch
+      # RAG_OPENSEARCH_URL (see the top).
       RAG_VECTOR_STORE: ${RAG_VECTOR_STORE:-}
       # Only while switching databases: the one switched from, searched until each collection is re-indexed.
       RAG_VECTOR_STORE_PREVIOUS: ${RAG_VECTOR_STORE_PREVIOUS:-}
@@ -110,6 +155,7 @@ services:
       RAG_QDRANT_URL: ${RAG_QDRANT_URL:-}
       RAG_WEAVIATE_URL: ${RAG_WEAVIATE_URL:-}
       RAG_WEAVIATE_GRPC_URL: ${RAG_WEAVIATE_GRPC_URL:-}
+      RAG_OPENSEARCH_URL: ${RAG_OPENSEARCH_URL:-}
       # CPU threads of the built-in embedding model (empty or 0 = automatic).
       RAG_EMBEDDING_BUILTIN_THREADS: ${RAG_EMBEDDING_BUILTIN_THREADS:-}
       # Set to false to skip the sample collection on the first start.

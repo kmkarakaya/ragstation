@@ -80,7 +80,7 @@ describe("runtime static contract", () => {
     // The three "To keep the vectors in X instead" steps must not promise a re-embed of every file any more.
     assert.doesNotMatch(env, /indexed again in the new one/);
     const copies = env.match(/then each re-index copies the stored vectors instead/g) ?? [];
-    assert.equal(copies.length, 3, "one exception per database a server can switch to");
+    assert.equal(copies.length, 4, "one exception per database a server can switch to");
     assert.match(env, /docs\/configuration\.md\r?\n# \("Switching a server to another database"\)/);
   });
 });

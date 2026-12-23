@@ -61,7 +61,7 @@ describe("RAG_VECTOR_STORE_PREVIOUS: the machine setting", () => {
     const switching = loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "http://qdrant:6333", RAG_VECTOR_STORE_PREVIOUS: "Chroma" });
     assert.equal(switching.vectorStore, "qdrant");
     assert.equal(switching.previousVectorStore, "chroma");
-    assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "milvus" }), /Invalid RAG_VECTOR_STORE_PREVIOUS: expected one of chroma, pgvector, qdrant, weaviate/);
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "milvus" }), /Invalid RAG_VECTOR_STORE_PREVIOUS: expected one of chroma, pgvector, qdrant, weaviate, opensearch/);
     assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "chroma" }), /RAG_VECTOR_STORE_PREVIOUS=chroma names the database the server already uses/);
   });
 
@@ -72,6 +72,7 @@ describe("RAG_VECTOR_STORE_PREVIOUS: the machine setting", () => {
     );
     assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "qdrant" }), /RAG_VECTOR_STORE_PREVIOUS=qdrant needs RAG_QDRANT_URL/);
     assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "weaviate" }), /RAG_VECTOR_STORE_PREVIOUS=weaviate needs RAG_WEAVIATE_URL/);
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "opensearch" }), /RAG_VECTOR_STORE_PREVIOUS=opensearch needs RAG_OPENSEARCH_URL/);
     assert.throws(
       () => loadConfig({ RAG_VECTOR_STORE_PREVIOUS: "pgvector", RAG_PGVECTOR_URL: "mysql://u:secret@db/rag" }),
       (error: Error) => /Invalid RAG_PGVECTOR_URL/.test(error.message) && !error.message.includes("secret"),

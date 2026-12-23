@@ -3548,7 +3548,7 @@ components:
                     type:
                       type: string
                       description: >-
-                        The kind of vector database in use (chroma, pgvector, qdrant or weaviate); another adapter
+                        The kind of vector database in use (chroma, pgvector, qdrant, weaviate or opensearch); another adapter
                         reports its own. It comes from the adapter the server runs, never from a fixed value.
             previousVectorStore:
               type: object
@@ -3560,7 +3560,7 @@ components:
               properties:
                 type:
                   type: string
-                  enum: [chroma, pgvector, qdrant, weaviate]
+                  enum: [chroma, pgvector, qdrant, weaviate, opensearch]
                 ok:
                   type: boolean
                   description: Whether the previous database answered. It never blocks the server.
@@ -3598,8 +3598,8 @@ components:
             vectorStoreUrl:
               type: string
               description: >-
-                The address of the vector database in use (RAG_CHROMA_URL, RAG_PGVECTOR_URL, RAG_QDRANT_URL or
-                RAG_WEAVIATE_URL).
+                The address of the vector database in use (RAG_CHROMA_URL, RAG_PGVECTOR_URL, RAG_QDRANT_URL,
+                RAG_WEAVIATE_URL or RAG_OPENSEARCH_URL).
         diagnostics:
           type: object
           required: [full, strictHttpStatus, fullStrict]
@@ -3701,8 +3701,8 @@ components:
         vectorStoreUrl:
           type: string
           description: >-
-            The address of the vector database in use (RAG_CHROMA_URL, RAG_PGVECTOR_URL, RAG_QDRANT_URL or
-            RAG_WEAVIATE_URL).
+            The address of the vector database in use (RAG_CHROMA_URL, RAG_PGVECTOR_URL, RAG_QDRANT_URL,
+            RAG_WEAVIATE_URL or RAG_OPENSEARCH_URL).
         vectorStoreLatencyMs:
           type: integer
         capabilities:
@@ -3744,7 +3744,7 @@ components:
               properties:
                 type:
                   type: string
-                  description: The kind of vector database in use (chroma, pgvector, qdrant or weaviate), from the running adapter.
+                  description: The kind of vector database in use (chroma, pgvector, qdrant, weaviate or opensearch), from the running adapter.
               additionalProperties: true
             previousVectorStore:
               description: >-
@@ -3759,7 +3759,7 @@ components:
                   properties:
                     type:
                       type: string
-                      enum: [chroma, pgvector, qdrant, weaviate]
+                      enum: [chroma, pgvector, qdrant, weaviate, opensearch]
                     url:
                       type: string
                       description: Its address, without a user, a password or a query (a connection string carries a password).
@@ -4092,7 +4092,7 @@ components:
             sourceFolder) and the next re-index rebuilds everything.
         vectorStore:
           type: string
-          enum: [chroma, pgvector, qdrant, weaviate]
+          enum: [chroma, pgvector, qdrant, weaviate, opensearch]
           description: >-
             The vector database the index was built in (activeSnapshot) or that this server uses (desiredSnapshot,
             the machine setting RAG_VECTOR_STORE). Always present; an index built before it was recorded counts as

@@ -51,6 +51,7 @@ export const MACHINE_ENV = {
   pgvectorUrl: "RAG_PGVECTOR_URL",
   qdrantUrl: "RAG_QDRANT_URL",
   weaviateUrl: "RAG_WEAVIATE_URL",
+  opensearchUrl: "RAG_OPENSEARCH_URL",
   weaviateGrpcUrl: "RAG_WEAVIATE_GRPC_URL",
   embeddingCacheDir: "RAG_EMBEDDING_CACHE_DIR",
   builtinThreads: "RAG_EMBEDDING_BUILTIN_THREADS",
@@ -60,7 +61,7 @@ export const MACHINE_ENV = {
 } as const;
 
 /** The vector databases a server can use; one per server, chosen in .env (RAG_VECTOR_STORE). */
-export const VECTOR_STORES = ["chroma", "pgvector", "qdrant", "weaviate"] as const;
+export const VECTOR_STORES = ["chroma", "pgvector", "qdrant", "weaviate", "opensearch"] as const;
 export type VectorStoreType = (typeof VECTOR_STORES)[number];
 
 type VectorStoreSettings = {
@@ -70,6 +71,7 @@ type VectorStoreSettings = {
   pgvectorUrl: string | null;
   qdrantUrl: string | null;
   weaviateUrl: string | null;
+  opensearchUrl: string | null;
   weaviateGrpcUrl: string | null;
 };
 
@@ -87,8 +89,8 @@ function vectorStoreValue(env: NodeJS.ProcessEnv, name: string): VectorStoreType
 /**
  * RAG_VECTOR_STORE, RAG_VECTOR_STORE_PREVIOUS and the addresses of the databases they name. Chroma keeps
  * RAG_CHROMA_URL (with its default); the others have no default address: pgvector's connection string names a user
- * and a database of the operator's, and Qdrant's and Weaviate's addresses are wherever the operator runs them.
- * Weaviate also has a gRPC address, which defaults to the host of RAG_WEAVIATE_URL on port 50051. The previous
+ * and a database of the operator's, and Qdrant's, Weaviate's and OpenSearch's addresses are wherever the operator
+ * runs them. Weaviate also has a gRPC address, which defaults to the host of RAG_WEAVIATE_URL on port 50051. The previous
  * database needs its address like the current one; it must be another database than the current one.
  */
 function vectorStoreSettings(env: NodeJS.ProcessEnv): VectorStoreSettings {
@@ -105,15 +107,17 @@ function vectorStoreSettings(env: NodeJS.ProcessEnv): VectorStoreSettings {
     pgvectorUrl: null,
     qdrantUrl: null,
     weaviateUrl: null,
+    opensearchUrl: null,
     weaviateGrpcUrl: null,
   };
   for (const [store, variable] of [[vectorStore, MACHINE_ENV.vectorStore], [previousVectorStore, MACHINE_ENV.previousVectorStore]] as const) {
     if (store === "qdrant") settings.qdrantUrl = requiredHttpUrl(env, MACHINE_ENV.qdrantUrl, "http://localhost:6333", variable);
+    if (store === "opensearch") settings.opensearchUrl = requiredHttpUrl(env, MACHINE_ENV.opensearchUrl, "http://localhost:9200", variable);
     if (store === "weaviate") {
       const weaviateUrl = requiredHttpUrl(env, MACHINE_ENV.weaviateUrl, "http://localhost:8080", variable);
       const weaviateGrpcUrl = envValue(env, MACHINE_ENV.weaviateGrpcUrl) ?? defaultWeaviateGrpcUrl(weaviateUrl);
       if (!z.url({ protocol: /^https?$/ }).safeParse(weaviateGrpcUrl).success) {
-        throw new Error(`Invalid ${MACHINE_ENV.weaviateGrpcUrl}: expected an address such as http://localhost:50051, got "${weaviateGrpcUrl}".`);
+        throw new Error(`Invalid ${MACHINE_ENV.weaviateGrpcUrl}: expected an address such as http://localhost:50051.`);
       }
       settings.weaviateUrl = weaviateUrl;
       settings.weaviateGrpcUrl = weaviateGrpcUrl;
@@ -158,7 +162,7 @@ function requiredHttpUrl(env: NodeJS.ProcessEnv, name: string, example: string, 
     throw new Error(`${variable}=${envValue(env, variable)?.toLowerCase()} needs ${name}, an address such as ${example}.`);
   }
   if (!z.url({ protocol: /^https?$/ }).safeParse(value).success) {
-    throw new Error(`Invalid ${name}: expected an address such as ${example}, got "${value}".`);
+    throw new Error(`Invalid ${name}: expected an address such as ${example}.`);
   }
   return value;
 }
@@ -269,7 +273,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
   if (!z.url().safeParse(chromaUrl).success) {
     throw new Error(`Invalid ${MACHINE_ENV.chromaUrl}: expected a URL such as http://localhost:8000, got "${chromaUrl}".`);
   }
-  const { vectorStore, previousVectorStore, pgvectorUrl, qdrantUrl, weaviateUrl, weaviateGrpcUrl } = vectorStoreSettings(env);
+  const { vectorStore, previousVectorStore, pgvectorUrl, qdrantUrl, weaviateUrl, weaviateGrpcUrl, opensearchUrl } = vectorStoreSettings(env);
   const defaults = SETTING_DEFAULTS;
   const collectionDefaults = {
     distanceMetric: defaults.distanceMetric,
@@ -303,6 +307,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     weaviateUrl,
     /** Address of Weaviate's gRPC API (RAG_WEAVIATE_GRPC_URL, default: the REST host on port 50051); null unless one of the two is weaviate. */
     weaviateGrpcUrl,
+    /** Address of the OpenSearch store (RAG_OPENSEARCH_URL); null unless vectorStore or previousVectorStore is opensearch. */
+    opensearchUrl,
     embedding: {
       /** Where built-in models are downloaded and cached. */
       cacheDir: path.resolve(cwd, envValue(env, MACHINE_ENV.embeddingCacheDir) ?? "models"),

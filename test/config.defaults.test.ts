@@ -103,6 +103,19 @@ describe("machine settings (.env) and the defaults", () => {
     );
   });
 
+  it("chooses opensearch with its address, which it requires, and never echoes its credentials", () => {
+    const opensearch = loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "https://user:secret@opensearch.internal:9200/prefix?x=y" });
+    assert.equal(opensearch.vectorStore, "opensearch");
+    assert.equal(opensearch.opensearchUrl, "https://user:secret@opensearch.internal:9200/prefix?x=y");
+    assert.equal(opensearch.weaviateUrl, null);
+    assert.equal(loadConfig({ RAG_OPENSEARCH_URL: "http://opensearch:9200" }).opensearchUrl, null, "ignored on a Chroma server");
+    assert.throws(() => loadConfig({ RAG_VECTOR_STORE: "opensearch" }), /RAG_VECTOR_STORE=opensearch needs RAG_OPENSEARCH_URL/);
+    assert.throws(
+      () => loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "opensearch:9200" }),
+      (error: unknown) => /Invalid RAG_OPENSEARCH_URL/.test(String(error)) && !String(error).includes("opensearch:9200"),
+    );
+  });
+
   it("built-in threads: 0 (the default) is automatic, half of the CPUs, 1 to 8", () => {
     assert.equal(resolveBuiltinThreads(0, 12), 6);
     assert.equal(resolveBuiltinThreads(0, 1), 1);

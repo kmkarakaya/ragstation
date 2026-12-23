@@ -10,6 +10,7 @@ const configFor = (previous: string, current: string, extra: Record<string, stri
   RAG_PGVECTOR_URL: "postgresql://rag:not-a-secret@localhost:5432/rag",
   RAG_QDRANT_URL: "http://localhost:6333",
   RAG_WEAVIATE_URL: "http://localhost:8080",
+  RAG_OPENSEARCH_URL: "http://localhost:9200",
   ...extra,
 });
 
@@ -29,6 +30,7 @@ describe("recommendedActionFor: the previous vector store", () => {
       recommendedActionFor("PREVIOUS_VECTOR_STORE_UNREACHABLE", configFor("weaviate", "chroma")) ?? "",
       /RAG_WEAVIATE_URL and RAG_WEAVIATE_GRPC_URL/,
     );
+    assert.match(recommendedActionFor("PREVIOUS_VECTOR_STORE_UNREACHABLE", configFor("opensearch", "chroma")) ?? "", /RAG_OPENSEARCH_URL/);
   });
 
   it("says to remove RAG_VECTOR_STORE_PREVIOUS once every collection has moved", () => {

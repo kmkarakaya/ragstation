@@ -4,6 +4,7 @@ import { loadConfig } from "../src/config.js";
 import { createChromaVectorStoreAdapter } from "../src/vectorStores/chroma.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
 import { createPgvectorVectorStoreAdapter } from "../src/vectorStores/pgvector.js";
+import { createOpenSearchVectorStoreAdapter } from "../src/vectorStores/opensearch.js";
 import { createQdrantVectorStoreAdapter } from "../src/vectorStores/qdrant.js";
 import { createWeaviateVectorStoreAdapter } from "../src/vectorStores/weaviate.js";
 
@@ -34,6 +35,12 @@ describe("vectorStores: the file filter each database gets", () => {
     });
   });
 
+  it("OpenSearch: a terms filter on the explicit keyword field, applied inside the k-NN query", async () => {
+    const adapter = createOpenSearchVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "http://opensearch.internal:9200" }));
+    assert.deepEqual(await adapter.sourcePathFilter(input), { terms: { sourcePath: files } });
+    await adapter.close?.();
+  });
+
   it("Weaviate: a filter built by the collection handle, and no empty file list", async () => {
     const adapter = createWeaviateVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "http://weaviate.internal:8080" }));
     // The handle needs the client, so the shape itself is checked against a live Weaviate; what is checked here is
@@ -54,6 +61,7 @@ describe("vectorStores: the file filter each database gets", () => {
       ["pgvector", async () => createPgvectorVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "postgres://rag@db.internal:5432/rag" }))],
       ["qdrant", async () => createQdrantVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "http://qdrant.internal:6333" }))],
       ["weaviate", async () => createWeaviateVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "weaviate", RAG_WEAVIATE_URL: "http://weaviate.internal:8080" }))],
+      ["opensearch", async () => createOpenSearchVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "opensearch", RAG_OPENSEARCH_URL: "http://opensearch.internal:9200" }))],
       ["memory", async () => createMemoryVectorStoreAdapter()],
     ];
     for (const [name, make] of stores) {
