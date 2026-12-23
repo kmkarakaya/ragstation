@@ -60,7 +60,6 @@ describe("vectorStores: choosing the database", () => {
     );
   });
 
-
   it("passes OpenSearch basic-auth credentials from the URL, decoded, with the path prefix kept", async () => {
     const seen: { authorization?: string; url?: string } = {};
     const server = http.createServer((request, response) => {

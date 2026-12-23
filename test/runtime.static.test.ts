@@ -77,7 +77,7 @@ describe("runtime static contract", () => {
   it("says how a switch to another database is done in .env.example, and copies what it should", async () => {
     const env = await fs.readFile(path.resolve(process.cwd(), ".env.example"), "utf8");
     assert.match(env, /^RAG_VECTOR_STORE_PREVIOUS=/m);
-    // The three "To keep the vectors in X instead" steps must not promise a re-embed of every file any more.
+    // The four "To keep the vectors in X instead" steps must not promise a re-embed of every file any more.
     assert.doesNotMatch(env, /indexed again in the new one/);
     const copies = env.match(/then each re-index copies the stored vectors instead/g) ?? [];
     assert.equal(copies.length, 4, "one exception per database a server can switch to");
