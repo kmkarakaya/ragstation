@@ -28,8 +28,14 @@ export interface KeywordIndex {
    * store filters on): the condition is part of the SQL `WHERE`, before the ranking and the `LIMIT`, so the hits are
    * the ranked ones of the named files alone and the limit still fills up. An empty list has no hits at all (never
    * every file); undefined searches the whole collection.
+   *
+   * `maxSourcePathsPerQuery` says how many of those paths one SQL statement may carry: SQLite binds at most
+   * `SQLITE_MAX_VARIABLE_NUMBER` parameters in one statement, and the list of a search is not only what a request
+   * named (a search that also reads the paths the index stores under another root can name more). A longer list is
+   * searched in batches of that many and the batches are merged by their bm25 score, which ranks them exactly as
+   * one statement over the whole list would. Undefined carries the whole list in one statement.
    */
-  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[]): KeywordHit[];
+  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[], maxSourcePathsPerQuery?: number): KeywordHit[];
   close(): void;
 }
 
@@ -45,6 +51,18 @@ function hitsOf(rows: { chunk_id: string }[]): KeywordHit[] {
     hits.push({ id: row.chunk_id, rank: hits.length + 1 });
   }
   return hits;
+}
+
+/** The `?` of an `IN (…)` list of this many values: one bound parameter per path, as every statement here binds. */
+function placeholdersOf(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+/** `values` in groups of at most `size`, each in the order given. */
+function groupsOf(values: readonly string[], size: number): string[][] {
+  const groups: string[][] = [];
+  for (let start = 0; start < values.length; start += size) groups.push(values.slice(start, start + size));
+  return groups;
 }
 
 /** Where the keyword index lives: next to the registry. */
@@ -126,18 +144,36 @@ export class SqliteKeywordIndex implements KeywordIndex {
     return rows.map((row) => row.physical_collection);
   }
 
-  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[]): KeywordHit[] {
+  search(physicalCollection: string, ftsQuery: string, limit: number, sourcePaths?: readonly string[], maxSourcePathsPerQuery?: number): KeywordHit[] {
     const table = this.findTable(physicalCollection);
     if (!table) return [];
     // A file-limited search: the files are a condition on the unindexed `source_path` column, applied to the rows
     // the FTS index matched, before the ranking and the LIMIT (one bound parameter per file, as everywhere here).
     if (sourcePaths !== undefined) {
       if (sourcePaths.length === 0) return [];
-      const placeholders = sourcePaths.map(() => "?").join(", ");
-      const rows = this.db
-        .prepare(`SELECT chunk_id FROM ${table} WHERE ${table} MATCH ? AND source_path IN (${placeholders}) ORDER BY bm25(${table}) LIMIT ?`)
-        .all(ftsQuery, ...sourcePaths, limit) as { chunk_id: string }[];
-      return hitsOf(rows);
+      const perQuery = Math.max(1, Math.min(maxSourcePathsPerQuery ?? sourcePaths.length, sourcePaths.length));
+      if (sourcePaths.length <= perQuery) {
+        const rows = this.db
+          .prepare(`SELECT chunk_id FROM ${table} WHERE ${table} MATCH ? AND source_path IN (${placeholdersOf(sourcePaths.length)}) ORDER BY bm25(${table}) LIMIT ?`)
+          .all(ftsQuery, ...sourcePaths, limit) as { chunk_id: string }[];
+        return hitsOf(rows);
+      }
+      // More paths than one statement may carry: each batch is searched on its own, and the batches are merged by
+      // the bm25 score, which is what one statement over the whole list would have ranked them by (the score is
+      // lower the better the match; equal scores keep the order the statement gave, so a batch's own rows stay in
+      // the order they came back in). The best score of a chunk seen twice wins, and the limit is applied last.
+      const best = new Map<string, number>();
+      for (const batch of groupsOf(sourcePaths, perQuery)) {
+        const rows = this.db
+          .prepare(`SELECT chunk_id, bm25(${table}) AS score FROM ${table} WHERE ${table} MATCH ? AND source_path IN (${placeholdersOf(batch.length)}) ORDER BY bm25(${table}) LIMIT ?`)
+          .all(ftsQuery, ...batch, limit) as Array<{ chunk_id: string; score: number }>;
+        for (const row of rows) {
+          const known = best.get(row.chunk_id);
+          if (known === undefined || row.score < known) best.set(row.chunk_id, row.score);
+        }
+      }
+      const ranked = [...best].sort((left, right) => left[1] - right[1]).slice(0, limit);
+      return hitsOf(ranked.map(([chunkId]) => ({ chunk_id: chunkId })));
     }
     const rows = this.db
       .prepare(`SELECT chunk_id FROM ${table} WHERE ${table} MATCH ? ORDER BY bm25(${table}) LIMIT ?`)

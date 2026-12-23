@@ -47,6 +47,13 @@ export type SqliteKeywordRetrieverOptions = {
    * hits of the same files.
    */
   sourcePaths?: readonly string[];
+  /**
+   * How many of `sourcePaths` one SQL statement may carry. A longer list is searched in batches of that many and
+   * the hits merged by their bm25 score, which ranks them as one statement over the whole list would (`KeywordIndex.search`).
+   * The caller passes the same bound it holds the vector store's filter to, so neither database is handed a longer
+   * list than a request may name.
+   */
+  maxSourcePathsPerQuery?: number;
   /** Loads the chunks with these ids (any order; ids that do not exist are left out). */
   fetchByIds: (ids: string[]) => Promise<Document[]>;
 };
@@ -71,7 +78,7 @@ export class SqliteKeywordRetriever extends BaseRetriever {
   }
 
   async _getRelevantDocuments(question: string, _runManager?: CallbackManagerForRetrieverRun): Promise<Document[]> {
-    const { index, physicalCollection, limit, sourcePaths, fetchByIds } = this.options;
+    const { index, physicalCollection, limit, sourcePaths, maxSourcePathsPerQuery, fetchByIds } = this.options;
     this.lastDocs = [];
     // A missing index is reported before a question without words: it is the state the admin can fix.
     if (!index.hasTable(physicalCollection)) {
@@ -83,7 +90,7 @@ export class SqliteKeywordRetriever extends BaseRetriever {
       this.outcome = { applied: false, reason: "no_terms", matches: 0 };
       return [];
     }
-    const hits = index.search(physicalCollection, ftsQuery, limit, sourcePaths);
+    const hits = index.search(physicalCollection, ftsQuery, limit, sourcePaths, maxSourcePathsPerQuery);
     const fetched = hits.length > 0 ? await fetchByIds(hits.map((hit) => hit.id)) : [];
     const byId = new Map<string, Document>();
     for (const doc of fetched) byId.set(chunkKey(doc), doc);
