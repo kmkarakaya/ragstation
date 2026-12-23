@@ -78,7 +78,7 @@ services:
   # computer's loopback only (WEAVIATE_HOST_PORT and WEAVIATE_GRPC_HOST_PORT, default 8080 and 50051). No vectorizer
   # module: RAGStation sends its own vectors.
   weaviate:
-    image: semitechnologies/weaviate:1.33.0
+    image: semitechnologies/weaviate:1.41.3
     profiles: ["weaviate"]
     ports:
       - "127.0.0.1:${WEAVIATE_HOST_PORT:-8080}:8080"
