@@ -748,18 +748,3 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
     },
   };
 }
-
-/**
- * The OpenSearch adapter of a config, built once per config object (the server's `config` is one object, so the
- * server has one adapter; tests that need their own build `createOpenSearchVectorStoreAdapter` directly).
- */
-const adapters = new WeakMap<ResolvedConfig, VectorStoreAdapter>();
-
-export function opensearchVectorStoreAdapter(runtimeConfig: ResolvedConfig): VectorStoreAdapter {
-  let adapter = adapters.get(runtimeConfig);
-  if (!adapter) {
-    adapter = createOpenSearchVectorStoreAdapter(runtimeConfig);
-    adapters.set(runtimeConfig, adapter);
-  }
-  return adapter;
-}
