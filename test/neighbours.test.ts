@@ -167,6 +167,57 @@ describe("buildNeighbourContext", () => {
     assert.equal(built.blocks[0]!.ocrConfidence, 68);
   });
 
+  it("carries the record of a JSON passage into its context block", () => {
+    const found = [src("a", 5, "record five", { recordId: "five" })];
+    const built = buildNeighbourContext({ found, neighbours: [], window: 1, remainingChars: null });
+    assert.equal(built.blocks.length, 1);
+    assert.equal(built.blocks[0]!.recordId, "five");
+  });
+
+  it("keeps the chunks of one long record in its own block, with the record's id", () => {
+    const found = [src("a", 1, "first half of a long record", { recordId: "long" })];
+    const built = buildNeighbourContext({
+      found,
+      neighbours: [
+        src("a", 0, "the short record before", { recordId: "before" }),
+        src("a", 2, "second half of a long record", { recordId: "long" }),
+      ],
+      window: 1,
+      remainingChars: null,
+    });
+    assert.equal(built.added, 1, "only the chunk of the same record is added");
+    assert.equal(built.blocks.length, 1);
+    assert.equal(built.blocks[0]!.content, "first half of a long record\nsecond half of a long record");
+    assert.equal(built.blocks[0]!.recordId, "long");
+    assert.deepEqual(built.blockRanges, [{ start: 1, end: 2 }]);
+  });
+
+  it("never merges the chunk of another record into a JSON passage's block", () => {
+    const found = [src("a", 5, "the text of record five", { recordId: "five" })];
+    const built = buildNeighbourContext({
+      found,
+      neighbours: [src("a", 4, "the text of record four", { recordId: "four" }), src("a", 6, "the text of record six", { recordId: "six" })],
+      window: 1,
+      remainingChars: null,
+    });
+    assert.equal(built.added, 0, "the neighbouring chunks are other records, not this passage continued");
+    assert.equal(built.blocks.length, 1);
+    assert.equal(built.blocks[0]!.content, "the text of record five");
+    assert.equal(built.blocks[0]!.recordId, "five");
+    assert.deepEqual(built.ranges, [null]);
+  });
+
+  it("keeps two found records of one file in their own blocks", () => {
+    const found = [src("a", 41, "the text of record 41", { recordId: "41" }), src("a", 42, "the text of record 42", { recordId: "42" })];
+    const built = buildNeighbourContext({ found, neighbours: [], window: 1, remainingChars: null });
+    assert.equal(built.blocks.length, 2);
+    assert.deepEqual(built.blocks.map((block) => [block.chunkIndex, block.recordId, block.content]), [
+      [41, "41", "the text of record 41"],
+      [42, "42", "the text of record 42"],
+    ]);
+    assert.deepEqual(built.ranges, [null, null]);
+  });
+
   it("reports the chunk range of the block that holds each found passage", () => {
     const built = buildNeighbourContext({
       found: [src("a", 41, "found 41")],

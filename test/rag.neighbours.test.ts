@@ -181,6 +181,33 @@ describe("neighbouring passages in retrieveSources", () => {
     assert.deepEqual(asked, [[39, 40, 42, 43]]);
   });
 
+  it("keeps a JSON record's context passage inside its record and names the record", async (t) => {
+
+    // The chunk after a record is the next record, so it is not this passage's context (see src/neighbours.ts).
+    const recordHit = [{
+      metadata: { documentId: "a", chunkIndex: 1, sourcePath: "data/records.jsonl", recordId: "two" },
+      pageContent: "The text of the second record.",
+    }, 0.1] as any;
+    const result = await retrieveSources("which record", {
+      ...base, runtimeConfig: config, neighbours: { window: null },
+      vectorStoreAdapter: fakeVectorStoreAdapter({
+        count: 3,
+        search: [recordHit],
+        chunks: [
+          { chunkIndex: 0, sourcePath: "data/records.jsonl", content: "The text of the first record.", metadata: { recordId: "one" } },
+          { chunkIndex: 2, sourcePath: "data/records.jsonl", content: "The text of the third record.", metadata: { recordId: "three" } },
+        ],
+      }),
+    });
+    assert.deepEqual(result.neighbours, { applied: true, window: 1, added: 0 });
+    assert.equal(result.context?.length, 1);
+    assert.equal(result.context![0]!.recordId, "two");
+    assert.equal(result.context![0]!.chunkStart, 1);
+    assert.equal(result.context![0]!.chunkEnd, 1);
+    assert.equal(result.context![0]!.content, "The text of the second record.");
+    assert.equal("contextChunkStart" in result.sources[0]!, false, "the passage was not merged");
+  });
+
   it("reports the neighbours stage to stage listeners before the load", async (t) => {
 
     const stages: string[] = [];

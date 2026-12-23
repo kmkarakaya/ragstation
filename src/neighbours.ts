@@ -46,6 +46,15 @@ export function joinOverlapping(a: string, b: string): string {
 
 type Entry = { source: IndexedSource; rank: number | null };
 
+/**
+ * Two chunks may become one block only while they are the same passage continued: for a JSON record file the chunk
+ * after a record is the *next* record, which is another passage, not more of this one. Every other format leaves
+ * `recordId` undefined on every chunk, so this never fires for them.
+ */
+function samePassage(left: IndexedSource, right: IndexedSource): boolean {
+  return left.recordId === right.recordId;
+}
+
 /** One context block from a run of consecutive chunks of one file (rank null = an added neighbour). */
 function blockOf(run: Entry[]): { block: RagSource; rank: number } {
   const best = run
@@ -73,6 +82,8 @@ function blockOf(run: Entry[]): { block: RagSource; rank: number } {
     const rowEnd = last.rowEnd ?? last.rowStart;
     if (rowEnd !== undefined) block.rowEnd = rowEnd;
   }
+  // A run never mixes two records, so this is the record the whole block is from.
+  if (best.source.recordId !== undefined) block.recordId = best.source.recordId;
   // A block reads as one place: the slide, sheet and section of its best passage.
   if (best.source.slideNumber !== undefined) block.slideNumber = best.source.slideNumber;
   if (best.source.sheet !== undefined) block.sheet = best.source.sheet;
@@ -90,9 +101,11 @@ function blockOf(run: Entry[]): { block: RagSource; rank: number } {
  * The context for the chat LLM: the found passages (best first) with their neighbouring chunks in the same file.
  * Neighbours are added nearest first (distance 1 for every found passage, then distance 2, ...), the one before
  * then the one after, only next to a chunk already in, and only while `remainingChars` allows (null = no limit).
- * Consecutive chunks of a file become one block, joined without their overlap; blocks keep the order of their best
- * found passage. `added` counts the neighbouring chunks added. `ranges` is aligned with `found`: the chunkIndex range of
- * the block that holds each found passage when that block covers more than the passage itself, else null.
+ * Consecutive chunks of a file become one block, joined without their overlap, and a block stops where the record
+ * changes (a JSON record file's chunks carry `recordId`; two records never become one block). Blocks keep the order
+ * of their best found passage. `added` counts the neighbouring chunks added. `ranges` is aligned with `found`: the
+ * chunkIndex range of the block that holds each found passage when that block covers more than the passage itself,
+ * else null.
  * `blockRanges` is aligned with `blocks`: the first and last chunkIndex of each block (also a block of one
  * passage), null for a found passage without a chunk index.
  */
@@ -130,6 +143,8 @@ export function buildNeighbourContext(input: {
         if (!included.has(keyOf(source.sourcePath, inner))) continue;
         const neighbour = candidates.get(key);
         if (!neighbour) continue;
+        // A chunk of another record cannot join this passage's block, so it is not spent on.
+        if (!samePassage(source, neighbour)) continue;
         const cost = neighbour.content.length + 6;
         if (remaining !== null && cost > remaining) continue;
         if (remaining !== null) remaining -= cost;
@@ -161,7 +176,7 @@ export function buildNeighbourContext(input: {
     let run: Entry[] = [];
     for (const entry of list) {
       const previous = run[run.length - 1];
-      if (previous && entry.source.chunkIndex !== previous.source.chunkIndex + 1) {
+      if (previous && (!samePassage(previous.source, entry.source) || entry.source.chunkIndex !== previous.source.chunkIndex + 1)) {
         closeRun(run);
         run = [];
       }
