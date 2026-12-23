@@ -1,8 +1,8 @@
 /**
  * The page-by-page read of a stored collection index, in one place for the adapters whose database has no
- * aggregation of its own. `distinctSourcePaths` of the Chroma, Qdrant and Weaviate adapters reads the collection's
+ * aggregation of its own. `distinctSourcePaths` of the Chroma, Qdrant, Weaviate and OpenSearch adapters reads the collection's
  * rows page by page, metadata only, and keeps the distinct values (docs/architecture.md, "An empty search of the
- * named documents is checked before it is answered as empty"); what those three loops shared was the loop, its stop
+ * named documents is checked before it is answered as empty"); what those loops shared was the loop, its stop
  * and its deadline, not the read.
  *
  * The cursor is the database's own — a row offset, a scroll offset, an object id — and only the page reader knows
