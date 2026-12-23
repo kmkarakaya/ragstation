@@ -696,8 +696,9 @@ documents from a search of the whole collection.
   `details.documents` counts all of them and `details.files` lists up to 20 names. The remedy is a re-index of the
   collection (a rebuild rewrites the paths). **A search that comes back empty for another reason** — nothing
   within the collection's distance threshold, for example — **is answered as it always was**; the read of stored
-  paths and the second search happen only on an empty result, so a search that finds chunks never pays for it (at
-  most one extra vector search, on a search that found nothing). The read has the search's own time budget and no
+  paths and the second search happen only on an empty result, so a search that finds chunks never pays for it (the
+  second search reads the union in batches of at most *Files per search* paths, so no database is ever handed a
+  longer filter than a request may name). The read has the search's own time budget and no
   more: on an index too large to read that long the request keeps the empty answer it would have had, and it never
   fails because the check could not finish. The same root limitation still applies to deleting a document of such an
   index; the permanent fix (a root-independent name stored in each chunk) is planned in
