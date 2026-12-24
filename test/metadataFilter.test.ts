@@ -60,11 +60,28 @@ describe("normalizeMetadataFilter", () => {
   it("refuses conditions that are no operator the databases share", () => {
     assert.throws(() => normalizeMetadataFilter({ author: {} }), /empty condition/);
     assert.throws(() => normalizeMetadataFilter({ author: ["Smith"] }), /scalar.*object of operators/);
-    assert.throws(() => normalizeMetadataFilter({ author: { ne: "Smith" } }), /unknown or mixed operators/);
     assert.throws(() => normalizeMetadataFilter({ author: { in: ["a"], gt: 3 } }), /unknown or mixed operators/);
+    assert.throws(() => normalizeMetadataFilter({ author: { ne: "a", gt: 3 } }), /unknown or mixed operators/);
+    assert.throws(() => normalizeMetadataFilter({ author: { exists: true } }), /unknown or mixed operators/);
     assert.throws(() => normalizeMetadataFilter({ author: { in: "Smith" } }), /in must be a non-empty list/);
     assert.throws(() => normalizeMetadataFilter({ author: { in: [] } }), /in must be a non-empty list/);
+    assert.throws(() => normalizeMetadataFilter({ author: { nin: [] } }), /nin must be a non-empty list/);
     assert.throws(() => normalizeMetadataFilter({ author: { in: [{ nested: true }] } }), /strings, numbers and booleans/);
+    assert.throws(() => normalizeMetadataFilter({ author: { ne: { nested: true } } }), /ne must be a string, a number or a boolean/);
+  });
+
+  it("normalizes the negations beside the positive operators", () => {
+    assert.deepEqual(normalizeMetadataFilter({ status: { ne: "draft" } }), {
+      [jsonMetadataKey("status")]: { op: "ne", value: "draft" },
+    });
+    assert.deepEqual(normalizeMetadataFilter({ kind: { nin: ["draft", "archived", "draft"] } }), {
+      [jsonMetadataKey("kind")]: { op: "nin", values: ["draft", "archived"] },
+    });
+    // The refused values are refused in the negations too — a NUL in a `ne` is no more comparable than in an `eq`.
+    for (const value of ["x\u0000y", "", 1e308]) {
+      assert.throws(() => normalizeMetadataFilter({ status: { ne: value } }), /metadata\.status\.ne/);
+      assert.throws(() => normalizeMetadataFilter({ status: { nin: [value] } }), /metadata\.status\.nin/);
+    }
   });
 
   it("refuses ranges that are no range", () => {
@@ -182,6 +199,23 @@ describe("matchesMetadataFilter: the reference semantics every adapter reproduce
     assert.equal(matchesMetadataFilter({ [year]: 2022 }, range), true);
     // A range on a non-number never matches, even when the text would compare fine.
     assert.equal(matchesMetadataFilter({ [year]: "2022" }, range), false);
+  });
+
+  it("the negations are absent-or-different, the rule every database was verified to share", () => {
+    const ne = { [key]: { op: "ne", value: "draft" } as const };
+    assert.equal(matchesMetadataFilter({ [key]: "published" }, ne), true, "a different value matches");
+    assert.equal(matchesMetadataFilter({ [key]: "draft" }, ne), false, "the value itself does not");
+    assert.equal(matchesMetadataFilter({}, ne), true, "a chunk without the field matches — this is what makes ocr.ne(true) the text layer");
+    assert.equal(matchesMetadataFilter({ [key]: null }, ne), true, "a stored null reads as absent");
+    // Type-strict, exactly like equality: the number 2022 differs from the text "draft", so it matches `ne`.
+    assert.equal(matchesMetadataFilter({ [year]: 2022 }, ne), true);
+    const nin = { [key]: { op: "nin" as const, values: ["draft", "archived"] } };
+    assert.equal(matchesMetadataFilter({ [key]: "published" }, nin), true);
+    assert.equal(matchesMetadataFilter({ [key]: "draft" }, nin), false);
+    assert.equal(matchesMetadataFilter({ [key]: "archived" }, nin), false);
+    assert.equal(matchesMetadataFilter({}, nin), true, "absent is none of the values");
+    // And the positive operators keep asking for the field to be there, so ne alone is not eq of everything else:
+    assert.equal(matchesMetadataFilter({}, { [key]: { op: "in", values: ["draft"] } }), false);
   });
 
   it("keys are AND-ed and no filter admits everything", () => {

@@ -21,13 +21,24 @@
  *
  * ```json
  * { "author": "Smith" }                      → eq (the shorthand)
+ * { "status": { "ne": "draft" } }            → the stored value differs or the chunk lacks the field
  * { "kind": { "in": ["article", "paper"] } } → the stored value is one of these
+ * { "kind": { "nin": ["draft"] } }           → it is none of these, or the chunk lacks the field
  * { "year": { "gte": 2020, "lt": 2024 } }    → a numeric range, at least one bound
  * ```
  *
- * The operators are the ones every vector database of RAGStation answers exactly: equality and list membership of
- * a primitive, numeric ranges. There is no `ne`/`nin`: "not" reads differently on a chunk that lacks the field on
- * every database, and ambiguity in a retrieval filter is worse than a missing operator.
+ * The operators are the ones every vector database of RAGStation answers the same way: equality, list membership
+ * and their negations of a primitive, numeric ranges. What "not" means on a chunk that lacks the field was the one
+ * question the databases had to agree on before `ne`/`nin` could ship, and they do — asked of the live databases:
+ * Chroma, Qdrant, Weaviate and OpenSearch each admit a chunk that does not carry the field (and every chunk when
+ * no chunk carries it), so `ne` means **absent-or-different** everywhere, and pgvector's clauses are written to
+ * the same rule. This is what makes `{"ocr": {"ne": true}}` the filter for the text layer: `ocr` is only ever
+ * written as `true`, so the chunks absent-or-different from it are exactly the ones no OCR touched. There is no
+ * separate existence/absence operator, on purpose: Chroma has none (`$exists` is refused), so one could not be
+ * built the same way everywhere — and with absent-or-different negation the uses it would serve are already
+ * served. The one exception is Weaviate's, and it is the one equality already carries: a key no chunk of the
+ * collection carries errors there instead of matching everything, because the property does not exist in its
+ * schema for the filter to negate.
  */
 
 import { jsonMetadataKey, isJsonFieldPath, JSON_FIELD_PATH_MAX_LENGTH } from "./ingestion/jsonMapping.js";
@@ -38,7 +49,9 @@ export type MetadataScalar = string | number | boolean;
 /** One key's condition, normalized: the shorthand resolved, the operators validated. */
 export type MetadataCondition =
   | { op: "eq"; value: MetadataScalar }
+  | { op: "ne"; value: MetadataScalar }
   | { op: "in"; values: MetadataScalar[] }
+  | { op: "nin"; values: MetadataScalar[] }
   | { op: "range"; gt?: number; gte?: number; lt?: number; lte?: number };
 
 /**
@@ -59,8 +72,8 @@ export type NormalizedMetadataFilter = Record<string, MetadataCondition>;
  * - strings: `section` (Markdown, DOCX, PPTX, HTML, EPUB — the heading path, outermost first, joined with " > "),
  *   `sheet` (XLSX), `recordId` (JSON, JSON Lines), `sourceType` (every chunk: `pdf`, `docx`, `csv`, …);
  * - booleans: `ocr` — written only as `true` and only on chunks read by OCR, so a chunk without the field was not
- *   read by OCR; there is no positive operator for "has no such field" yet, so the text layer cannot be asked for
- *   directly.
+ *   read by OCR. The negation being absent-or-different, `{"ocr": {"ne": true}}` is the filter for the text
+ *   layer: the chunks no OCR touched are exactly the ones absent-or-different from `true`.
  *
  * `pageEnd` exists only on a chunk that spans a page break; a range on `pageNumber` is over each chunk's first
  * page. A JSON record field of the same name is shadowed by the intrinsic field (see the file header).
@@ -156,18 +169,25 @@ function normalizeCondition(key: string, value: unknown): MetadataCondition {
   const operators = Object.keys(value);
   if (operators.length === 0) throw new MetadataFilterError(`metadata.${key}: an empty condition matches nothing; name an operator.`);
 
-  if (operators.length === 1 && operators[0] === "in") {
-    const list = (value as { in: unknown }).in;
-    if (!Array.isArray(list) || list.length === 0) throw new MetadataFilterError(`metadata.${key}.in must be a non-empty list.`);
+  if (operators.length === 1 && operators[0] === "ne") {
+    const operand = (value as { ne: unknown }).ne;
+    if (!isScalar(operand)) throw new MetadataFilterError(`metadata.${key}.ne must be a string, a number or a boolean.`);
+    return { op: "ne", value: checkedScalar(key, ".ne", operand) };
+  }
+
+  if (operators.length === 1 && (operators[0] === "in" || operators[0] === "nin")) {
+    const operator = operators[0];
+    const list = (value as Record<string, unknown>)[operator];
+    if (!Array.isArray(list) || list.length === 0) throw new MetadataFilterError(`metadata.${key}.${operator} must be a non-empty list.`);
     if (list.length > METADATA_FILTER_MAX_IN_VALUES) {
-      throw new MetadataFilterError(`metadata.${key}.in may hold at most ${METADATA_FILTER_MAX_IN_VALUES} values.`);
+      throw new MetadataFilterError(`metadata.${key}.${operator} may hold at most ${METADATA_FILTER_MAX_IN_VALUES} values.`);
     }
     const values: MetadataScalar[] = [];
     for (const item of list) {
-      if (!isScalar(item)) throw new MetadataFilterError(`metadata.${key}.in may hold strings, numbers and booleans only.`);
-      values.push(checkedScalar(key, ".in", item));
+      if (!isScalar(item)) throw new MetadataFilterError(`metadata.${key}.${operator} may hold strings, numbers and booleans only.`);
+      values.push(checkedScalar(key, `.${operator}`, item));
     }
-    return { op: "in", values: [...new Set(values)] };
+    return { op: operator, values: [...new Set(values)] };
   }
 
   if (operators.every((operator) => RANGE_OPERATORS.has(operator))) {
@@ -187,7 +207,7 @@ function normalizeCondition(key: string, value: unknown): MetadataCondition {
     return { op: "range", ...range };
   }
 
-  const known = ["in", ...RANGE_OPERATORS].join(", ");
+  const known = ["ne", "in", "nin", ...RANGE_OPERATORS].join(", ");
   throw new MetadataFilterError(`metadata.${key}: unknown or mixed operators (${operators.join(", ")}); the operators are ${known}, and the equality shorthand is a plain scalar.`);
 }
 
@@ -204,13 +224,15 @@ function checkIntrinsicCondition(key: string, condition: MetadataCondition): Met
   if (condition.op === "range" && type !== "number") {
     throw new MetadataFilterError(`metadata.${key}: a range compares numbers, and ${key} is a ${type} field.`);
   }
-  if (condition.op === "eq" && typeof condition.value !== type) {
+  if ((condition.op === "eq" || condition.op === "ne") && typeof condition.value !== type) {
+    // For `ne` the mistyped scalar would not error but do worse: the typed comparison differs on every chunk,
+    // so the filter silently matches everything — certainly not what the caller meant, exactly like the `eq` case.
     throw new MetadataFilterError(`metadata.${key}: ${key} is a ${type} field, and a ${typeof condition.value} can never equal it.`);
   }
-  if (condition.op === "in") {
+  if (condition.op === "in" || condition.op === "nin") {
     for (const item of condition.values) {
       if (typeof item !== type) {
-        throw new MetadataFilterError(`metadata.${key}.in: ${key} is a ${type} field, and a ${typeof item} can never equal it.`);
+        throw new MetadataFilterError(`metadata.${key}.${condition.op}: ${key} is a ${type} field, and a ${typeof item} can never equal it.`);
       }
     }
   }
@@ -248,16 +270,24 @@ export function normalizeMetadataFilter(input: unknown): NormalizedMetadataFilte
   return normalized;
 }
 
-/** True when one scalar satisfies one condition. The in-memory store and the keyword post-filter share this. */
+/**
+ * True when one scalar satisfies one condition. The in-memory store and the keyword post-filter share this.
+ * The negations are absent-or-different (see the file header): a chunk that does not carry the field satisfies
+ * `ne`/`nin`, as it does on every database — the positive operators still ask for the field to be there.
+ */
 export function scalarMatchesCondition(stored: unknown, condition: MetadataCondition): boolean {
-  if (stored === undefined || stored === null) return false;
+  const missing = stored === undefined || stored === null;
   switch (condition.op) {
     case "eq":
-      return stored === condition.value;
+      return !missing && stored === condition.value;
+    case "ne":
+      return missing || stored !== condition.value;
     case "in":
-      return condition.values.some((value) => value === stored);
+      return !missing && condition.values.some((value) => value === stored);
+    case "nin":
+      return missing || !condition.values.some((value) => value === stored);
     case "range": {
-      if (typeof stored !== "number") return false;
+      if (missing || typeof stored !== "number") return false;
       if (condition.gt !== undefined && !(stored > condition.gt)) return false;
       if (condition.gte !== undefined && !(stored >= condition.gte)) return false;
       if (condition.lt !== undefined && !(stored < condition.lt)) return false;

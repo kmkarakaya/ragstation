@@ -523,6 +523,62 @@ export function runVectorStoreConformance(
       await adapter.deleteCollection({ name });
     });
 
+    it("searches within the negations, absent-or-different on every database", async () => {
+      // `ne`/`nin` admit a chunk that does not carry the field at all — the semantics the live databases were
+      // probed for before the operators shipped (`src/metadataFilter.ts`). A database that instead asked for the
+      // field to be present would answer every case here without meta-4, and one that errored on a present
+      // property's negation would fail the search: both are a difference in retrieval, not a cosmetic one.
+      const adapter = await makeAdapter();
+      const name = collectionName("metadata-negations");
+      await adapter.createCollection({ name, distanceMetric: "cosine" });
+      const vectors = [[1, 0, 0], [0.9, 0.1, 0], [0.5, 0.866, 0], [0, 0, 1], [0.2, 0.8, 0]];
+      const rows: Array<{ id: string; metadata: Record<string, unknown> }> = [
+        { id: "neg-0", metadata: { author: "Smith", year: 2022, kind: "article", draft: false } },
+        { id: "neg-1", metadata: { author: "Smith", year: 2019, kind: "paper" } },
+        { id: "neg-2", metadata: { author: "Jones", year: 2023, kind: "article" } },
+        { id: "neg-3", metadata: { author: "Smith", year: 2021, kind: "article" } },
+        // neg-4 carries neither author nor kind nor draft: every negation of those keys must admit it.
+        { id: "neg-4", metadata: { year: 2022 } },
+      ];
+      const store = adapter.vectorStore(name, dummyEmbeddings);
+      await store.addVectors(
+        vectors,
+        rows.map((row, index) => new Document({
+          id: row.id,
+          pageContent: `chunk ${row.id}`,
+          metadata: { sourcePath: "/data/a.txt", documentId: `doc-${row.id}`, chunkIndex: index, ...row.metadata },
+        })),
+        { ids: rows.map((row) => row.id) },
+      );
+      const query = [1, 1, 0];
+      const search = async (metadata: object, k = 10) => {
+        const filter = await adapter.searchFilter({ collectionName: name, metadata: metadata as never });
+        return store.similaritySearchVectorWithScore(query, k, filter);
+      };
+      const ids = (results: Array<[Document, number]>) => results.map(([document]) => document.id).sort();
+
+      // ne of a string: Jones differs, the authorless chunk is absent — both admitted; the Smiths are not.
+      assert.deepEqual(ids(await search({ author: { op: "ne", value: "Smith" } })), ["neg-2", "neg-4"]);
+      // ne of a value no chunk holds admits everything, absent-or-different taken literally.
+      assert.deepEqual(ids(await search({ author: { op: "ne", value: "Nobody" } })), ["neg-0", "neg-1", "neg-2", "neg-3", "neg-4"]);
+      // ne of a boolean: neg-0 carries draft=false, so it is the one the negation of `false` excludes.
+      assert.deepEqual(ids(await search({ draft: { op: "ne", value: false } })), ["neg-1", "neg-2", "neg-3", "neg-4"]);
+      // nin: every kind is article or paper, so only the chunk without a kind is none of them.
+      assert.deepEqual(ids(await search({ kind: { op: "nin", values: ["article", "paper"] } })), ["neg-4"]);
+      // nin of numbers, typed: the years 2019 and 2021 fall away, whatever their type would compare as text.
+      assert.deepEqual(ids(await search({ year: { op: "nin", values: [2019, 2021] } })), ["neg-0", "neg-2", "neg-4"]);
+      // A negation AND-ed with a positive condition: not Smith *and* the year 2022 — neg-2 fails the year.
+      assert.deepEqual(
+        ids(await search({ author: { op: "ne", value: "Smith" }, year: { op: "eq", value: 2022 } })),
+        ["neg-4"],
+      );
+      // Before the top-k, as with the positive operators: k = 2 of author≠Smith is the closest *admitted* pair —
+      // neg-2 (0.034) and neg-4 (0.143) — never a Smith chunk that happens to be near.
+      const first = await search({ author: { op: "ne", value: "Smith" } }, 2);
+      assert.deepEqual(first.map(([document]) => document.id), ["neg-2", "neg-4"]);
+      await adapter.deleteCollection({ name });
+    });
+
     it("searches with no filter when neither files nor metadata are given", async () => {
       const adapter = await makeAdapter();
       assert.equal(await adapter.searchFilter({ collectionName: collectionName("no-filter") }), undefined);

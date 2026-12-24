@@ -54,6 +54,19 @@ describe("vectorStores: the search filter each database gets", () => {
     assert.equal(await adapter.searchFilter({ collectionName: "rag_default_c1" }), undefined);
   });
 
+  it("Chroma: the negations as $ne/$nin clauses", async () => {
+    const adapter = createChromaVectorStoreAdapter(loadConfig({}));
+    assert.deepEqual(await adapter.searchFilter({
+      collectionName: "rag_default_c1",
+      metadata: { [authorKey]: { op: "ne", value: "draft" }, status: { op: "nin", values: ["a", "b"] } },
+    }), {
+      $and: [
+        { [authorKey]: { $ne: "draft" } },
+        { status: { $nin: ["a", "b"] } },
+      ],
+    });
+  });
+
   it("pgvector: the file list and the metadata conditions, as two parts of one filter", async () => {
     const adapter = createPgvectorVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "postgres://rag@db.internal:5432/rag" }));
     assert.deepEqual(await adapter.searchFilter(input), { sourcePath: { in: files } });
@@ -88,6 +101,16 @@ describe("vectorStores: the search filter each database gets", () => {
     const list = pgvectorSearchFilterClauses("metadata", { metadata: { [authorKey]: { op: "in", values: ["Smith", 2022, true] } } }, 2);
     assert.deepEqual(list.whereClauses, ['metadata -> $3 = ANY(ARRAY[$4::jsonb, $5::jsonb, $6::jsonb]::jsonb[])']);
     assert.deepEqual(list.parameters, [authorKey, '"Smith"', "2022", "true"]);
+    // The negations are absent-or-different in SQL too: `IS DISTINCT FROM` reads a missing key as different, and
+    // `nin` writes the absent half out because `NOT (NULL = ANY …)` would stay NULL and exclude the chunk.
+    const negations = pgvectorSearchFilterClauses("metadata", {
+      metadata: { [authorKey]: { op: "ne", value: "draft" }, [yearKey]: { op: "nin", values: [2020, 2021] } },
+    });
+    assert.deepEqual(negations.whereClauses, [
+      "metadata -> $1 IS DISTINCT FROM $2::jsonb",
+      "((metadata -> $3 IS NULL) OR NOT (metadata -> $3 = ANY(ARRAY[$4::jsonb, $5::jsonb]::jsonb[])))",
+    ]);
+    assert.deepEqual(negations.parameters, [authorKey, '"draft"', yearKey, "2020", "2021"]);
     // A filter that is none of these is an error, not empty clauses (which a delete would read as "every row").
     assert.throws(() => pgvectorSearchFilterClauses("metadata", { notIn: ["x"] } as never), /holds "sourcePath" and "metadata" only/);
   });
@@ -123,6 +146,32 @@ describe("vectorStores: the search filter each database gets", () => {
         { key: `metadata.${authorKey}`, match: { value: "Smith" } },
         { key: `metadata.${yearKey}`, range: { gte: 2020, lt: 2024 } },
       ],
+    });
+  });
+
+  it("Qdrant: the negations are the same shapes under `must_not`", async () => {
+    const adapter = createQdrantVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "qdrant", RAG_QDRANT_URL: "http://qdrant.internal:6333" }));
+    // A float still becomes a closed range, negated as a whole; the absent-or-different rule is Qdrant's own.
+    assert.deepEqual(await adapter.searchFilter({
+      collectionName: "rag_default_c1",
+      metadata: { [authorKey]: { op: "ne", value: "draft" }, [yearKey]: { op: "nin", values: [2020, 1.5] } },
+    }), {
+      must_not: [
+        { key: `metadata.${authorKey}`, match: { value: "draft" } },
+        { should: [
+          { key: `metadata.${yearKey}`, match: { value: 2020 } },
+          { key: `metadata.${yearKey}`, range: { gte: 1.5, lte: 1.5 } },
+        ] },
+      ],
+    });
+    // Positive and negative keys beside each other: one filter, both halves.
+    assert.deepEqual(await adapter.searchFilter({
+      collectionName: "rag_default_c1",
+      sourcePaths: files,
+      metadata: { [authorKey]: { op: "ne", value: "draft" } },
+    }), {
+      must: [{ key: "metadata.sourcePath", match: { any: files } }],
+      must_not: [{ key: `metadata.${authorKey}`, match: { value: "draft" } }],
     });
   });
 

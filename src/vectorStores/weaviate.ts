@@ -517,8 +517,18 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
           case "eq":
             conditions.push(property.equal(condition.value));
             break;
+          case "ne":
+            // `Filters.not` of the equality's own shape. An object that does not carry the property does not
+            // satisfy the negated condition, so it is admitted — the absent-or-different rule of `ne`, verified
+            // against a live server. (A property no object of the collection carries errors instead, the same
+            // documented exception equality already has.)
+            conditions.push(Filters.not(property.equal(condition.value)) as FilterValue<unknown>);
+            break;
           case "in":
             conditions.push(weaviateValuesCondition(property, condition.values));
+            break;
+          case "nin":
+            conditions.push(Filters.not(weaviateValuesCondition(property, condition.values)) as FilterValue<unknown>);
             break;
           case "range":
             if (condition.gt !== undefined) conditions.push(property.greaterThan(condition.gt));

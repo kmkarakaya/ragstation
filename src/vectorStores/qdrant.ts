@@ -468,6 +468,7 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
       // metadata keys of a JSON/JSONL file are not indexed (there is no fixed list of them), which costs scan time
       // on a large collection but never correctness — Qdrant filters any payload key, indexed or not.
       const must: Array<Record<string, unknown>> = [];
+      const mustNot: Array<Record<string, unknown>> = [];
       if (input.sourcePaths !== undefined) {
         assertSourcePaths(input.sourcePaths);
         must.push({ key: "metadata.sourcePath", match: { any: [...input.sourcePaths] } });
@@ -478,8 +479,17 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
           case "eq":
             must.push(qdrantValueCondition(field, condition.value));
             break;
+          case "ne":
+            // The negation of the very shape the equality writes (a float is still a closed range): a point that
+            // does not carry the key does not satisfy the inner condition, so `must_not` admits it — the
+            // absent-or-different rule of `ne` is Qdrant's own (verified against a live server).
+            mustNot.push(qdrantValueCondition(field, condition.value));
+            break;
           case "in":
             must.push(qdrantValuesCondition(field, condition.values));
+            break;
+          case "nin":
+            mustNot.push(qdrantValuesCondition(field, condition.values));
             break;
           case "range": {
             const bounds: Record<string, number> = {};
@@ -492,7 +502,8 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
           }
         }
       }
-      return must.length === 0 ? undefined : { must };
+      if (must.length === 0 && mustNot.length === 0) return undefined;
+      return { ...(must.length > 0 ? { must } : {}), ...(mustNot.length > 0 ? { must_not: mustNot } : {}) };
     },
 
     async distinctSourcePaths(input) {

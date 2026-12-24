@@ -122,6 +122,23 @@ function probes(): Probe[] {
     // A key no chunk of the collection carries at all, so no database has a property, a payload key or a field
     // for it. The reference says the search answers empty; Weaviate refuses the query; see MISSING_KEY_DIVERGES.
     ask("eq on a key no chunk carries", { "nobody.holds.this": "yes" }),
+    // The negations, absent-or-different as the reference rules (`src/metadataFilter.ts`): every chunk that does
+    // not carry the key is admitted, and a value no chunk holds admits everything. The float and the mixed list
+    // are the shapes the adapters can only write in pieces (Qdrant's closed range inside `must_not`, Weaviate's
+    // OR of equals negated), so they are the ones most worth asking of the live database.
+    ask("ne plain string", { v: { ne: "plain" } }),
+    ask("ne a string no chunk holds", { v: { ne: "nobody" } }),
+    ask("ne 1.5 (a float)", { n: { ne: 1.5 } }),
+    ask("ne 2022", { n: { ne: 2022 } }),
+    ask("ne true", { b: { ne: true } }),
+    ask("ne false", { b: { ne: false } }),
+    ask("nin [plain, Smith]", { v: { nin: ["plain", "Smith"] } }),
+    ask("nin [1.5, 2022] (a float and an integer)", { n: { nin: [1.5, 2022] } }),
+    ask("nin [true, false] (only the absent match)", { b: { nin: [true, false] } }),
+    ask("ne on author.name", { "author.name": { ne: "yes" } }),
+    // Absent-or-different on a key no chunk carries means *everything* matches — the one case where the negation
+    // is a no-op. Weaviate errors all the same; see MISSING_KEY_DIVERGES.
+    ask("ne on a key no chunk carries", { "nobody.holds.this": { ne: "yes" } }),
   ];
 }
 
@@ -253,11 +270,23 @@ describe("metadata filter at the edges its validation allows", () => {
       }
     }
   });
+
+  it("the negation of a key no chunk carries is everything — except where the schema does not have the property", () => {
+    for (const run of results) {
+      const probe = run.probes.find((entry) => entry.name === "ne on a key no chunk carries")!;
+      assert.equal(probe.expected.length, run.cases.length, "the reference: absent-or-different admits every chunk");
+      if (run.store in MISSING_KEY_DIVERGES) {
+        assert.equal(probe.error !== undefined, true, `${run.store} now answers the reference; remove it from MISSING_KEY_DIVERGES`);
+      } else {
+        assert.equal(probe.same, true, `${run.store}: ${JSON.stringify(probe)}`);
+      }
+    }
+  });
 });
 
 /** True when this probe's difference is one the divergence tables say the database has and this task leaves. */
 function pinned(store: string, probe: { name: string }): boolean {
   if (probe.name === "range on a text key") return store in TEXT_RANGE_DIVERGES;
-  if (probe.name === "eq on a key no chunk carries") return store in MISSING_KEY_DIVERGES;
+  if (probe.name === "eq on a key no chunk carries" || probe.name === "ne on a key no chunk carries") return store in MISSING_KEY_DIVERGES;
   return false;
 }

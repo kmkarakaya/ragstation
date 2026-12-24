@@ -25,8 +25,14 @@ export function buildChromaStyleFilter(input: {
       case "eq":
         clauses.push({ [key]: { $eq: condition.value } });
         break;
+      case "ne":
+        clauses.push({ [key]: { $ne: condition.value } });
+        break;
       case "in":
         clauses.push({ [key]: { $in: [...condition.values] } });
+        break;
+      case "nin":
+        clauses.push({ [key]: { $nin: [...condition.values] } });
         break;
       case "range": {
         // Chroma's operator expression holds exactly one operator (its validator refuses two), so a range of
@@ -49,8 +55,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function matchesOperators(stored: unknown, operators: Record<string, unknown>): boolean {
-  if (stored === undefined || stored === null) return false;
+  // Chroma's own rule for a row that lacks the key, verified against a live server: the positive operators miss
+  // it, but `$ne`/`$nin` admit it — the negations are absent-or-different on the database itself, which is what
+  // `src/metadataFilter.ts` documents as the semantics of `ne`/`nin` on every database.
+  const missing = stored === undefined || stored === null;
   for (const [op, operand] of Object.entries(operators)) {
+    if (missing && (op === "$ne" || op === "$nin")) continue;
+    if (missing) return false;
     switch (op) {
       case "$eq":
         if (stored !== operand) return false;

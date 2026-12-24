@@ -3934,10 +3934,25 @@ describe("v1 admin and rag api endpoints", () => {
         [jsonMetadataKey("author")]: { op: "eq", value: "Smith" },
       });
 
+      // The negations pass through as themselves: the server validates and translates, the absent-or-different
+      // semantics is the databases' own. `ocr: {ne: true}` is the documented way to ask for the text layer only.
+      retrieveCalls.length = 0;
+      const negated = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q",
+        metadata: { status: { ne: "draft" }, kind: { nin: ["archived"] }, ocr: { ne: true } },
+      });
+      assert.equal(negated.status, 200);
+      assert.deepEqual(retrieveCalls.at(-1)?.metadataFilter, {
+        [jsonMetadataKey("status")]: { op: "ne", value: "draft" },
+        [jsonMetadataKey("kind")]: { op: "nin", values: ["archived"] },
+        ocr: { op: "ne", value: true },
+      });
+
       // The type-aware refusals of the intrinsic fields are 400 before the search, like every other refusal.
       for (const [metadata, match] of [
         [{ section: { gte: 3 } }, /a range compares numbers/],
         [{ pageNumber: "5" }, /can never equal it/],
+        [{ pageNumber: { ne: "5" } }, /can never equal it/],
         [{ ocr: { gte: 0 } }, /ocr is a boolean field/],
       ] as Array<[Record<string, unknown>, RegExp]>) {
         retrieveCalls.length = 0;
@@ -3971,7 +3986,7 @@ describe("v1 admin and rag api endpoints", () => {
 
       // The refusals: a malformed condition, a key that is no field path, too many keys — all 400 before the search.
       for (const [metadata, match] of [
-        [{ author: { ne: "Smith" } }, /unknown or mixed operators/],
+        [{ author: { exists: true } }, /unknown or mixed operators/],
         [{ author: {} }, /empty condition/],
         [{ year: { gte: "2020" } }, /gte must be a number/],
         [{ "a..b": "x" }, /field paths/],
@@ -3991,7 +4006,7 @@ describe("v1 admin and rag api endpoints", () => {
       // A stream client gets the same 400: the conditions are checked before the stream opens, exactly as the file
       // names are, and not as an error event of a stream that already started.
       for (const route of [`/v1/rag/collections/${id}/retrieve`, `/v1/rag/collections/${id}/query`]) {
-        const streamed = await send("POST", route, { question: "q", metadata: { author: { ne: "Smith" } } }, { accept: "text/event-stream" });
+        const streamed = await send("POST", route, { question: "q", metadata: { author: { exists: true } } }, { accept: "text/event-stream" });
         assert.equal(streamed.status, 400, route);
         assert.equal((await streamed.json() as any).code, "INVALID_METADATA_FILTER");
       }

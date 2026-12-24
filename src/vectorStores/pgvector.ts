@@ -252,8 +252,18 @@ export function pgvectorSearchFilterClauses(
       case "eq":
         whereClauses.push(`${value} = ${bind(JSON.stringify(condition.value))}::jsonb`);
         break;
+      case "ne":
+        // `IS DISTINCT FROM` reads SQL NULL (a chunk that does not carry the key) as different from every value,
+        // which is exactly the absent-or-different rule of `ne` (`src/metadataFilter.ts`) in one operator.
+        whereClauses.push(`${value} IS DISTINCT FROM ${bind(JSON.stringify(condition.value))}::jsonb`);
+        break;
       case "in":
         whereClauses.push(`${value} = ANY(ARRAY[${condition.values.map((item) => `${bind(JSON.stringify(item))}::jsonb`).join(", ")}]::jsonb[])`);
+        break;
+      case "nin":
+        // No `IS DISTINCT FROM ALL` exists, so the absent half is written out: the extraction is SQL NULL when
+        // the chunk does not carry the key, and `NOT (NULL = ANY …)` would stay NULL and exclude it wrongly.
+        whereClauses.push(`((${value} IS NULL) OR NOT (${value} = ANY(ARRAY[${condition.values.map((item) => `${bind(JSON.stringify(item))}::jsonb`).join(", ")}]::jsonb[])))`);
         break;
       case "range": {
         for (const [operator, sqlOperator] of [["gt", ">"], ["gte", ">="], ["lt", "<"], ["lte", "<="]] as const) {

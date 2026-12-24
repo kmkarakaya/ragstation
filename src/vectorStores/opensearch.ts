@@ -701,14 +701,24 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
         assertSourcePaths(input.sourcePaths);
         clauses.push({ terms: { sourcePath: [...input.sourcePaths] } });
       }
+      const negativeClauses: Array<Record<string, unknown>> = [];
       for (const [key, condition] of metadataEntries) {
         const field = `metadata.${key}`;
         switch (condition.op) {
           case "eq":
             clauses.push({ term: { [field]: condition.value } });
             break;
+          case "ne":
+            // `must_not` of the equality's own term: a chunk without the field fails the term, so the negation
+            // admits it — the absent-or-different rule of `ne` is OpenSearch's own (verified against a live
+            // server).
+            negativeClauses.push({ term: { [field]: condition.value } });
+            break;
           case "in":
             clauses.push({ terms: { [field]: [...condition.values] } });
+            break;
+          case "nin":
+            negativeClauses.push({ terms: { [field]: [...condition.values] } });
             break;
           case "range": {
             const bounds: Record<string, number> = {};
@@ -721,10 +731,20 @@ export function createOpenSearchVectorStoreAdapter(runtimeConfig: ResolvedConfig
           }
         }
       }
-      if (clauses.length === 0) return undefined;
-      if (clauses.length === 1) return clauses[0];
-      // The knn filter takes one query, so several clauses go under a bool's filter context — AND-ed, unscored.
-      return { bool: { filter: clauses } };
+      if (clauses.length === 0 && negativeClauses.length === 0) return undefined;
+      if (negativeClauses.length === 0) {
+        if (clauses.length === 1) return clauses[0];
+        // The knn filter takes one query, so several clauses go under a bool's filter context — AND-ed, unscored.
+        return { bool: { filter: clauses } };
+      }
+      // `must_not` entries each exclude their own match, so several of them AND the way the keys of one filter
+      // must; the positive clauses keep their filter context beside them.
+      return {
+        bool: {
+          ...(clauses.length > 0 ? { filter: clauses } : {}),
+          must_not: negativeClauses,
+        },
+      };
     },
 
     async distinctSourcePaths(input) {

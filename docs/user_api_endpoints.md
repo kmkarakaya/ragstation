@@ -741,6 +741,21 @@ Without `metadata` the whole collection is searched, as before. It combines free
 }
 ```
 
+```json
+{
+  "question": "What do the current policies say about remote work?",
+  "k": 5,
+  "metadata": {
+    "status": { "ne": "draft" },
+    "kind": { "nin": ["archived", "superseded"] },
+    "ocr": { "ne": true }
+  }
+}
+```
+
+The negations read as written: everything that is not a draft (including records with no `status` at all), none of
+the archived kinds, and only passages no OCR touched.
+
 #### The intrinsic fields
 
 Every collection can be filtered by these, with no re-index — the fields are already stored with every chunk. A
@@ -764,10 +779,12 @@ scalar of the wrong type (`"pageNumber": "5"` — a number is never the text of 
 
 Two honest limits of the OCR fields. `ocr` and `ocrConfidence` exist **only** on chunks that were read by OCR — a
 chunk of a text layer carries neither — and `ocr` is only ever `true`, so `"ocr": false` is accepted but matches
-nothing anywhere. "Only the passages that need no OCR" cannot be said yet: it is the "not"/"does not carry the
-field" operator the API does not have (see the roadmap). What can be said: `"ocrConfidence": { "gte": 80 }` reads
-only well-recognised scans, and `"ocr": true` only OCR'd passages. A collection with OCR switched off stores
-neither field at all, so the filter matches nothing there.
+nothing anywhere. "Only the passages that need no OCR" is the negation instead: because `ne` admits a chunk that
+does not carry the field (see the operators below), `"ocr": { "ne": true }` reads exactly the chunks no OCR
+touched. What else can be said: `"ocrConfidence": { "gte": 80 }` reads only well-recognised scans, and
+`"ocr": true` only OCR'd passages. A collection with OCR switched off stores neither field at all, so the positive
+forms match nothing there — and `"ocr": { "ne": true }` matches everything, which is the truth of that collection:
+none of it was read by OCR.
 
 A range on `pageNumber` is over each chunk's **first** page: `"only pages 10 to 20"` (`{"gte": 10, "lte": 20}`)
 admits a chunk starting on page 20 and running onto 21, and not one starting on 9 and ending on 11 — chunks are
@@ -781,16 +798,21 @@ records if it should be filterable.
 - **A key is an intrinsic field's name or a field path of the records** — `pageNumber`, `sourceType`, or `author`,
   `year`, a nested field `author.name` — exactly as the table above and the JSON mapping name them; the hashed keys
   the record fields are stored under are the server's translation, never yours. A key that no chunk carries is not
-  an error: it matches nothing, so the search answers empty. **One database differs:**
+  an error: it matches nothing, so the search answers empty (and a negation of one matches everything, since every
+  chunk is absent-or-different). **One database differs:**
   on **Weaviate** a key that *no chunk of the collection* carries makes the search fail rather than answer empty,
   because Weaviate resolves a filter's names against the collection's schema and a name no document ever wrote is
   not in it. A key some chunk carries, filtered to a value none holds, answers empty there as everywhere.
-- **A scalar is the equality shorthand** (`"author": "Smith"`); an object holds operators. `in` takes a non-empty
-  list of scalars — the stored value is one of them. `gt`, `gte`, `lt`, `lte` are a numeric range, one bound or
-  several (`{"gte": 2020, "lt": 2024}`), never mixed with `in` in one condition. Values are strings, numbers or
-  booleans and compare as what they are: the number `2022` does not match the text `"2022"`. A chunk that does not
-  carry the field never matches, whatever the operator. There is no "not" operator: what it means on a chunk that
-  lacks the field differs per database, so the API does not offer it.
+- **A scalar is the equality shorthand** (`"author": "Smith"`); an object holds operators. `ne` is the negation of
+  one scalar (`{"ne": "draft"}`). `in` takes a non-empty list of scalars — the stored value is one of them; `nin`
+  is its negation. `gt`, `gte`, `lt`, `lte` are a numeric range, one bound or several (`{"gte": 2020, "lt": 2024}`),
+  never mixed with the others in one condition. Values are strings, numbers or booleans and compare as what they
+  are: the number `2022` does not match the text `"2022"`. **The negations are absent-or-different**: a chunk that
+  does not carry the field satisfies `ne`/`nin` (everything is "not a draft" that was never marked one), while the
+  positive operators ask for the field to be there. This is the one rule the five databases had to agree on before
+  "not" could ship, and they do — it is each database's own behaviour, verified against the live servers. There is
+  no separate existence test, on purpose: Chroma has no such operator, so one could not work the same everywhere —
+  and the uses it would serve are exactly what the absent-or-different negations already serve.
 - **A numeric range is exact where the collection holds the field as numbers, and not on two databases where it
   holds that field as text.** This is a record-field case: the intrinsic text fields refuse a range at validation,
   so it cannot arise there. `{"year": {"gte": 2020}}` on a field some records hold as `"2020"`: **Weaviate** refuses
