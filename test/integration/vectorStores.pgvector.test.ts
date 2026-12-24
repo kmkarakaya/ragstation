@@ -5,6 +5,8 @@ import { Document } from "@langchain/core/documents";
 import type { EmbeddingsInterface } from "@langchain/core/embeddings";
 import pg from "pg";
 import { config, type ResolvedConfig } from "../../src/config.js";
+import { jsonMetadataKey } from "../../src/ingestion/jsonMapping.js";
+import type { NormalizedMetadataFilter } from "../../src/metadataFilter.js";
 import { createPgvectorVectorStoreAdapter, pgvectorTableName } from "../../src/vectorStores/pgvector.js";
 import { CollectionNotFoundError, type VectorStoreAdapter } from "../../src/vectorStores/types.js";
 import { runVectorStoreConformance } from "../helpers/vectorStoreConformance.js";
@@ -88,6 +90,38 @@ describe("vectorStores.pgvector", { skip: url ? false : "RAG_TEST_PGVECTOR_URL i
       assert.equal(indexes.filter((index) => /USING hnsw \(embedding vector_ip_ops\)/.test(index.indexdef)).length, 1);
     } finally {
       await client.end();
+      await adapter.deleteCollection({ name });
+    }
+  });
+
+  it("a metadata condition compares the value as its type: a number never matches its text, and text never breaks a range", async () => {
+    // The two things LangChain's own filter builder gets wrong here (see pgvectorSearchFilterClauses): the text of a
+    // number is not the number, and a numeric bound must not be cast onto a chunk that holds text under the key.
+    const adapter = shared!;
+    const name = `rag_default_meta-${randomBytes(4).toString("hex")}`;
+    const year = jsonMetadataKey("year");
+    await adapter.createCollection({ name, distanceMetric: "l2" });
+    try {
+      await adapter.vectorStore(name, dummyEmbeddings).addVectors(
+        [[1, 0, 0], [0.9, 0.1, 0], [0.5, 0.866, 0]],
+        [
+          new Document({ id: "number", pageContent: "a", metadata: { sourcePath: "/data/a.txt", chunkIndex: 0, [year]: 2022 } }),
+          new Document({ id: "text", pageContent: "b", metadata: { sourcePath: "/data/a.txt", chunkIndex: 1, [year]: "2022" } }),
+          new Document({ id: "other", pageContent: "c", metadata: { sourcePath: "/data/a.txt", chunkIndex: 2, [year]: 2021 } }),
+        ],
+        { ids: ["number", "text", "other"] },
+      );
+      const search = async (metadata: NormalizedMetadataFilter) => {
+        const filter = await adapter.searchFilter({ collectionName: name, metadata });
+        const results = await adapter.vectorStore(name, dummyEmbeddings).similaritySearchVectorWithScore([1, 1, 0], 10, filter);
+        return results.map(([document]) => document.id).sort();
+      };
+      // The number matches the number and not the text that reads alike, and the other way round.
+      assert.deepEqual(await search({ [year]: { op: "eq", value: 2022 } }), ["number"]);
+      assert.deepEqual(await search({ [year]: { op: "eq", value: "2022" } }), ["text"]);
+      // The range walks past the chunk whose field is text instead of failing the whole search on it.
+      assert.deepEqual(await search({ [year]: { op: "range", gte: 2020, lt: 2024 } }), ["number", "other"]);
+    } finally {
       await adapter.deleteCollection({ name });
     }
   });

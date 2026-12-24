@@ -5,6 +5,7 @@ import type { VectorStore } from "@langchain/core/vectorstores";
 import { PGVectorStore, type DistanceStrategy } from "@langchain/pgvector";
 import pg from "pg";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
+import type { NormalizedMetadataFilter } from "../metadataFilter.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
 import { toSearchedMetadata, toStoredMetadata } from "./storedMetadata.js";
 import {
@@ -191,6 +192,85 @@ function vectorLiteral(vector: number[]): string {
   return `[${vector.join(",")}]`;
 }
 
+/**
+ * The filter the pgvector store searches with: the files it is limited to, and the metadata conditions its chunks
+ * must satisfy. Both optional; neither present is no filter at all.
+ */
+export type PgvectorSearchFilter = {
+  sourcePath?: { in: string[] };
+  metadata?: NormalizedMetadataFilter;
+};
+
+/**
+ * The WHERE clauses of a pgvector search filter and the parameters they bind, for the metadata column's name.
+ *
+ * RAGStation's own builder, not LangChain's `buildFilterClauses`, for two reasons this database's contract cannot
+ * live with (`src/metadataFilter.ts`: "values … compare as what they are"; a condition a chunk cannot satisfy
+ * matches nothing rather than failing):
+ *
+ * - LangChain compares `metadata ->> key`, the value's **text**, so the number `2022` would equal the text
+ *   `"2022"`. The table's `metadata` is jsonb precisely so the types survive; the clauses below compare the JSON
+ *   values (`metadata -> key`), where a number never equals its text.
+ * - LangChain casts the extracted text to `::numeric` for a range bound without checking it, so one chunk holding
+ *   a non-numeric string under the key (`{"year": "n/a"}`) makes PostgreSQL raise `invalid input syntax for type
+ *   numeric` and fails the whole search. Below, a bound is applied only where the stored value is a JSON number.
+ *
+ * Every key and every value is a bound parameter: they come from a request.
+ */
+export function pgvectorSearchFilterClauses(
+  column: string,
+  filter: PgvectorSearchFilter,
+  paramOffset = 0,
+): { whereClauses: string[]; parameters: unknown[]; paramCount: number } {
+  for (const key of Object.keys(filter)) {
+    if (key !== "sourcePath" && key !== "metadata") {
+      // The store installs this over the one LangChain calls for every search *and* for `delete({ filter })`; an
+      // unknown shape must be an error, or its clauses would be empty and the delete would take the whole table.
+      throw new Error(`RAGStation's pgvector search filter holds "sourcePath" and "metadata" only; got "${key}".`);
+    }
+  }
+  const whereClauses: string[] = [];
+  const parameters: unknown[] = [];
+  let paramCount = paramOffset;
+  const bind = (value: unknown): string => {
+    paramCount += 1;
+    parameters.push(value);
+    return `$${paramCount}`;
+  };
+  if (filter.sourcePath !== undefined) {
+    // The same SQL LangChain's builder writes for `{ sourcePath: { in: [...] } }`, so the table's
+    // `(metadata ->> 'sourcePath')` index keeps serving a search within given documents.
+    const key = bind("sourcePath");
+    const values = filter.sourcePath.in.map((path) => bind(path));
+    whereClauses.push(`${column} ->> ${key} IN (${values.join(", ")})`);
+  }
+  for (const [key, condition] of Object.entries(filter.metadata ?? {})) {
+    const keyPlaceholder = bind(key);
+    const value = `${column} -> ${keyPlaceholder}`;
+    const text = `${column} ->> ${keyPlaceholder}`;
+    switch (condition.op) {
+      case "eq":
+        whereClauses.push(`${value} = ${bind(JSON.stringify(condition.value))}::jsonb`);
+        break;
+      case "in":
+        whereClauses.push(`${value} = ANY(ARRAY[${condition.values.map((item) => `${bind(JSON.stringify(item))}::jsonb`).join(", ")}]::jsonb[])`);
+        break;
+      case "range": {
+        for (const [operator, sqlOperator] of [["gt", ">"], ["gte", ">="], ["lt", "<"], ["lte", "<="]] as const) {
+          const bound = condition[operator];
+          if (bound === undefined) continue;
+          // A CASE, not a second condition of the WHERE: PostgreSQL may evaluate a WHERE's conditions in any order,
+          // so the type check has to guard the cast itself. What is not a JSON number reads as NULL, and a NULL
+          // comparison excludes the row — a chunk whose field is text never matches a numeric range.
+          whereClauses.push(`(CASE WHEN jsonb_typeof(${value}) = 'number' THEN (${text})::numeric END) ${sqlOperator} ${bind(bound)}`);
+        }
+        break;
+      }
+    }
+  }
+  return { whereClauses, parameters, paramCount };
+}
+
 /** The state one adapter shares with the stores it builds: the pool and what it knows about each table. */
 type PgvectorState = {
   pool: pg.Pool;
@@ -210,8 +290,10 @@ type PgvectorState = {
  *   typed `EmbeddingDimensionMismatchError` with both numbers; metadata is stored flat as the Chroma adapter stores
  *   it, and a search gives it back the same way.
  * - Distances are converted to the `canonicalDistance` scale.
+ * - The search filter is rendered by `pgvectorSearchFilterClauses`, not by LangChain's builder, so a metadata value
+ *   compares as the type it is and a numeric range never casts a chunk's text (the reasons are there).
  * - `delete({ ids })` compares the ids as text: the inherited one casts them to `uuid`, and RAGStation's chunk ids
- *   (`documentId:chunkIndex`) are not uuids. `delete({ filter })` is the inherited one.
+ *   (`documentId:chunkIndex`) are not uuids. `delete({ filter })` is the inherited one, over the same clauses.
  */
 export class RagstationPgVectorStore extends PGVectorStore {
   private readonly physicalName: string;
@@ -225,6 +307,11 @@ export class RagstationPgVectorStore extends PGVectorStore {
     });
     this.physicalName = args.collectionName;
     this.state = args.state;
+    // The store's search calls `this.buildFilterClauses(filter, offset)` for its WHERE. It is a public method at
+    // runtime but declared `private` in @langchain/pgvector's type file, so overriding it is TS2415; the
+    // replacement is put on the instance instead.
+    (this as unknown as { buildFilterClauses(filter: PgvectorSearchFilter, paramOffset?: number): unknown }).buildFilterClauses =
+      (filter: PgvectorSearchFilter, paramOffset = 0) => pgvectorSearchFilterClauses(this.metadataColumnName, filter, paramOffset);
   }
 
   /** Resolves with nothing, as the inherited method does (its type says so). */
@@ -485,36 +572,16 @@ export function createPgvectorVectorStoreAdapter(runtimeConfig: ResolvedConfig):
     },
 
     async searchFilter(input) {
-      // LangChain's MetadataFilter: every key's clause is AND-ed into the WHERE of the ranking query, so PostgreSQL
-      // filters the table's rows and the LIMIT takes the k closest of the admitted rows alone. The comparisons go
-      // through `metadata ->> key`, which textifies what jsonb holds — so equality and `in` operands are bound as
-      // their text (a numeric parameter would be a type error against the text on the left), while the range
-      // operators are the database's own `::numeric` casts of both sides, which compare numbers as numbers.
-      const filter: Record<string, unknown> = {};
+      // The filter `RagstationPgVectorStore` renders (pgvectorSearchFilterClauses): every clause is AND-ed into the
+      // WHERE of the ranking query, so PostgreSQL filters the table's rows and the LIMIT takes the k closest of the
+      // admitted rows alone. Neither part present is no filter at all.
+      const filter: PgvectorSearchFilter = {};
       if (input.sourcePaths !== undefined) {
         assertSourcePaths(input.sourcePaths);
         filter.sourcePath = { in: [...input.sourcePaths] };
       }
-      const asText = (value: string | number | boolean): string => String(value);
-      for (const [key, condition] of Object.entries(input.metadata ?? {})) {
-        switch (condition.op) {
-          case "eq":
-            filter[key] = asText(condition.value);
-            break;
-          case "in":
-            filter[key] = { in: condition.values.map(asText) };
-            break;
-          case "range": {
-            const bounds: Record<string, number> = {};
-            if (condition.gt !== undefined) bounds.gt = condition.gt;
-            if (condition.gte !== undefined) bounds.gte = condition.gte;
-            if (condition.lt !== undefined) bounds.lt = condition.lt;
-            if (condition.lte !== undefined) bounds.lte = condition.lte;
-            filter[key] = bounds;
-            break;
-          }
-        }
-      }
+      const metadata = Object.keys(input.metadata ?? {});
+      if (metadata.length > 0) filter.metadata = input.metadata;
       return Object.keys(filter).length === 0 ? undefined : filter;
     },
 

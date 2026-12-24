@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { createChromaVectorStoreAdapter } from "../src/vectorStores/chroma.js";
 import { createMemoryVectorStoreAdapter } from "../src/vectorStores/memory.js";
-import { createPgvectorVectorStoreAdapter } from "../src/vectorStores/pgvector.js";
+import { RagstationPgVectorStore, createPgvectorVectorStoreAdapter, pgvectorSearchFilterClauses } from "../src/vectorStores/pgvector.js";
 import { createOpenSearchVectorStoreAdapter } from "../src/vectorStores/opensearch.js";
 import { createQdrantVectorStoreAdapter } from "../src/vectorStores/qdrant.js";
 import { createWeaviateVectorStoreAdapter } from "../src/vectorStores/weaviate.js";
@@ -54,26 +54,58 @@ describe("vectorStores: the search filter each database gets", () => {
     assert.equal(await adapter.searchFilter({ collectionName: "rag_default_c1" }), undefined);
   });
 
-  it("pgvector: LangChain's MetadataFilter, one value per file", async () => {
+  it("pgvector: the file list and the metadata conditions, as two parts of one filter", async () => {
     const adapter = createPgvectorVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "postgres://rag@db.internal:5432/rag" }));
     assert.deepEqual(await adapter.searchFilter(input), { sourcePath: { in: files } });
+    assert.deepEqual(await adapter.searchFilter({ collectionName: "rag_default_c1", sourcePaths: files, metadata }), {
+      sourcePath: { in: files },
+      metadata,
+    });
+    // Neither present: no filter at all, so the store's search runs unfiltered.
+    assert.equal(await adapter.searchFilter({ collectionName: "rag_default_c1" }), undefined);
     await adapter.close?.();
   });
 
-  it("pgvector: metadata merged into the one filter object, equality as its text", async () => {
-    const adapter = createPgvectorVectorStoreAdapter(loadConfig({ RAG_VECTOR_STORE: "pgvector", RAG_PGVECTOR_URL: "postgres://rag@db.internal:5432/rag" }));
-    // `metadata ->> key` textifies what jsonb holds, so the equality operand is its text; the range bounds stay
-    // numbers for the database's own ::numeric casts.
-    assert.deepEqual(await adapter.searchFilter({ collectionName: "rag_default_c1", sourcePaths: files, metadata }), {
-      sourcePath: { in: files },
-      [authorKey]: "Smith",
-      [yearKey]: { gte: 2020, lt: 2024 },
+  it("pgvector: the SQL of those clauses — values compare as their type, a range never casts a text", () => {
+    // The number 2022 must not equal the text "2022", and a chunk whose field is text must not fail the search:
+    // both are what LangChain's own builder gets wrong (see pgvectorSearchFilterClauses).
+    const clauses = pgvectorSearchFilterClauses("metadata", {
+      sourcePath: { in: ["/data/a.txt"] },
+      metadata: {
+        [authorKey]: { op: "eq", value: "Smith" },
+        [yearKey]: { op: "range", gte: 2020, lt: 2024 },
+      },
     });
-    // A numeric equality is bound as its text as well: the jsonb extraction on the left is text either way.
-    assert.deepEqual(await adapter.searchFilter({ collectionName: "rag_default_c1", metadata: { [yearKey]: { op: "eq", value: 2022 } } }), {
-      [yearKey]: "2022",
+    assert.deepEqual(clauses.whereClauses, [
+      'metadata ->> $1 IN ($2)',
+      'metadata -> $3 = $4::jsonb',
+      "(CASE WHEN jsonb_typeof(metadata -> $5) = 'number' THEN (metadata ->> $5)::numeric END) >= $6",
+      "(CASE WHEN jsonb_typeof(metadata -> $5) = 'number' THEN (metadata ->> $5)::numeric END) < $7",
+    ]);
+    assert.deepEqual(clauses.parameters, ["sourcePath", "/data/a.txt", authorKey, '"Smith"', yearKey, 2020, 2024]);
+    assert.equal(clauses.paramCount, 7);
+    // `in` compares JSON values too, and the placeholders keep counting from the offset the caller passes.
+    const list = pgvectorSearchFilterClauses("metadata", { metadata: { [authorKey]: { op: "in", values: ["Smith", 2022, true] } } }, 2);
+    assert.deepEqual(list.whereClauses, ['metadata -> $3 = ANY(ARRAY[$4::jsonb, $5::jsonb, $6::jsonb]::jsonb[])']);
+    assert.deepEqual(list.parameters, [authorKey, '"Smith"', "2022", "true"]);
+    // A filter that is none of these is an error, not empty clauses (which a delete would read as "every row").
+    assert.throws(() => pgvectorSearchFilterClauses("metadata", { notIn: ["x"] } as never), /holds "sourcePath" and "metadata" only/);
+  });
+
+  it("pgvector: the store searches with those clauses, not with LangChain's builder", () => {
+    // The store installs the builder over the one LangChain's search calls; this pins that wiring, with no database
+    // (the constructor only keeps the pool, and `skipInitializationCheck` means nothing is opened).
+    const store = new RagstationPgVectorStore({ embedQuery: async () => [], embedDocuments: async () => [] } as never, {
+      collectionName: "rag_default_c1",
+      state: { pool: {} as never, describe: async () => { throw new Error("not called"); }, fixDimensions: async () => { throw new Error("not called"); }, forget: () => {} },
     });
-    await adapter.close?.();
+    const clauses = (store as unknown as { buildFilterClauses(filter: unknown, paramOffset?: number): { whereClauses: string[]; parameters: unknown[] } })
+      .buildFilterClauses({ sourcePath: { in: ["/data/a.txt"] }, metadata: { [yearKey]: { op: "range", gte: 2020 } } });
+    assert.deepEqual(clauses.whereClauses, [
+      "metadata ->> $1 IN ($2)",
+      "(CASE WHEN jsonb_typeof(metadata -> $3) = 'number' THEN (metadata ->> $3)::numeric END) >= $4",
+    ]);
+    assert.deepEqual(clauses.parameters, ["sourcePath", "/data/a.txt", yearKey, 2020]);
   });
 
   it("Qdrant: a keyword match on the payload key the collection is indexed on", async () => {
