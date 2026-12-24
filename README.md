@@ -37,6 +37,7 @@ Who it is for:
 - **Better ordering with a reranker (Optional).** A built-in multilingual reranker per collection puts the most relevant passage first, with no re-index; you can add another one under **Retrieval models**. [details](docs/user_api_endpoints.md#reranking)
 - **Hybrid search for exact terms (Optional).** Keyword search next to the search by meaning, so product codes, article numbers and names are found; both results are merged into one ranked list. [details](docs/user_api_endpoints.md#hybrid-search)
 - **Neighbouring passages (Optional).** Each passage found is also returned merged with the chunks just before and after it (`context`), so an answer does not stop at a chunk edge. [details](docs/user_api_endpoints.md#neighbouring-passages)
+- **Results that say what they left out.** `thresholdLeftOut` and `nearestLeftOutDistance` say what the distance threshold removed, and a passage whose text repeats a better-ranked one is left out. [details](docs/user_api_endpoints.md#post-v1ragcollectionscollectionidretrieve)
 
 ### Answers (optional)
 
