@@ -5,6 +5,7 @@ import type { VectorStore } from "@langchain/core/vectorstores";
 import { QdrantVectorStore } from "@langchain/qdrant";
 import { QdrantClient, type Schemas } from "@qdrant/js-client-rest";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
+import type { MetadataScalar } from "../metadataFilter.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
 import { readAllPages } from "./pagedRead.js";
 import { chunkUuid, toSearchedMetadata, toStoredMetadata } from "./storedMetadata.js";
@@ -191,6 +192,32 @@ function readText(payload: unknown): string | null {
 
 /** What this file knows about a collection: its Qdrant name, metric and, once it holds points, its dimension. */
 type CollectionInfo = { collection: string; metric: DistanceMetric; dimensions: number | null };
+
+/**
+ * One value of an equality or of a list. Qdrant's `match` holds a keyword, an integer or a boolean and **no
+ * float** — `{"match": {"value": 1.5}}` is refused with a 400 that fails the whole search — while its `range`
+ * takes one, so a non-integer number is a range closed on both sides at that value: it admits exactly the points
+ * whose payload holds it.
+ */
+function qdrantValueCondition(field: string, value: MetadataScalar): Record<string, unknown> {
+  return typeof value === "number" && !Number.isInteger(value)
+    ? { key: field, range: { gte: value, lte: value } }
+    : { key: field, match: { value } };
+}
+
+/**
+ * The condition of one `in` list. Qdrant's `match: {"any": [...]}` takes keywords and integers of one kind and
+ * refuses both a float and a boolean, so a list it cannot take is the values OR-ed: one nested `should` among the
+ * `must` conditions, the shape Qdrant 1.20 accepts for a set of values no single condition can hold. One value is
+ * that value's own condition, and a list Qdrant can take stays the indexed `any` it is.
+ */
+function qdrantValuesCondition(field: string, values: readonly MetadataScalar[]): Record<string, unknown> {
+  if (values.every((value) => typeof value === "string" || (typeof value === "number" && Number.isInteger(value)))) {
+    return { key: field, match: { any: [...values] } };
+  }
+  if (values.length === 1) return qdrantValueCondition(field, values[0]!);
+  return { should: values.map((value) => qdrantValueCondition(field, value)) };
+}
 
 type QdrantState = {
   client: QdrantClient;
@@ -449,10 +476,10 @@ export function createQdrantVectorStoreAdapter(runtimeConfig: ResolvedConfig): V
         const field = `metadata.${key}`;
         switch (condition.op) {
           case "eq":
-            must.push({ key: field, match: { value: condition.value } });
+            must.push(qdrantValueCondition(field, condition.value));
             break;
           case "in":
-            must.push({ key: field, match: { any: [...condition.values] } });
+            must.push(qdrantValuesCondition(field, condition.values));
             break;
           case "range": {
             const bounds: Record<string, number> = {};

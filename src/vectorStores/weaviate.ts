@@ -5,6 +5,7 @@ import type { VectorStore } from "@langchain/core/vectorstores";
 import { WeaviateStore } from "@langchain/weaviate";
 import weaviate, { Filters, configure, dataType, tokenization, vectors, type FilterValue, type WeaviateClient } from "weaviate-client";
 import type { DistanceMetric, ResolvedConfig } from "../config.js";
+import type { MetadataScalar } from "../metadataFilter.js";
 import { withTimeoutAndAbort } from "../observability/timeout.js";
 import { readAllPages } from "./pagedRead.js";
 import { chunkUuid, toSearchedMetadata, toStoredMetadata } from "./storedMetadata.js";
@@ -202,6 +203,31 @@ function readVector(vectorsOf: unknown): number[] | null {
 
 /** What this file knows about a collection: its Weaviate name, metric and, once it holds objects, its dimension. */
 type CollectionInfo = { collection: string; metric: DistanceMetric; dimensions: number | null };
+
+/**
+ * The kind of a value as Weaviate's filter serialization sees it, which is finer than JavaScript's `typeof`: an
+ * integer and a fraction are one `number` here but two types to Weaviate, and a list holding both is refused.
+ */
+function weaviateValueKind(value: MetadataScalar): string {
+  if (typeof value === "number") return Number.isInteger(value) ? "int" : "float";
+  return typeof value;
+}
+
+/**
+ * The filter of one `in` list. `ContainsAny` takes a list of one value type, and Weaviate refuses a list that mixes
+ * them with `unknown value type <nil>` — an integer beside a fraction (`[2022, 1.5]`), a string beside a number —
+ * which fails the whole search rather than matching less. Such a list is therefore the values OR-ed, one `equal`
+ * each; a list of one kind stays the indexed `ContainsAny` it is, which is the cheaper of the two and the one the
+ * other adapters write.
+ */
+function weaviateValuesCondition(
+  property: { equal(value: unknown): FilterValue<unknown>; containsAny(value: unknown[]): FilterValue<unknown> },
+  values: readonly MetadataScalar[],
+): FilterValue<unknown> {
+  const oneKind = values.every((value) => weaviateValueKind(value) === weaviateValueKind(values[0]!));
+  if (oneKind) return property.containsAny([...values]);
+  return Filters.and(Filters.or(...values.map((value) => property.equal(value)))) as FilterValue<unknown>;
+}
 
 type WeaviateState = {
   /** The shared client, made on first use. */
@@ -492,7 +518,7 @@ export function createWeaviateVectorStoreAdapter(runtimeConfig: ResolvedConfig):
             conditions.push(property.equal(condition.value));
             break;
           case "in":
-            conditions.push(property.containsAny([...condition.values]));
+            conditions.push(weaviateValuesCondition(property, condition.values));
             break;
           case "range":
             if (condition.gt !== undefined) conditions.push(property.greaterThan(condition.gt));
