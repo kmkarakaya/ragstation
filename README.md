@@ -59,7 +59,7 @@ Who it is for:
 
 ### The admin panel
 
-- **An admin panel for everything.** Collections, documents, index jobs, a **Try it** tab, embedding and chat services, users, settings, the audit log and system health — with unsaved changes kept and a new-version notice for admins.
+- **An admin panel for everything.** Collections, documents, index jobs, a **Try it** tab, embedding and chat services, users, settings, the audit log and system health — with a help link on every view, unsaved changes kept and a new-version notice for admins.
 - **Users and roles.** Sign-in with viewer, operator and admin roles, a one-time setup code for the first admin, protected changes and an audit log of who changed what.
 - **A detailed audit log.** Every query is one row with its outcome and the key behind it, and every public request says where it came from — over MCP, from a website or from an app; refusals, sign-ins and changes too. [details](docs/operations.md#logs-and-timings)
 - **Settings in the panel, applied at once.** Limits, upload size, chunking defaults and answer parameters change without a restart; only the machine settings (port, folders) are in `.env`.
