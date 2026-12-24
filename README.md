@@ -41,7 +41,7 @@ Who it is for:
 
 ### Answers (optional)
 
-- **Written answers, grounded in your documents (Optional).** Connect any OpenAI-compatible chat model; answers use only the retrieved passages and say so when the documents do not contain the answer.
+- **Written answers, grounded in your documents.** Connect any OpenAI-compatible chat model; answers use only the retrieved passages and say so when the documents do not contain the answer.
 - **A character for each chatbot.** Give every collection its own system prompt in its Chatbot prompt tab, or one default for all of them under **Chat services**; both apply at once, with no re-index.
 
 ### Models
