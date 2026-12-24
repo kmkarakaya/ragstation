@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   METADATA_FILTER_MAX_IN_VALUES,
   METADATA_FILTER_MAX_KEYS,
+  METADATA_FILTER_MAX_NUMBER_MAGNITUDE,
   matchesMetadataFilter,
   normalizeMetadataFilter,
 } from "../src/metadataFilter.js";
@@ -81,6 +82,29 @@ describe("normalizeMetadataFilter", () => {
     const tooManyValues = { kind: { in: Array.from({ length: METADATA_FILTER_MAX_IN_VALUES + 1 }, (_, index) => `v${index}`) } };
     assert.throws(() => normalizeMetadataFilter(tooManyValues), /at most/);
     assert.throws(() => normalizeMetadataFilter({ author: "x".repeat(513) }), /at most 512/);
+  });
+
+  it("refuses the values a database answers differently for, in every place a value can sit", () => {
+    // Each of these was found by running the filter against a live database, not reasoned about; the reasons are
+    // in `scalarProblem`. The same value is refused as the equality shorthand, in an `in` list and as a bound.
+    for (const value of ["x\u0000y", "", 1e308, -1e308]) {
+      assert.throws(() => normalizeMetadataFilter({ author: value }), /metadata\.author/, JSON.stringify(value));
+      assert.throws(() => normalizeMetadataFilter({ author: { in: [value] } }), /metadata\.author\.in/, JSON.stringify(value));
+      assert.throws(() => normalizeMetadataFilter({ year: { gte: value } }), /metadata\.year\.gte/, JSON.stringify(value));
+      assert.throws(() => normalizeMetadataFilter({ year: { lt: value } }), /metadata\.year\.lt/, JSON.stringify(value));
+    }
+    // The words name the character or the limit, so the 400 says what to change.
+    assert.throws(() => normalizeMetadataFilter({ author: "x\u0000y" }), /NUL/);
+    assert.throws(() => normalizeMetadataFilter({ author: "" }), /may not be empty/);
+    assert.throws(() => normalizeMetadataFilter({ year: 1e308 }), /magnitude of at most/);
+    // Everything the databases do compare exactly stays: the largest magnitude, negative zero, a fraction.
+    assert.doesNotThrow(() => normalizeMetadataFilter({ year: METADATA_FILTER_MAX_NUMBER_MAGNITUDE }));
+    assert.doesNotThrow(() => normalizeMetadataFilter({ year: -METADATA_FILTER_MAX_NUMBER_MAGNITUDE }));
+    assert.doesNotThrow(() => normalizeMetadataFilter({ score: -0 }));
+    assert.doesNotThrow(() => normalizeMetadataFilter({ score: 1.5 }));
+    // Other control characters are not the problem: PostgreSQL's jsonb, Qdrant, Weaviate, OpenSearch and Chroma
+    // all hold and compare them, and only NUL was run into a database that could not.
+    assert.doesNotThrow(() => normalizeMetadataFilter({ author: "a\u0001b\u007fc" }));
   });
 });
 

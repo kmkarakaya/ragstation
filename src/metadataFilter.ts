@@ -45,6 +45,13 @@ export const METADATA_FILTER_MAX_KEYS = 8;
 export const METADATA_FILTER_MAX_IN_VALUES = 32;
 /** The longest string value a condition may compare with. */
 export const METADATA_FILTER_MAX_VALUE_LENGTH = 512;
+/**
+ * The largest magnitude a number a condition names or bounds with may have. A double past this is no longer an
+ * exact integer, and a database that keeps a number in a form of its own stops comparing it exactly: Weaviate
+ * answers an equality with `1e300` by returning other chunks (checked against a live 1.41.3; equality is exact up
+ * to `1e18` and wrong above). A filter that names such a number is refused rather than answered wrongly.
+ */
+export const METADATA_FILTER_MAX_NUMBER_MAGNITUDE = Number.MAX_SAFE_INTEGER;
 
 function isScalar(value: unknown): value is MetadataScalar {
   return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean";
@@ -64,15 +71,44 @@ export class MetadataFilterError extends Error {
 const RANGE_OPERATORS = new Set(["gt", "gte", "lt", "lte"]);
 
 /**
+ * Why a scalar the databases cannot all compare the same way is refused, in the words the 400 uses, or null when
+ * it is one every database compares exactly. Three of them, each found by running the filter against a live
+ * database rather than reasoned about:
+ *
+ * - **NUL.** PostgreSQL's jsonb, where pgvector keeps the metadata, cannot hold `\u0000`: comparing with one raised
+ *   `unsupported Unicode escape sequence` and failed the whole search. RAGStation strips NUL from stored metadata
+ *   on that database (`src/vectorStores/storedMetadata.ts`), so a filter naming one could never match there anyway.
+ *   A field *path* has been refused for the same characters since the beginning (`isJsonFieldPath`).
+ * - **The empty string.** Weaviate searches a text property by its tokens, so `equal("")` failed the query with
+ *   `invalid search term, only stopwords provided` and a list holding one dropped it silently.
+ * - **A number past `METADATA_FILTER_MAX_NUMBER_MAGNITUDE`.** See that constant.
+ */
+function scalarProblem(value: MetadataScalar): string | null {
+  if (typeof value === "string") {
+    if (value.length > METADATA_FILTER_MAX_VALUE_LENGTH) return `a string value may have at most ${METADATA_FILTER_MAX_VALUE_LENGTH} characters.`;
+    if (value.length === 0) return "a string value may not be empty: a database that searches text by its tokens cannot be asked for one.";
+    if (value.includes("\u0000")) return "a string value may not contain a NUL character: the database that keeps the metadata as JSON cannot hold one.";
+    return null;
+  }
+  if (typeof value === "number" && Math.abs(value) > METADATA_FILTER_MAX_NUMBER_MAGNITUDE) {
+    return `a number value may have a magnitude of at most ${METADATA_FILTER_MAX_NUMBER_MAGNITUDE}: past it the databases do not all compare it exactly.`;
+  }
+  return null;
+}
+
+function checkedScalar(key: string, where: string, value: MetadataScalar): MetadataScalar {
+  const problem = scalarProblem(value);
+  if (problem) throw new MetadataFilterError(`metadata.${key}${where}: ${problem}`);
+  return value;
+}
+
+/**
  * Validates and normalizes the wire shape of one key's condition. Throws `MetadataFilterError` with the reason in
  * plain words; the HTTP layer turns it into the 400 the request earns.
  */
 function normalizeCondition(key: string, value: unknown): MetadataCondition {
   if (isScalar(value)) {
-    if (typeof value === "string" && value.length > METADATA_FILTER_MAX_VALUE_LENGTH) {
-      throw new MetadataFilterError(`metadata.${key}: a string value may have at most ${METADATA_FILTER_MAX_VALUE_LENGTH} characters.`);
-    }
-    return { op: "eq", value };
+    return { op: "eq", value: checkedScalar(key, "", value) };
   }
   if (!isRecord(value)) {
     throw new MetadataFilterError(`metadata.${key}: a condition is a scalar (the equality shorthand) or an object of operators.`);
@@ -86,13 +122,12 @@ function normalizeCondition(key: string, value: unknown): MetadataCondition {
     if (list.length > METADATA_FILTER_MAX_IN_VALUES) {
       throw new MetadataFilterError(`metadata.${key}.in may hold at most ${METADATA_FILTER_MAX_IN_VALUES} values.`);
     }
+    const values: MetadataScalar[] = [];
     for (const item of list) {
       if (!isScalar(item)) throw new MetadataFilterError(`metadata.${key}.in may hold strings, numbers and booleans only.`);
-      if (typeof item === "string" && item.length > METADATA_FILTER_MAX_VALUE_LENGTH) {
-        throw new MetadataFilterError(`metadata.${key}.in: a string value may have at most ${METADATA_FILTER_MAX_VALUE_LENGTH} characters.`);
-      }
+      values.push(checkedScalar(key, ".in", item));
     }
-    return { op: "in", values: [...new Set(list)] };
+    return { op: "in", values: [...new Set(values)] };
   }
 
   if (operators.every((operator) => RANGE_OPERATORS.has(operator))) {
@@ -102,7 +137,7 @@ function normalizeCondition(key: string, value: unknown): MetadataCondition {
       if (typeof bound !== "number" || !Number.isFinite(bound)) {
         throw new MetadataFilterError(`metadata.${key}.${operator} must be a number.`);
       }
-      range[operator as keyof typeof range] = bound;
+      range[operator as keyof typeof range] = checkedScalar(key, `.${operator}`, bound) as number;
     }
     const lower = range.gt ?? range.gte;
     const upper = range.lt ?? range.lte;
