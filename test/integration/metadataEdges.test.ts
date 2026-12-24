@@ -119,8 +119,25 @@ function probes(): Probe[] {
     // A numeric range on a key the collection holds as text: the reference says no chunk matches. Two databases
     // do not answer that; see TEXT_RANGE_DIVERGES.
     ask("range on a text key", { v: { gte: 2020 } }),
+    // A key no chunk of the collection carries at all, so no database has a property, a payload key or a field
+    // for it. The reference says the search answers empty; Weaviate refuses the query; see MISSING_KEY_DIVERGES.
+    ask("eq on a key no chunk carries", { "nobody.holds.this": "yes" }),
   ];
 }
+
+/**
+ * A condition on a key **no chunk of the collection carries**, which the API documents as answering empty
+ * (`docs/user_api_endpoints.md`: "A key that no record carries is not an error: it matches nothing"). Four of the
+ * five answer that. **Weaviate does not**: it resolves a filter's property names against the class schema, and a
+ * name no object ever wrote is not in it, so the whole search fails with
+ * `no such prop with name 'json_…' found in class 'Rs_…' in the schema`.
+ *
+ * Not fixed here, and pinned so a change to it is noticed. Making it exact needs to know whether the collection
+ * has the property before the search is built: `weaviate-client` has no filter that matches nothing, and reading
+ * the class schema on every filtered search is a design change with a hazard of its own (the property set grows
+ * as new keys are written, so a cache that is too stale answers empty for a key the collection does have).
+ */
+const MISSING_KEY_DIVERGES: Record<string, "error"> = { weaviate: "error" };
 
 /**
  * A numeric range on a key the database holds as text, and does not answer the way the reference does. The other
@@ -215,7 +232,7 @@ describe("metadata filter at the edges its validation allows", () => {
     assert.deepEqual(differences(results.find((entry) => entry.store === config.vectorStore)!), []);
   });
 
-  it("the two databases that do not answer a range on a text key still do not, and say how", () => {
+  it("the databases that do not answer a range on a text key still do not, and say how", () => {
     for (const [store, kind] of Object.entries(TEXT_RANGE_DIVERGES)) {
       const run = results.find((entry) => entry.store === store);
       if (!run) continue; // the run of another database on this machine
@@ -224,9 +241,23 @@ describe("metadata filter at the edges its validation allows", () => {
       assert.equal(kind === "error" ? probe.error !== undefined : probe.error === undefined, true, `${store}: ${JSON.stringify(probe)}`);
     }
   });
+
+  it("the database that refuses a key no chunk carries still does, and the others still answer empty", () => {
+    for (const run of results) {
+      const probe = run.probes.find((entry) => entry.name === "eq on a key no chunk carries")!;
+      assert.deepEqual(probe.expected, [], "the reference: no chunk carries the key, so nothing matches");
+      if (run.store in MISSING_KEY_DIVERGES) {
+        assert.equal(probe.error !== undefined, true, `${run.store} now answers the reference; remove it from MISSING_KEY_DIVERGES`);
+      } else {
+        assert.equal(probe.same, true, `${run.store}: ${JSON.stringify(probe)}`);
+      }
+    }
+  });
 });
 
-/** True when this probe's difference is the one `TEXT_RANGE_DIVERGES` says the database has and this task leaves. */
+/** True when this probe's difference is one the divergence tables say the database has and this task leaves. */
 function pinned(store: string, probe: { name: string }): boolean {
-  return probe.name === "range on a text key" && store in TEXT_RANGE_DIVERGES;
+  if (probe.name === "range on a text key") return store in TEXT_RANGE_DIVERGES;
+  if (probe.name === "eq on a key no chunk carries") return store in MISSING_KEY_DIVERGES;
+  return false;
 }

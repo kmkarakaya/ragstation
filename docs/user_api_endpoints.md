@@ -728,7 +728,10 @@ collection is searched, as before. It combines freely with `files`: both apply, 
 
 - **A key is a field path of the records** — `author`, `year`, a nested field `author.name` — exactly as the JSON
   mapping names them; the hashed keys the chunks store them under are the server's translation, never yours. A key
-  that no record carries is not an error: it matches nothing, so the search answers empty.
+  that no record carries is not an error: it matches nothing, so the search answers empty. **One database differs:**
+  on **Weaviate** a key that *no chunk of the collection* carries makes the search fail rather than answer empty,
+  because Weaviate resolves a filter's names against the collection's schema and a name no document ever wrote is
+  not in it. A key some chunk carries, filtered to a value none holds, answers empty there as everywhere.
 - **A scalar is the equality shorthand** (`"author": "Smith"`); an object holds operators. `in` takes a non-empty
   list of scalars — the stored value is one of them. `gt`, `gte`, `lt`, `lte` are a numeric range, one bound or
   several (`{"gte": 2020, "lt": 2024}`), never mixed with `in` in one condition. Values are strings, numbers or
