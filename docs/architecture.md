@@ -993,18 +993,26 @@ For this reason the system falls into the class of "a Vanilla RAG that works as 
 
 This part is especially important, because the difference between theory and the repo shows here.
 
-### 11.1 The evaluation and benchmark loop is missing
+### 11.1 The evaluation loop measures retrieval, not answers
 
 For a Vanilla RAG backend to be considered solid in practice, this question must be answered:
 
 "Does the system produce correct retrieval and reasonable answer quality?"
 
-Although there is benchmark data in the repo, there is no backend-side evaluation pipeline that runs it.
+The retrieval half of it has an answer. `npm run eval` ([scripts/eval.ts](../scripts/eval.ts)) loads and chunks every file of [test/eval/](../test/eval/) with the indexer's own functions, embeds the chunks and the questions of [test/eval/questions.json](../test/eval/questions.json) with the real built-in model **in this process** (no server, no Chroma, no HTTP) and reports hit@1, hit@5 (its default `k`) and MRR, whether the expected location fields came back and what the distance threshold removed. Its flags turn the retrieval settings it compares on and off (`--hybrid`, `--keyword-weight`, `--rerank`, `--neighbours`, `--chunk-size`, `--threshold`, `--embedding-model`, `--no-ocr`, `--no-files`, `--limit-to-expected`, and the rest in the file's own usage text), and they are how the measured numbers under [Hybrid search](#hybrid-search), [Neighbouring passages](#neighbouring-passages) and [Search within given documents](#search-within-given-documents) below were produced. The rule for a change to ingestion, chunking or retrieval is to run it before and after and to put the two tables in the commit.
+
+What it does not do is the rest of the question:
+
+- it reads one corpus — a fictional handbook in every format — with the built-in model only, so it says nothing about a collection of your own documents or about another embedding model's ranking
+- it measures retrieval, never a generated answer: no answer is produced and no answer quality is judged
+- it is a script an operator runs, not part of `npm test` or of CI (it downloads the built-in model once), so no change is refused by it automatically
+
+Running an evaluation on a collection of your own documents is planned ([roadmap.md](./roadmap.md#next)).
 
 Result:
 
 - the architecture works
-- the quality measurement is not systematic
+- retrieval quality is measured on one corpus with one model; answer quality is not measured at all
 
 ### 11.2 Test status
 
@@ -1013,7 +1021,7 @@ The repo has automated tests: unit tests under `test/` (config, registry, ingest
 What is missing is more about coverage and quality measurement:
 
 - test coverage is not measured and reported
-- there is no automated test that measures real generation / retrieval quality (see 11.1)
+- no check of the test suite measures retrieval or generation quality: `npm run eval` measures retrieval quality but is a script an operator runs, and nothing measures the quality of a generated answer (see 11.1)
 
 ### 11.3 Retrieval observability status
 
@@ -1156,9 +1164,8 @@ In this definition these claims are true:
 
 But these claims are not yet true:
 
-- there is a measured quality assurance
+- there is a measured quality assurance beyond the retrieval evaluation of `npm run eval` (see 11.1: answer quality is not measured, and nothing on your own documents is)
 - production hardening is complete
-- there is benchmark automation
 - test coverage has been measured and found sufficient (tests exist; coverage is not measured)
 - mature retrieval observability exists
 
@@ -1180,9 +1187,9 @@ So the goal of "defining and implementing Vanilla RAG as a backend" has largely 
 
 The remaining gaps are more about system maturity than about the core architecture:
 
-- benchmark/evaluation
-- measuring test coverage (tests exist; coverage and quality measurement do not)
-- richer retrieval (metadata filters; reranking and hybrid search exist) and more file formats
+- answer quality, and an evaluation of your own documents (retrieval quality on the built-in corpus is measured: `npm run eval`, see 11.1)
+- measuring test coverage (tests exist; coverage measurement does not)
+- richer retrieval (metadata filters, reranking and hybrid search exist) and more file formats
 - richer observability (metrics)
 
 The planned features are listed in [roadmap.md](roadmap.md).
