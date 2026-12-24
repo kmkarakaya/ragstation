@@ -180,7 +180,7 @@ From the source code (a `git clone`), the same steps apply; the folder to delete
 
 ## Level 2 — Search your own documents
 
-Each collection you create gets its own folder for documents. You add documents in the admin panel or over the API; you never type a path. Supported: `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub` (an e-book; one passage per chapter), `.csv`, `.xlsx`, `.json` and `.jsonl`, plus `.png`, `.jpg` and `.jpeg` when the collection has OCR on. Without OCR, a scanned PDF page or an image has no searchable text. JSON files are read as records: one object, an array of objects, or one object per JSON Lines line; the collection's **JSON records** settings choose the text, id and metadata fields (the defaults are `text` and `id`). Each result shows where its passage is in the file: page, slide, section, sheet and rows, or record id.
+Each collection you create gets its own folder for documents. You add documents in the admin panel or over the API; you never type a path. Supported: `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub` (an e-book; read chapter by chapter, and each chapter is split at its headings like a Markdown file, so a long chapter gives more than one passage), `.csv`, `.xlsx`, `.json` and `.jsonl`, plus `.png`, `.jpg` and `.jpeg` when the collection has OCR on. Without OCR, a scanned PDF page or an image has no searchable text. JSON files are read as records: one object, an array of objects, or one object per JSON Lines line; the collection's **JSON records** settings choose the text, id and metadata fields (the defaults are `text` and `id`). Each result shows where its passage is in the file: page, slide, section, sheet and rows, or record id.
 
 **In the admin panel:**
 
