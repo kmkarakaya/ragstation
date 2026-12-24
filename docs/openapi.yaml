@@ -4502,13 +4502,19 @@ components:
     MetadataFilter:
       type: object
       description: >-
-        The metadata conditions the searched chunks satisfy, for collections that hold JSON or JSON Lines files:
-        the keys are the record field paths the files carry (`author`, `year`, a nested field `author.name` — the
-        paths the collection's jsonMapping copies into metadata, never the hashed keys they are stored under), and
-        every key is one condition, the keys AND-ed. A scalar value is the equality shorthand (`{"author":
+        The metadata conditions the searched chunks satisfy. The keys are either the intrinsic fields every chunk
+        carries — `pageNumber`/`pageEnd` (PDF), `slideNumber` (PPTX), `section` (Markdown, DOCX, PPTX, HTML, EPUB),
+        `sheet`, `rowStart`/`rowEnd` (CSV, XLSX), `recordId` (JSON, JSON Lines), `sourceType` (every chunk),
+        `ocr`/`ocrConfidence` (chunks read by OCR) — or the record field paths of JSON or JSON Lines files
+        (`author`, `year`, a nested field `author.name` — the paths the collection's jsonMapping copies into
+        metadata, never the hashed keys they are stored under). A name that is both is the intrinsic field. Every
+        key is one condition, the keys AND-ed. A scalar value is the equality shorthand (`{"author":
         "Smith"}`); an object holds operators: `in` (a non-empty list of scalars: the stored value is one of them),
         `gt`/`gte`/`lt`/`lte` (a numeric range, one bound or several — mixed with each other but never with `in`).
-        Values are strings, numbers or booleans, compared as what they are: a number does not match its text. A
+        Values are strings, numbers or booleans, compared as what they are: a number does not match its text. The
+        intrinsic fields have fixed types, and a condition one of them can never satisfy is refused rather than
+        answered wrongly or emptily: a range on a text field (`section`, `sheet`, `recordId`, `sourceType`) or on
+        `ocr`, and a scalar whose type is not the field's (`"pageNumber": "5"`). A
         chunk that does not carry the field never matches its condition, and a condition that no chunk satisfies
         answers an empty search, not an error — filtering by a field the records do not have is a valid search.
         The one exception is Weaviate, where a field no chunk of the collection carries fails the search: the
@@ -4537,6 +4543,8 @@ components:
         author: "Smith"
         year: { gte: 2020, lt: 2024 }
         kind: { in: ["article", "paper"] }
+        sourceType: "jsonl"
+        recordId: { in: ["esc-101", "esc-102"] }
     RetrieveRequest:
       type: object
       required: [question]

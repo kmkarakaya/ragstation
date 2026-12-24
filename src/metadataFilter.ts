@@ -2,12 +2,20 @@
  * Metadata filtering of a search: the request's `metadata` object, what it may hold, and the one matcher every
  * adapter-independent consumer shares.
  *
- * What a chunk carries: files of every format give the chunks their location fields (`sourcePath`, `pageNumber`,
- * `section`, …); JSON and JSON Lines records additionally carry the record's own primitive fields, each under the
- * stored key `jsonMetadataKey(path)` produces (`src/ingestion/jsonMapping.ts`). A request names the **field paths**
- * of the records (`author`, `year`, `author.name`); the server, not the caller, turns them into stored keys, so
- * the hashing stays an implementation detail. Fields that no chunk carries simply match nothing — a filter never
- * errors for naming one.
+ * What a chunk carries: files of every format give the chunks their location fields (`pageNumber`, `section`,
+ * `sheet`, …), every chunk carries its file's `sourceType`, and a chunk read by OCR carries `ocr` and
+ * `ocrConfidence`; these are the **intrinsic fields** (`INTRINSIC_METADATA_FIELDS`), stored under their own names
+ * for every collection. JSON and JSON Lines records additionally carry the record's own primitive fields, each
+ * under the stored key `jsonMetadataKey(path)` produces (`src/ingestion/jsonMapping.ts`). A request names the
+ * intrinsic fields as they are and the **field paths** of the records (`author`, `year`, `author.name`); the
+ * server, not the caller, turns the paths into stored keys, so the hashing stays an implementation detail. When a
+ * name is both — a JSON record with a field called `pageNumber`, say — the intrinsic field wins: the record's own
+ * field is still indexed under its hashed key, but no request can name it. Fields that no chunk carries simply
+ * match nothing — a filter never errors for naming one.
+ *
+ * The intrinsic fields are the one place the filter knows a field's type, and the validation uses it: a range on a
+ * text field (which the databases do not all answer the same way) is refused rather than shipped, and so is a
+ * scalar of a type the field never holds, which could never match anywhere.
  *
  * One key is one condition; keys are AND-ed. The wire shapes:
  *
@@ -38,6 +46,38 @@ export type MetadataCondition =
  * one condition. The databases' own filter shapes are built from this inside `src/vectorStores/` and nowhere else.
  */
 export type NormalizedMetadataFilter = Record<string, MetadataCondition>;
+
+/**
+ * The fields every chunk carries for its place in its file, its file's kind and its OCR provenance, stored under
+ * these very names — a filter may use them as written, on every collection, whatever its files are (a field the
+ * files do not produce simply matches nothing). The types are fixed by the ingestion pipeline
+ * (`src/ingestion/chunking.ts`, `src/ingestion/pipeline.ts`), which is what the validation of a condition on one of
+ * them rests on:
+ *
+ * - numbers: `pageNumber`, `pageEnd` (PDF), `slideNumber` (PPTX), `rowStart`, `rowEnd` (CSV, XLSX), `ocrConfidence`
+ *   (0-100; OCR'd chunks only);
+ * - strings: `section` (Markdown, DOCX, PPTX, HTML, EPUB — the heading path, outermost first, joined with " > "),
+ *   `sheet` (XLSX), `recordId` (JSON, JSON Lines), `sourceType` (every chunk: `pdf`, `docx`, `csv`, …);
+ * - booleans: `ocr` — written only as `true` and only on chunks read by OCR, so a chunk without the field was not
+ *   read by OCR; there is no positive operator for "has no such field" yet, so the text layer cannot be asked for
+ *   directly.
+ *
+ * `pageEnd` exists only on a chunk that spans a page break; a range on `pageNumber` is over each chunk's first
+ * page. A JSON record field of the same name is shadowed by the intrinsic field (see the file header).
+ */
+export const INTRINSIC_METADATA_FIELDS: Readonly<Record<string, "string" | "number" | "boolean">> = Object.freeze({
+  pageNumber: "number",
+  pageEnd: "number",
+  slideNumber: "number",
+  rowStart: "number",
+  rowEnd: "number",
+  ocrConfidence: "number",
+  section: "string",
+  sheet: "string",
+  recordId: "string",
+  sourceType: "string",
+  ocr: "boolean",
+});
 
 /** The most keys one filter may name: each one is a database condition, and a huge object is a slow query. */
 export const METADATA_FILTER_MAX_KEYS = 8;
@@ -152,10 +192,37 @@ function normalizeCondition(key: string, value: unknown): MetadataCondition {
 }
 
 /**
- * Validates a request's `metadata` object and normalizes it for the adapters: the field paths become stored keys
- * (`jsonMetadataKey`), the shorthand becomes `eq`, and every operator is checked. Two paths that clean up to the
- * same stored key cannot collide — `jsonMetadataKey` carries the path's hash — but the exact same path written
- * twice in one object is impossible in JSON, so no key is ever lost here.
+ * The checks the known type of an intrinsic field adds, after the wire shape is normalized: a range is for the
+ * numeric fields only, and a scalar of another type can never equal the field anywhere — both refused, because
+ * the first is answered differently across the databases and the second is certainly not what the caller meant.
+ * (A record field's type is not known at validation time, so neither check applies to one.)
+ */
+function checkIntrinsicCondition(key: string, condition: MetadataCondition): MetadataCondition {
+  // Object.hasOwn, not truthiness: the frozen map still carries Object.prototype, and "constructor" must not read as intrinsic.
+  if (!Object.hasOwn(INTRINSIC_METADATA_FIELDS, key)) return condition;
+  const type = INTRINSIC_METADATA_FIELDS[key];
+  if (condition.op === "range" && type !== "number") {
+    throw new MetadataFilterError(`metadata.${key}: a range compares numbers, and ${key} is a ${type} field.`);
+  }
+  if (condition.op === "eq" && typeof condition.value !== type) {
+    throw new MetadataFilterError(`metadata.${key}: ${key} is a ${type} field, and a ${typeof condition.value} can never equal it.`);
+  }
+  if (condition.op === "in") {
+    for (const item of condition.values) {
+      if (typeof item !== type) {
+        throw new MetadataFilterError(`metadata.${key}.in: ${key} is a ${type} field, and a ${typeof item} can never equal it.`);
+      }
+    }
+  }
+  return condition;
+}
+
+/**
+ * Validates a request's `metadata` object and normalizes it for the adapters: the intrinsic fields keep their
+ * names (they are the stored keys), the record field paths become stored keys (`jsonMetadataKey`), the shorthand
+ * becomes `eq`, and every operator is checked. Two paths that clean up to the same stored key cannot collide —
+ * `jsonMetadataKey` carries the path's hash, and its `json_` namespace never meets an intrinsic name — but the
+ * exact same path written twice in one object is impossible in JSON, so no key is ever lost here.
  */
 export function normalizeMetadataFilter(input: unknown): NormalizedMetadataFilter | undefined {
   if (input === undefined || input === null) return undefined;
@@ -167,9 +234,13 @@ export function normalizeMetadataFilter(input: unknown): NormalizedMetadataFilte
   }
   const normalized: NormalizedMetadataFilter = {};
   for (const [path, condition] of entries) {
+    if (Object.hasOwn(INTRINSIC_METADATA_FIELDS, path)) {
+      normalized[path] = checkIntrinsicCondition(path, normalizeCondition(path, condition));
+      continue;
+    }
     if (!isJsonFieldPath(path)) {
       throw new MetadataFilterError(
-        `metadata keys must be non-empty dot-separated field paths of at most ${JSON_FIELD_PATH_MAX_LENGTH} characters (the paths the JSON records carry); got ${JSON.stringify(path)}.`,
+        `metadata keys must be the intrinsic fields (${Object.keys(INTRINSIC_METADATA_FIELDS).join(", ")}) or non-empty dot-separated field paths of at most ${JSON_FIELD_PATH_MAX_LENGTH} characters (the paths the JSON records carry); got ${JSON.stringify(path)}.`,
       );
     }
     normalized[jsonMetadataKey(path)] = normalizeCondition(path, condition);

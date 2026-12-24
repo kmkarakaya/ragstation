@@ -106,6 +106,56 @@ describe("normalizeMetadataFilter", () => {
     // all hold and compare them, and only NUL was run into a database that could not.
     assert.doesNotThrow(() => normalizeMetadataFilter({ author: "a\u0001b\u007fc" }));
   });
+
+  it("keeps the intrinsic fields under their own names, beside the hashed record keys", () => {
+    // Every chunk carries these under these very names; a request uses them as written, and no hashing applies.
+    assert.deepEqual(normalizeMetadataFilter({ pageNumber: { gte: 10, lte: 20 } }), {
+      pageNumber: { op: "range", gte: 10, lte: 20 },
+    });
+    assert.deepEqual(normalizeMetadataFilter({ sourceType: { in: ["csv", "xlsx"] }, author: "Smith" }), {
+      sourceType: { op: "in", values: ["csv", "xlsx"] },
+      [jsonMetadataKey("author")]: { op: "eq", value: "Smith" },
+    });
+    assert.deepEqual(normalizeMetadataFilter({ section: "Contract terms > Liability", ocr: true, ocrConfidence: { gte: 80 } }), {
+      section: { op: "eq", value: "Contract terms > Liability" },
+      ocr: { op: "eq", value: true },
+      ocrConfidence: { op: "range", gte: 80 },
+    });
+    // The intrinsic name wins over a record field of the same name: the record's own `pageNumber` stays indexed
+    // under its hashed key, but no request names it — `pageNumber` is the chunk's page.
+    const filter = normalizeMetadataFilter({ pageNumber: 5 });
+    assert.deepEqual(filter, { pageNumber: { op: "eq", value: 5 } });
+    assert.equal(Object.hasOwn(filter as object, jsonMetadataKey("pageNumber")), false);
+  });
+
+  it("refuses what the known type of an intrinsic field rules out", () => {
+    // A range compares numbers; on a text or boolean field the databases do not all answer it the same way.
+    assert.throws(() => normalizeMetadataFilter({ section: { gte: 3 } }), /a range compares numbers, and section is a string field/);
+    assert.throws(() => normalizeMetadataFilter({ sourceType: { lt: 5 } }), /sourceType is a string field/);
+    assert.throws(() => normalizeMetadataFilter({ recordId: { gt: 1 } }), /recordId is a string field/);
+    assert.throws(() => normalizeMetadataFilter({ ocr: { gte: 0 } }), /ocr is a boolean field/);
+    // The numeric fields take ranges: pages, rows, slides, confidence.
+    for (const key of ["pageNumber", "pageEnd", "slideNumber", "rowStart", "rowEnd", "ocrConfidence"]) {
+      assert.doesNotThrow(() => normalizeMetadataFilter({ [key]: { gte: 1, lt: 9 } }), key);
+    }
+    // A scalar of a type the field never holds can never equal it anywhere — a caller's mistake, not a search.
+    assert.throws(() => normalizeMetadataFilter({ pageNumber: "5" }), /pageNumber is a number field, and a string can never equal it/);
+    assert.throws(() => normalizeMetadataFilter({ section: 5 }), /section is a string field, and a number can never equal it/);
+    assert.throws(() => normalizeMetadataFilter({ ocr: "true" }), /ocr is a boolean field, and a string can never equal it/);
+    assert.throws(() => normalizeMetadataFilter({ pageNumber: { in: [3, "4"] } }), /pageNumber is a number field, and a string can never equal it/);
+    // The matching types pass: numbers for the numeric fields, strings for the text ones, true/false for ocr.
+    assert.doesNotThrow(() => normalizeMetadataFilter({ pageNumber: 5 }));
+    assert.doesNotThrow(() => normalizeMetadataFilter({ sheet: { in: ["Offices", "Stores"] } }));
+    assert.doesNotThrow(() => normalizeMetadataFilter({ ocr: false }));
+    // A record field of the same type mismatch is nobody to judge: its type is not known at validation time.
+    assert.doesNotThrow(() => normalizeMetadataFilter({ year: "2022" }));
+  });
+
+  it("does not read Object.prototype names as intrinsic fields", () => {
+    // "constructor" is no field path either (jsonMapping refuses it), so it is an error — but the right error,
+    // not a pass-through of an inherited property.
+    assert.throws(() => normalizeMetadataFilter({ constructor: "x" } as Record<string, unknown>), /field paths/);
+  });
 });
 
 describe("matchesMetadataFilter: the reference semantics every adapter reproduces", () => {

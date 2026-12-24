@@ -540,7 +540,7 @@ Notes:
 - `sources[].sourcePath` of a collection that reads a server folder is relative to the server folders root (for example `hr/policies/leave.pdf`) and never an absolute path of the server; for uploaded documents it is the path under `data/collections/<id>`.
 - `retrieve.embeddingProvider` / `retrieve.embeddingModel` are the effective embedding used for the retrieval request: always the pair the collection's active index was built with, never a default of the server.
 - **Only some documents?** Send `files`: see [Retrieve within given documents](#retrieve-within-given-documents). The response then echoes the names it searched.
-- **Only some records' metadata?** Send `metadata`: see [Retrieve by metadata](#retrieve-by-metadata).
+- **Only some of what the index stores?** Send `metadata` — by the records' fields, the place in the file, the file's kind or OCR: see [Retrieve by metadata](#retrieve-by-metadata).
 
 ### `POST /v1/rag/collections/:collectionId/query`
 
@@ -594,7 +594,7 @@ Notes:
 - **Neighbouring passages.** When the collection has them on, see [Neighbouring passages](#neighbouring-passages): the response carries `context` (what the chat model got: each passage found with the passages around it) and `neighbours`.
 - `query.chatModel` / `query.chatServiceId` are the chat LLM that generated the answer.
 - **Only some documents?** Send `files`: see [Retrieve within given documents](#retrieve-within-given-documents). The response then echoes the names the answer was grounded in.
-- **Only some records' metadata?** Send `metadata`: see [Retrieve by metadata](#retrieve-by-metadata).
+- **Only some of what the index stores?** Send `metadata` — by the records' fields, the place in the file, the file's kind or OCR: see [Retrieve by metadata](#retrieve-by-metadata).
 - The answer is grounded only in the retrieved context. Its character (tone, length, format, language; by default the language of the question) follows the collection's **system prompt**, set by admins (collection default, else the tenant's default, else the built-in prompt). This API neither shows nor changes it, and there is no per-request prompt. A custom prompt that drops the no-answer signal makes a "no answer" undetectable: the model then answers in its own words instead of the `422` below. See [The system prompt of answers](./admin_api_endpoints.md#the-system-prompt-of-answers).
 - The backend may return `422` even when the request is syntactically valid, because the model could not produce a grounded answer.
 
@@ -709,10 +709,14 @@ documents from a search of the whole collection.
 ### Retrieve by metadata
 
 `POST /v1/rag/collections/:collectionId/retrieve` and `.../query` both take an optional `metadata` object: the
-search reads only the chunks whose metadata satisfies it. This is for collections that hold **JSON or JSON Lines
-files** — their records' primitive fields are copied into the chunks' metadata (the collection's JSON mapping says
-which ones); files of every other format carry no metadata a filter could name. Without `metadata` the whole
-collection is searched, as before. It combines freely with `files`: both apply, AND-ed.
+search reads only the chunks whose metadata satisfies it. Two kinds of fields can be named:
+
+- the **intrinsic fields** — what every chunk already carries about its place in its file, its file's kind and its
+  OCR provenance, on every collection whatever its files are (the table below);
+- the **record fields** of **JSON or JSON Lines files** — their records' primitive fields are copied into the
+  chunks' metadata (the collection's JSON mapping says which ones).
+
+Without `metadata` the whole collection is searched, as before. It combines freely with `files`: both apply, AND-ed.
 
 ```json
 {
@@ -726,9 +730,58 @@ collection is searched, as before. It combines freely with `files`: both apply, 
 }
 ```
 
-- **A key is a field path of the records** — `author`, `year`, a nested field `author.name` — exactly as the JSON
-  mapping names them; the hashed keys the chunks store them under are the server's translation, never yours. A key
-  that no record carries is not an error: it matches nothing, so the search answers empty. **One database differs:**
+```json
+{
+  "question": "What does the manual say about calibration?",
+  "k": 5,
+  "metadata": {
+    "sourceType": "pdf",
+    "pageNumber": { "gte": 10, "lte": 20 }
+  }
+}
+```
+
+#### The intrinsic fields
+
+Every collection can be filtered by these, with no re-index — the fields are already stored with every chunk. A
+field the collection's files do not produce simply matches nothing: `pageNumber` in a collection of plain text
+files, say. The type is fixed, and a condition that cannot ever hold is refused (`400 INVALID_METADATA_FILTER`)
+rather than answered wrongly or emptily: a range on a text field (the databases do not compare one alike) and a
+scalar of the wrong type (`"pageNumber": "5"` — a number is never the text of one).
+
+| field | type | carried by | notes |
+|---|---|---|---|
+| `pageNumber` | number | PDF | the chunk's first page, 1-based |
+| `pageEnd` | number | PDF | only on a chunk that spans a page break |
+| `slideNumber` | number | PPTX | 1-based, in presentation order |
+| `section` | string | Markdown, DOCX, PPTX, HTML, EPUB | the heading path, outermost first, joined with ` > ` — equality is of the whole path, there is no "contains" |
+| `sheet` | string | XLSX | the sheet's name |
+| `rowStart`, `rowEnd` | number | CSV, XLSX | the first and last data row of the chunk, 1 = the row after the header |
+| `recordId` | string | JSON, JSON Lines | the record's id, or its position when it has none |
+| `sourceType` | string | every chunk | `text`, `markdown`, `pdf`, `image`, `doc`, `docx`, `pptx`, `html`, `epub`, `csv`, `xlsx`, `json`, `jsonl` |
+| `ocr` | boolean | chunks read by OCR | only ever stored as `true` — see below |
+| `ocrConfidence` | number (0-100) | chunks read by OCR | the lowest confidence of the OCR'd pages the chunk touches |
+
+Two honest limits of the OCR fields. `ocr` and `ocrConfidence` exist **only** on chunks that were read by OCR — a
+chunk of a text layer carries neither — and `ocr` is only ever `true`, so `"ocr": false` is accepted but matches
+nothing anywhere. "Only the passages that need no OCR" cannot be said yet: it is the "not"/"does not carry the
+field" operator the API does not have (see the roadmap). What can be said: `"ocrConfidence": { "gte": 80 }` reads
+only well-recognised scans, and `"ocr": true` only OCR'd passages. A collection with OCR switched off stores
+neither field at all, so the filter matches nothing there.
+
+A range on `pageNumber` is over each chunk's **first** page: `"only pages 10 to 20"` (`{"gte": 10, "lte": 20}`)
+admits a chunk starting on page 20 and running onto 21, and not one starting on 9 and ending on 11 — chunks are
+small, so the edge is a passage, not a chapter.
+
+**A name that is both** — a JSON record with a field called `pageNumber` or `sourceType`, say: the intrinsic field
+wins. The record's own field is still indexed under its hashed key, but no request can name it; rename it in the
+records if it should be filterable.
+
+
+- **A key is an intrinsic field's name or a field path of the records** — `pageNumber`, `sourceType`, or `author`,
+  `year`, a nested field `author.name` — exactly as the table above and the JSON mapping name them; the hashed keys
+  the record fields are stored under are the server's translation, never yours. A key that no chunk carries is not
+  an error: it matches nothing, so the search answers empty. **One database differs:**
   on **Weaviate** a key that *no chunk of the collection* carries makes the search fail rather than answer empty,
   because Weaviate resolves a filter's names against the collection's schema and a name no document ever wrote is
   not in it. A key some chunk carries, filtered to a value none holds, answers empty there as everywhere.
@@ -739,7 +792,8 @@ collection is searched, as before. It combines freely with `files`: both apply, 
   carry the field never matches, whatever the operator. There is no "not" operator: what it means on a chunk that
   lacks the field differs per database, so the API does not offer it.
 - **A numeric range is exact where the collection holds the field as numbers, and not on two databases where it
-  holds that field as text.** `{"year": {"gte": 2020}}` on a field some records hold as `"2020"`: **Weaviate** refuses
+  holds that field as text.** This is a record-field case: the intrinsic text fields refuse a range at validation,
+  so it cannot arise there. `{"year": {"gte": 2020}}` on a field some records hold as `"2020"`: **Weaviate** refuses
   the query, so the search fails, and **OpenSearch** compares the values as text, so it also admits the chunks whose
   text sorts above `"2020"` — extra passages rather than an error. Chroma, Qdrant, pgvector and the in-memory store
   compare the value's type and admit nothing. Both differences are known and held by an integration test that fails

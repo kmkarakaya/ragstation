@@ -3920,6 +3920,35 @@ describe("v1 admin and rag api endpoints", () => {
       assert.equal(answered.status, 200);
       assert.deepEqual(answerCalls.at(-1)?.metadataFilter, { [jsonMetadataKey("author")]: { op: "eq", value: "Smith" } });
 
+      // The intrinsic fields keep their own names: no hashing for what every chunk already carries, and they sit
+      // beside the hashed record keys in one filter.
+      retrieveCalls.length = 0;
+      const intrinsic = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
+        question: "q",
+        metadata: { pageNumber: { gte: 10, lte: 20 }, sourceType: { in: ["csv", "xlsx"] }, author: "Smith" },
+      });
+      assert.equal(intrinsic.status, 200);
+      assert.deepEqual(retrieveCalls.at(-1)?.metadataFilter, {
+        pageNumber: { op: "range", gte: 10, lte: 20 },
+        sourceType: { op: "in", values: ["csv", "xlsx"] },
+        [jsonMetadataKey("author")]: { op: "eq", value: "Smith" },
+      });
+
+      // The type-aware refusals of the intrinsic fields are 400 before the search, like every other refusal.
+      for (const [metadata, match] of [
+        [{ section: { gte: 3 } }, /a range compares numbers/],
+        [{ pageNumber: "5" }, /can never equal it/],
+        [{ ocr: { gte: 0 } }, /ocr is a boolean field/],
+      ] as Array<[Record<string, unknown>, RegExp]>) {
+        retrieveCalls.length = 0;
+        const refused = await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", metadata });
+        assert.equal(refused.status, 400, JSON.stringify(metadata));
+        const body = await refused.json() as any;
+        assert.equal(body.code, "INVALID_METADATA_FILTER");
+        assert.match(body.message, match);
+        assert.equal(retrieveCalls.length, 0, "refused before the search ran");
+      }
+
       // Combined with files: both reach the search.
       retrieveCalls.length = 0;
       const combined = await send("POST", `/v1/rag/collections/${id}/retrieve`, {
