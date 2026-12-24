@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import { after, before, describe, it } from "node:test";
+import { Document } from "@langchain/core/documents";
+import type { EmbeddingsInterface } from "@langchain/core/embeddings";
+import { config } from "../../src/config.js";
+import { jsonMetadataKey } from "../../src/ingestion/jsonMapping.js";
+import {
+  METADATA_FILTER_MAX_NUMBER_MAGNITUDE,
+  METADATA_FILTER_MAX_VALUE_LENGTH,
+  matchesMetadataFilter,
+  normalizeMetadataFilter,
+  type NormalizedMetadataFilter,
+} from "../../src/metadataFilter.js";
+import { createVectorStoreAdapter } from "../../src/vectorStores/index.js";
+import { createMemoryVectorStoreAdapter } from "../../src/vectorStores/memory.js";
+import type { VectorStoreAdapter } from "../../src/vectorStores/types.js";
+
+/**
+ * The metadata filter at the edges its validation lets through: values a database may store, answer or refuse
+ * differently, and keys no database's filter syntax would take. Every case asks the database and compares with
+ * `matchesMetadataFilter`, the reference semantics of the conformance suite; a database that answers differently
+ * is a difference in retrieval, not a cosmetic one.
+ *
+ * What the validation refuses is not asked of a database at all (`test/metadataFilter.test.ts`): a NUL or an empty
+ * string value and a number past `METADATA_FILTER_MAX_NUMBER_MAGNITUDE` were each found here first — pgvector
+ * failed the search on one, Weaviate failed it on another and answered a third with other chunks — and are now
+ * `400 INVALID_METADATA_FILTER` on every database rather than a different answer on each.
+ *
+ * The reference is computed over what the database **stored** (read back with the index reader), not over what the
+ * case asked to store: a database that changes a value on the way in (`src/vectorStores/storedMetadata.ts` strips
+ * NUL for PostgreSQL's jsonb) is reported as such, and its filter is then judged against its own stored value.
+ *
+ * Runs against the store the server is configured with (`RAG_VECTOR_STORE`, `RAG_*_URL`) and against the
+ * in-memory one, which is Chroma-compatible by design.
+ */
+
+/** One stored chunk: the metadata it is written with, and what the database gave back. */
+type Case = { id: string; written: Record<string, unknown>; stored?: Record<string, unknown> };
+
+/** One question asked of the database: a normalized filter and what it answered. */
+type Probe = {
+  name: string;
+  filter: NormalizedMetadataFilter;
+  answered?: string[];
+  error?: string;
+};
+
+const LONG = "L".repeat(METADATA_FILTER_MAX_VALUE_LENGTH);
+
+/**
+ * The stored keys of the field paths the probes name. A request's paths become stored keys in
+ * `normalizeMetadataFilter`, so the chunks carry the same keys: `v`, `n` and `b` stand for a record's string,
+ * number and boolean field.
+ */
+const KV = jsonMetadataKey("v");
+const KN = jsonMetadataKey("n");
+const KB = jsonMetadataKey("b");
+
+/** The chunks every case is asked about, in the order they are written. */
+const CASES: Case[] = [
+  // Strings at the edges: NUL, other control characters, empty, the longest allowed, non-ASCII.
+  { id: "str-nul", written: { [KV]: "x\u0000y" } },
+  { id: "str-control", written: { [KV]: "a\u0001b\u007fc" } },
+  { id: "str-empty", written: { [KV]: "" } },
+  { id: "str-long", written: { [KV]: LONG } },
+  { id: "str-unicode", written: { [KV]: "ğİş 日本語 — naïve" } },
+  { id: "str-plain", written: { [KV]: "plain" } },
+  // A chunk with none of the keys at all: no condition may ever admit it.
+  { id: "str-none", written: {} },
+  // Numbers: an ordinary year, the largest finite double, negative zero, a fraction, a negative integer.
+  { id: "num-year", written: { [KN]: 2022 } },
+  { id: "num-huge", written: { [KN]: 1e308 } },
+  { id: "num-negzero", written: { [KN]: -0 } },
+  { id: "num-fraction", written: { [KN]: 1.5 } },
+  { id: "num-negative", written: { [KN]: -7 } },
+  { id: "num-none", written: {} },
+  // Booleans.
+  { id: "bool-true", written: { [KB]: true } },
+  { id: "bool-false", written: { [KB]: false } },
+  // Keys of awkward field paths, stored under the keys `jsonMetadataKey` gives them (the same translation the
+  // server does for a request): dots, a quote, `$`, a space, non-ASCII letters.
+  { id: "key-dots", written: { [jsonMetadataKey("author.name")]: "yes" } },
+  { id: "key-quote", written: { [jsonMetadataKey('quote"key')]: "yes" } },
+  { id: "key-dollar", written: { [jsonMetadataKey("$dollar")]: "yes" } },
+  { id: "key-space", written: { [jsonMetadataKey("with space")]: "yes" } },
+  { id: "key-unicode", written: { [jsonMetadataKey("şehir")]: "yes" } },
+  { id: "key-none", written: {} },
+];
+
+/** The probes: one question per case, each normalized exactly as a request's `metadata` object is. */
+function probes(): Probe[] {
+  const ask = (name: string, metadata: object): Probe => ({ name, filter: normalizeMetadataFilter(metadata)! });
+  return [
+    ask("eq control characters", { v: "a\u0001b\u007fc" }),
+    ask("eq 512-character string", { v: LONG }),
+    ask("eq non-ASCII string", { v: "ğİş 日本語 — naïve" }),
+    ask("eq plain string", { v: "plain" }),
+    ask("in [plain, Smith]", { v: { in: ["plain", "Smith"] } }),
+    ask("eq a string no chunk holds", { v: "nobody" }),
+    ask("eq 2022", { n: 2022 }),
+    ask("eq -0", { n: -0 }),
+    ask("eq 0", { n: 0 }),
+    ask("eq 1.5", { n: 1.5 }),
+    ask("eq the largest number a filter may name", { n: METADATA_FILTER_MAX_NUMBER_MAGNITUDE }),
+    ask("range gte 0 lt 1 (negative zero)", { n: { gte: 0, lt: 1 } }),
+    ask("range gte 1.5 lt 2023 (fractional bounds)", { n: { gte: 1.5, lt: 2023 } }),
+    ask("range gt 0", { n: { gt: 0 } }),
+    ask("eq true", { b: true }),
+    ask("eq false", { b: false }),
+    ask("in [true, false]", { b: { in: [true, false] } }),
+    ask("in [1.5, 2022] (a float and an integer)", { n: { in: [1.5, 2022] } }),
+    ask("eq on author.name", { "author.name": "yes" }),
+    ask("eq on quote\"key", { 'quote"key': "yes" }),
+    ask("eq on $dollar", { $dollar: "yes" }),
+    ask("eq on with space", { "with space": "yes" }),
+    ask("eq on şehir", { şehir: "yes" }),
+    // A numeric range on a key the collection holds as text: the reference says no chunk matches. Two databases
+    // do not answer that; see TEXT_RANGE_DIVERGES.
+    ask("range on a text key", { v: { gte: 2020 } }),
+  ];
+}
+
+/**
+ * A numeric range on a key the database holds as text, and does not answer the way the reference does. The other
+ * three are exact: Chroma and the in-memory store compare the value's type, pgvector's clauses guard the numeric
+ * cast (`pgvectorSearchFilterClauses`), Qdrant's `range` on a keyword field matches nothing.
+ *
+ * Weaviate and OpenSearch are **not** fixed here, and the difference is pinned so a change to it is noticed:
+ *
+ * - **Weaviate** refuses the query — `build inverted filter allow list: expected value to be string, got 'int'` —
+ *   which fails the whole search. Making it match nothing needs a "no chunk matches" filter, and weaviate-client
+ *   has none; the alternative (reading the property's data type before every filtered search) is a design change.
+ * - **OpenSearch** compares the `keyword` field lexicographically, so `{"gte": 2020}` admits the chunks whose text
+ *   sorts above `"2020"` — wrong passages, not an error. Making it exact needs the field's mapped type, which the
+ *   adapter caches once per collection and which only exists after the first document carried the key.
+ *
+ * Both are the same class as the pgvector fix of `59af3c2` (a text value must never satisfy a numeric range); they
+ * are listed for the maintainer in the task report rather than fixed by guesswork here.
+ */
+const TEXT_RANGE_DIVERGES: Record<string, "error" | "wrong answers"> = {
+  weaviate: "error",
+  opensearch: "wrong answers",
+};
+
+const dummyEmbeddings = {
+  embedDocuments: async (texts: string[]) => texts.map(() => [1, 0, 0]),
+  embedQuery: async () => [1, 0, 0],
+} as unknown as EmbeddingsInterface;
+
+const results: Array<{ store: string; cases: Case[]; probes: Array<Probe & { expected: string[]; same: boolean }> }> = [];
+
+async function runStore(store: string, makeAdapter: () => VectorStoreAdapter): Promise<void> {
+  const adapter = makeAdapter();
+  const name = `rag_default_edges_${store}_${randomBytes(4).toString("hex")}`;
+  await adapter.createCollection({ name, distanceMetric: "cosine" });
+  const vectors = adapter.vectorStore(name, dummyEmbeddings);
+  try {
+    await vectors.addVectors(
+      CASES.map(() => [1, 0, 0]),
+      CASES.map((entry, index) => new Document({
+        id: entry.id,
+        pageContent: `chunk ${entry.id}`,
+        metadata: { sourcePath: "/data/a.txt", documentId: `doc-${entry.id}`, chunkIndex: index, ...entry.written },
+      })),
+      { ids: CASES.map((entry) => entry.id) },
+    );
+    // What the database stored, read back: the reference the answers are judged against.
+    const listed = adapter.openIndexReader(name).listChunks();
+    const byId = new Map((await listed).map((chunk) => [chunk.id, chunk.metadata]));
+    for (const entry of CASES) entry.stored = byId.get(entry.id) ?? {};
+
+    const answered: Array<Probe & { expected: string[]; same: boolean }> = [];
+    for (const probe of probes()) {
+      let result: Probe;
+      try {
+        const filter = await adapter.searchFilter({ collectionName: name, metadata: probe.filter });
+        const found = await vectors.similaritySearchVectorWithScore([1, 0, 0], 100, filter);
+        result = { ...probe, answered: found.map(([document]) => document.id ?? "").sort() };
+      } catch (error) {
+        result = { ...probe, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
+      }
+      const expected = CASES.filter((entry) => matchesMetadataFilter(entry.stored ?? {}, probe.filter)).map((entry) => entry.id).sort();
+      answered.push({ ...result, expected, same: result.answered !== undefined && JSON.stringify(result.answered) === JSON.stringify(expected) });
+    }
+    results.push({ store, cases: CASES.map((entry) => ({ ...entry })), probes: answered });
+  } finally {
+    await adapter.deleteCollection({ name });
+    await adapter.close?.();
+  }
+}
+
+describe("metadata filter at the edges its validation allows", () => {
+  before(async () => {
+    await runStore("memory", () => createMemoryVectorStoreAdapter());
+    await runStore(config.vectorStore, () => createVectorStoreAdapter(config));
+  });
+
+  after(() => {
+    const out = process.env.EDGE_PROBE_OUT?.trim();
+    if (out) fs.writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`);
+  });
+
+  const differences = (run: { store: string; probes: Array<Probe & { expected: string[]; same: boolean }> }): string[] =>
+    run.probes
+      .filter((probe) => !probe.same && !pinned(run.store, probe))
+      .map((probe) => `${probe.name}: reference ${JSON.stringify(probe.expected)}, database answered ${probe.error ? `ERROR ${probe.error}` : JSON.stringify(probe.answered)}`);
+
+  it("the in-memory store answers every edge exactly as the reference does", () => {
+    assert.deepEqual(differences(results.find((entry) => entry.store === "memory")!), []);
+  });
+
+  it("the configured database answers every edge exactly as the reference does", () => {
+    assert.deepEqual(differences(results.find((entry) => entry.store === config.vectorStore)!), []);
+  });
+
+  it("the two databases that do not answer a range on a text key still do not, and say how", () => {
+    for (const [store, kind] of Object.entries(TEXT_RANGE_DIVERGES)) {
+      const run = results.find((entry) => entry.store === store);
+      if (!run) continue; // the run of another database on this machine
+      const probe = run.probes.find((entry) => entry.name === "range on a text key")!;
+      assert.equal(probe.same, false, `${store} now answers the reference; remove it from TEXT_RANGE_DIVERGES`);
+      assert.equal(kind === "error" ? probe.error !== undefined : probe.error === undefined, true, `${store}: ${JSON.stringify(probe)}`);
+    }
+  });
+});
+
+/** True when this probe's difference is the one `TEXT_RANGE_DIVERGES` says the database has and this task leaves. */
+function pinned(store: string, probe: { name: string }): boolean {
+  return probe.name === "range on a text key" && store in TEXT_RANGE_DIVERGES;
+}
