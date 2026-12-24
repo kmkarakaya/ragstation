@@ -4511,12 +4511,18 @@ components:
         Values are strings, numbers or booleans, compared as what they are: a number does not match its text. A
         chunk that does not carry the field never matches its condition, and a condition that no chunk satisfies
         answers an empty search, not an error — filtering by a field the records do not have is a valid search.
+        The one exception is Weaviate, where a field no chunk of the collection carries fails the search: the
+        database resolves a filter's names against its own schema, and a name no object ever wrote is not there.
         At most 8 keys, at most 32 values in one `in` list, string values of 1 to 512 characters and no NUL in
         one, and a number of no greater magnitude than 9007199254740991; anything else is 400
         INVALID_METADATA_FILTER, whose message names the key and the reason. The bounds are not arbitrary: each of
         them is a value one supported database answers differently for — it fails the search, or answers with other
-        chunks — so all five give one answer to the values that are left. The conditions narrow the
-        candidates inside the vector database before the top-k — exactly like `files` — so `k`, the distance
+        chunks — so those values are refused on all five. Everything else was asked of live Chroma, pgvector,
+        Qdrant, Weaviate and OpenSearch and compared with the reference matcher, and two cases are still answered
+        differently there and are pinned rather than changed: a numeric range over a field the collection holds as
+        text (Weaviate fails the query; OpenSearch compares the values as text and can admit chunks it should not),
+        and the missing field above on Weaviate. The conditions narrow the candidates inside the vector database
+        before the top-k — exactly like `files` — so `k`, the distance
         threshold, the reranker and hybrid search behave as they do over the whole collection; the keyword half of
         a hybrid search checks them when its hits are loaded (the keyword index stores no metadata), so a narrow
         filter can fuse fewer keyword hits than the limit, never wrong ones. A collection indexed before this
