@@ -4511,8 +4511,11 @@ components:
         Values are strings, numbers or booleans, compared as what they are: a number does not match its text. A
         chunk that does not carry the field never matches its condition, and a condition that no chunk satisfies
         answers an empty search, not an error — filtering by a field the records do not have is a valid search.
-        At most 8 keys, at most 32 values in one `in` list, string values at most 512 characters; anything else is
-        400 INVALID_METADATA_FILTER, whose message names the key and the reason. The conditions narrow the
+        At most 8 keys, at most 32 values in one `in` list, string values of 1 to 512 characters and no NUL in
+        one, and a number of no greater magnitude than 9007199254740991; anything else is 400
+        INVALID_METADATA_FILTER, whose message names the key and the reason. The bounds are not arbitrary: each of
+        them is a value one supported database answers differently for — it fails the search, or answers with other
+        chunks — so all five give one answer to the values that are left. The conditions narrow the
         candidates inside the vector database before the top-k — exactly like `files` — so `k`, the distance
         threshold, the reranker and hybrid search behave as they do over the whole collection; the keyword half of
         a hybrid search checks them when its hits are loaded (the keyword index stores no metadata), so a narrow

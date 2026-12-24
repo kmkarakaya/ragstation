@@ -736,8 +736,13 @@ collection is searched, as before. It combines freely with `files`: both apply, 
   carry the field never matches, whatever the operator. There is no "not" operator: what it means on a chunk that
   lacks the field differs per database, so the API does not offer it.
 - **The keys are AND-ed** — every condition must hold. At most 8 keys, at most 32 values in one `in` list, string
-  values at most 512 characters; anything beyond, or a malformed condition, is `400 INVALID_METADATA_FILTER` whose
-  message names the key and the reason.
+  values of 1 to 512 characters and none holding a NUL, and numbers of no greater magnitude than
+  9007199254740991 (`Number.MAX_SAFE_INTEGER`); anything beyond, or a malformed condition, is
+  `400 INVALID_METADATA_FILTER` whose message names the key and the reason. The bounds are not round numbers picked
+  for tidiness: each one is a value the supported databases do not all answer the same way for — one of them fails
+  the search on PostgreSQL, another on Weaviate, and a third is answered by Weaviate with *other* chunks — so the
+  API refuses them and the databases give one answer to everything left. A refused value is refused wherever it can
+  sit: as the shorthand, in an `in` list and as a range bound alike.
 - **`k`, the distance threshold, the reranker and hybrid search behave as they do over the whole collection.** The
   conditions narrow the candidates inside the vector database before the closest passages are taken — exactly like
   `files` — so the result is the best `k` of the chunks that satisfy them, not the best `k` of the collection
