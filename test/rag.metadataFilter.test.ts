@@ -149,6 +149,82 @@ describe("a retrieval filtered by metadata", () => {
     index.close();
   });
 
+  it("carries the conditions into every batch of a file-limited search that runs on the paths the index stores", async () => {
+    // A search within given documents runs in batches of maxSearchFiles once the stored paths of those documents are
+    // added (#121). Every batch is one database call with its own filter, so a batch that lost the conditions would
+    // answer chunks no condition admits — and the closest of them would be kept.
+    const roots = ["/app/data/collections/c1", "/home/dev/radar-rag/data/collections/c1"];
+    const store = createMemoryVectorStoreAdapter();
+    const collectionName = "rag_default_meta_batch";
+    await store.createCollection({ name: collectionName, distanceMetric: "cosine" });
+    const embeddings = { embedDocuments: async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]), embedQuery: async () => [0.1, 0.2, 0.3] };
+    // The documents' own paths are under a third root the index knows nothing of, so the first search comes back
+    // empty and the second one runs on the four stored paths — two batches at the limit of two.
+    const documents = [
+      { name: "a.jsonl", sourcePath: "/srv/rag/data/collections/c1/a.jsonl" },
+      { name: "b.jsonl", sourcePath: "/srv/rag/data/collections/c1/b.jsonl" },
+    ];
+    const chunks = documents.flatMap((document, index) => roots.map((root, rootIndex) => new Document({
+      id: `chunk-${index}:${rootIndex}`,
+      pageContent: `the record of ${document.name} under ${root}`,
+      metadata: {
+        documentId: `doc-${index}`,
+        chunkIndex: index * roots.length + rootIndex,
+        sourcePath: `${root}/${document.name}`,
+        // Only the first document's chunks are by Smith, under both roots.
+        [authorKey]: index === 0 ? "Smith" : "Jones",
+      },
+    })));
+    await store.vectorStore(collectionName, embeddings as never).addVectors(
+      chunks.map(() => [0.1, 0.2, 0.3]),
+      chunks,
+      { ids: chunks.map((chunk) => chunk.id!) },
+    );
+
+    const filterInputs: Array<{ paths: string[]; metadata: unknown }> = [];
+    const vectorStoreAdapter = {
+      ...store,
+      searchFilter: async (input: { collectionName: string; sourcePaths?: readonly string[]; metadata?: unknown }) => {
+        filterInputs.push({ paths: [...(input.sourcePaths ?? [])], metadata: input.metadata });
+        return store.searchFilter(input as never);
+      },
+    } as unknown as Parameters<typeof retrieveSources>[1]["vectorStoreAdapter"];
+
+    const result = await retrieveSources("the records", {
+      collectionName,
+      ...EMBEDDING,
+      runtimeConfig: { ...config, maxSearchFiles: 2, retrievalDistanceThreshold: 2 },
+      vectorStoreAdapter,
+      k: 10,
+      metadataFilter: { [authorKey]: { op: "eq", value: "Smith" } },
+      sourceFiles: {
+        files: documents.map((document) => document.name),
+        folder: "/srv/rag/data/collections/c1",
+        listed: documents.map((document) => document.name),
+        documents,
+      },
+    });
+
+    // The first call is the search on the documents' own paths (which the index knows nothing of); the ones after it
+    // are the batches of the second search, on the four stored paths.
+    assert.equal(filterInputs.length, 4, `the search ran as one search plus two batches of two, in ${filterInputs.length} filter calls`);
+    assert.deepEqual(filterInputs[0]!.paths, documents.map((document) => document.sourcePath));
+    const batches = filterInputs.slice(1);
+    for (const batch of batches) {
+      assert.ok(batch.paths.length > 0 && batch.paths.length <= 2, `one batch carried ${batch.paths.length} paths`);
+      assert.deepEqual(batch.metadata, { [authorKey]: { op: "eq", value: "Smith" } }, "every batch carried the conditions");
+    }
+    assert.deepEqual(
+      [...batches.flatMap((batch) => batch.paths)].sort(),
+      [...documents.map((document) => document.sourcePath), ...chunks.map((chunk) => String(chunk.metadata.sourcePath))].sort(),
+      "the second search ran on the documents' own paths and on every stored path, each once",
+    );
+    // The first document came back under both roots and the second's chunks nowhere: no batch answered a Jones chunk.
+    assert.deepEqual([...new Set(result.sources.map((source) => source.documentId))].sort(), ["doc-0"]);
+    assert.equal(result.sources.length, 2, "both roots' chunks of the matching document");
+    await store.deleteCollection({ name: collectionName });
+  });
+
   it("answers the re-index error of a collection whose index predates metadata filtering", async () => {
     // The adapter's typed error becomes the retrieval's honest answer: never an unfiltered search by silence.
     const vectorStoreAdapter = fakeVectorStoreAdapter({ count: 2, search: [] });
