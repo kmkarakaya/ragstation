@@ -199,15 +199,18 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       const searched = parsed.data.files
         ? await resolveSearchFiles({ runtimeConfig, collection, files: parsed.data.files })
         : undefined;
+      // The metadata conditions the chunks must satisfy, validated and translated to the stored keys. Like the file
+      // names above, before the stream opens: a malformed condition is a 400 in both modes, not an error event of a
+      // stream that already started.
+      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       // What the search learns goes into this request's one audit row (written by the request log, also on failure).
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       // Which documents were searched, so an operator can tell a filtered search from a whole-collection one.
       if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
-      // The metadata conditions the chunks must satisfy, validated and translated to the stored keys; the audit
-      // row keeps the request's own field paths (already bounded: few keys, short values), not the hashed keys.
-      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
+      // The audit row keeps the request's own field paths (already bounded: few keys, short values), not the hashed
+      // keys the search runs on.
       if (metadataFilter && parsed.data.metadata) audit.metadataFilter = parsed.data.metadata;
       res.locals.auditDetails = audit;
       // resolveCollection already checked that the active physical collection is readable in the vector store.
@@ -294,11 +297,13 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       const searched = parsed.data.files
         ? await resolveSearchFiles({ runtimeConfig, collection, files: parsed.data.files })
         : undefined;
+      // As /retrieve: the conditions are validated before the stream opens, so a malformed one is a 400 in both
+      // modes.
+      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
       if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
-      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
       if (metadataFilter && parsed.data.metadata) audit.metadataFilter = parsed.data.metadata;
       res.locals.auditDetails = audit;
       const result = await answer(parsed.data.question, {

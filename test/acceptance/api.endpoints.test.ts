@@ -3867,9 +3867,15 @@ describe("v1 admin and rag api endpoints", () => {
   });
 
   it("search by metadata: the conditions reach the search as stored keys, the refusals are 400, and the audit records them", async () => {
-    const send = (method: string, route: string, body: unknown) => request(route, {
+    const send = (method: string, route: string, body: unknown, options?: { accept?: string }) => request(route, {
       method,
-      headers: { "content-type": "application/json", "x-tenant-id": "default", "x-user-id": "local-dev", "x-request-id": "metadata-search" },
+      headers: {
+        "content-type": "application/json",
+        "x-tenant-id": "default",
+        "x-user-id": "local-dev",
+        "x-request-id": "metadata-search",
+        ...(options?.accept ? { accept: options.accept } : {}),
+      },
       body: JSON.stringify(body),
     });
     const created = await (await send("POST", "/v1/admin/collections", { displayName: "Metadata Search Collection", embeddingProvider: "builtin" })).json() as any;
@@ -3952,6 +3958,18 @@ describe("v1 admin and rag api endpoints", () => {
         }
         assert.equal(retrieveCalls.length, 0, "refused before the search ran");
       }
+
+      // A stream client gets the same 400: the conditions are checked before the stream opens, exactly as the file
+      // names are, and not as an error event of a stream that already started.
+      for (const route of [`/v1/rag/collections/${id}/retrieve`, `/v1/rag/collections/${id}/query`]) {
+        const streamed = await send("POST", route, { question: "q", metadata: { author: { ne: "Smith" } } }, { accept: "text/event-stream" });
+        assert.equal(streamed.status, 400, route);
+        assert.equal((await streamed.json() as any).code, "INVALID_METADATA_FILTER");
+      }
+      // And a well-formed condition still streams.
+      const okStream = await send("POST", `/v1/rag/collections/${id}/retrieve`, { question: "q", metadata: { author: "Smith" } }, { accept: "text/event-stream" });
+      assert.equal(okStream.status, 200);
+      assert.match(okStream.headers.get("content-type") ?? "", /text\/event-stream/);
     } finally {
       resolveReadableCollectionOverride = undefined;
     }
