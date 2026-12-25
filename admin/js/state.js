@@ -332,6 +332,11 @@ export const elements = {
 
     pgModeBtns: document.querySelectorAll(".mode-btn"),
     pgQuestion: document.getElementById("pgQuestion"),
+    pgFilesSection: document.getElementById("pgFilesSection"),
+    pgFilesIntro: document.getElementById("pgFilesIntro"),
+    pgFilesClear: document.getElementById("pgFilesClear"),
+    pgFilesList: document.getElementById("pgFilesList"),
+    pgFilesNote: document.getElementById("pgFilesNote"),
     pgK: document.getElementById("pgK"),
     pgResult: document.getElementById("pgResult"),
     btnPgRun: document.getElementById("btnPgRun"),

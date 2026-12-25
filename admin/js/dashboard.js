@@ -17,6 +17,7 @@ import { loadHealth } from "./views/health.js";
 import { resetReadinessAndPlayground, updateReadinessTab } from "./views/inspector.js";
 import { isTerminalJobStatus, loadJobs, openJobDetail, renderJobs } from "./views/jobs.js";
 import { setPlaygroundMode } from "./views/playground.js";
+import { resetPlaygroundFiles } from "./views/playgroundFiles.js";
 import { SERVICE_VIEWS, closeServiceForm, emptyEmbeddingServicesState, emptyServiceViewState, loadServices, openServiceForm, serviceEl } from "./views/services.js";
 import { closeLocalModelForm, emptyLocalModelsState, hasDownloadingLocalModel, loadLocalModels, openLocalModelForm } from "./views/localModels.js";
 import { emptyUsersState, loadUsers } from "./views/users.js";
@@ -152,6 +153,7 @@ export function resetDashboardState() {
     clearNode(elements.jobsTableBody);
     clearNode(elements.auditLogTableBody);
     clearNode(elements.healthGrid);
+    resetPlaygroundFiles();
     clearNode(elements.readinessStatusGrid);
     clearNode(elements.blockerList);
     clearNode(elements.warningList);

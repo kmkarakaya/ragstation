@@ -1,9 +1,11 @@
 import { apiStreamRequest, collectionQueryUrl, collectionRetrieveUrl, normalizeError } from "../api.js";
 import { SLOW_SERVER_TEXT, appendChildren, appendJsonDetails, clearNode, createEl, createMetaItem, formatMetric, renderErrorBox, setButtonLoading, showToast, startSlowNotice } from "../dom.js";
+import { describeSearchedFiles, playgroundSearchBody } from "../playgroundFilesModel.js";
 import { elements, state } from "../state.js";
 import { chatServiceName } from "./chatSettings.js";
 import { providerName } from "./editor.js";
 import { getCapabilityState, updatePlaygroundCapabilityState } from "./inspector.js";
+import { chosenPlaygroundFiles } from "./playgroundFiles.js";
 
 export function setPlaygroundMode(mode) {
     state.playgroundMode = mode;
@@ -155,6 +157,12 @@ export function describeNeighbours(neighbours) {
     return "not added: the neighbouring chunks could not be loaded";
 }
 
+/** The documents the search read, when the answer echoes `files`; nothing when the whole collection was searched. */
+function appendSearchedFiles(meta, data) {
+    const searched = describeSearchedFiles(data?.files);
+    if (searched) meta.appendChild(createMetaItem("Documents searched", searched, "sm:col-span-2"));
+}
+
 function appendTimings(meta, data) {
     const keyword = describeKeyword(data?.keyword);
     if (keyword) meta.appendChild(createMetaItem("Keyword search", keyword, "sm:col-span-2"));
@@ -294,6 +302,7 @@ export function renderRetrieveResult(data) {
     meta.appendChild(createMetaItem("Embedding", `${providerName(data?.embeddingProvider)}, ${data?.embeddingModel || "-"}`));
     meta.appendChild(createMetaItem("Collection", data?.collectionDisplayName || data?.collectionId || state.selectedCollection?.displayName));
     meta.appendChild(createMetaItem("Active version", data?.activeVersion));
+    appendSearchedFiles(meta, data);
     appendTimings(meta, data);
     container.appendChild(meta);
     renderSourceList(container, data?.sources);
@@ -319,6 +328,7 @@ export function renderQueryResult(data) {
     meta.appendChild(createMetaItem("Collection", data?.collectionDisplayName || data?.collectionId || state.selectedCollection?.displayName));
     meta.appendChild(createMetaItem("Active version", data?.activeVersion));
     meta.appendChild(createMetaItem("Sources", data?.sources?.length ?? 0));
+    appendSearchedFiles(meta, data);
     appendTimings(meta, data);
     container.appendChild(meta);
     renderSourceList(container, data?.sources);
@@ -377,9 +387,12 @@ export async function runPlayground() {
         if (!stageSeen) processing.textContent = `Processing... ${SLOW_SERVER_TEXT}`;
     });
 
+    // The document choice belongs to both modes: `files` narrows the search before the answer is written. An empty
+    // choice leaves the field out, so the request searches the whole collection exactly as before.
+    const chosenFiles = chosenPlaygroundFiles();
     try {
         if (state.playgroundMode === "retrieve") {
-            const body = retrieveK ? { question, k: retrieveK } : { question };
+            const body = playgroundSearchBody({ question, k: retrieveK }, chosenFiles);
             const data = await apiStreamRequest(collectionRetrieveUrl(state.selectedCollection), {
                 method: "POST",
                 body: JSON.stringify(body),
@@ -387,9 +400,10 @@ export async function runPlayground() {
             });
             renderRetrieveResult(data);
         } else {
+            const body = playgroundSearchBody({ question }, chosenFiles);
             const data = await apiStreamRequest(collectionQueryUrl(state.selectedCollection), {
                 method: "POST",
-                body: JSON.stringify({ question }),
+                body: JSON.stringify(body),
                 onStage,
             });
             renderQueryResult(data);
