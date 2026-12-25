@@ -1,15 +1,14 @@
 import { adminCollectionFilesUrl, apiRequest, normalizeError } from "../api.js";
 import { clearNode, createEl } from "../dom.js";
 import { mcpDocumentsPicker } from "../mcpProtocol.js";
-import { describeSearchedFiles, playgroundDocumentList, playgroundFilesLimit } from "../playgroundFilesModel.js";
+import { playgroundDocumentList, playgroundFilesLimit } from "../playgroundFilesModel.js";
 import { elements, state } from "../state.js";
 import { settingValues } from "./settings.js";
 
-// The same rows, check boxes, list and Clear button as the MCP test's picker (admin/js/views/mcpTest.js), so the
-// two ways of naming documents feel like one control. The pure rules are shared through mcpProtocol.js, not copied.
+// The rows and check boxes look like the MCP test's picker (admin/js/views/mcpTest.js), so the two ways of naming
+// documents feel like one control; the pure rules are shared through mcpProtocol.js (mcpDocumentsPicker).
 const ROW = "flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50";
 const CHECK = "h-4 w-4 shrink-0 accent-indigo-600 cursor-pointer disabled:cursor-not-allowed";
-const LIST = "mt-1 max-h-64 space-y-1 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-2";
 
 /**
  * The document choice of the Try it tab, held here and not in state: it belongs to one collection's inspector, is
@@ -18,7 +17,6 @@ const LIST = "mt-1 max-h-64 space-y-1 overflow-auto rounded-xl border border-sla
  * screen shows is what a run sends.
  */
 const files = {
-  collectionId: null,
   loading: false,
   error: "",
   names: [],
@@ -30,7 +28,6 @@ const files = {
 
 /** The collection closed or the session ended: no documents and no choice left for the next one. */
 export function resetPlaygroundFiles() {
-  files.collectionId = null;
   files.loading = false;
   files.error = "";
   files.names = [];
@@ -44,11 +41,6 @@ export function resetPlaygroundFiles() {
 /** The documents a run sends in `files`; empty means the whole collection and no `files` field at all. */
 export function chosenPlaygroundFiles() {
   return [...files.chosen];
-}
-
-/** What the result view says about the documents the answer echoed; "" when it named none. */
-export function searchedFilesText(data) {
-  return describeSearchedFiles(data?.files);
 }
 
 /** Wires Clear once, at boot (main.js); the rows themselves are redrawn with the picker's answer. */
@@ -71,7 +63,6 @@ export async function loadPlaygroundDocuments() {
     resetPlaygroundFiles();
     return;
   }
-  files.collectionId = collectionId;
   files.loading = true;
   files.error = "";
   renderPlaygroundDocuments();
