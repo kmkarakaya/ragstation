@@ -1803,6 +1803,58 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal((await send("POST", "/v1/admin/collections", { displayName: "Neighbour Bad", embeddingProvider: "builtin", neighbourWindow: 9 })).status, 400);
   });
 
+  it("MMR settings: create default off, PATCH round trip, range, immediate", async () => {
+    const send = (method: string, path: string, body: unknown) => request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const createResponse = await send("POST", "/v1/admin/collections", { displayName: "MMR Settings Collection", embeddingProvider: "builtin" });
+    const created = await createResponse.json() as any;
+    assert.equal(createResponse.status, 201);
+    const url = `/v1/admin/collections/${created.collection.id}`;
+
+    const fresh = (await (await request(url)).json() as any).collection;
+    // A create that names no mmr starts with it off (it is measured on the evaluation before it becomes a default).
+    assert.equal(fresh.mmr, false);
+    assert.equal(fresh.mmrLambda, null);
+
+    // Query time only: never a re-index.
+    const impact = await (await send("POST", `${url}/validate`, { mmr: true, mmrLambda: 0.3 })).json() as any;
+    assert.equal(impact.impact.reindexRequired, false);
+    assert.deepEqual(impact.impact.immediateFields, ["mmr", "mmrLambda"]);
+
+    const patched = await send("PATCH", url, { mmr: true, mmrLambda: 0.3 });
+    const patchedBody = await patched.json() as any;
+    assert.equal(patched.status, 200);
+    assert.equal(patchedBody.collection.mmr, true);
+    assert.equal(patchedBody.collection.mmrLambda, 0.3);
+
+    // Lambda null = the default (0.5); off keeps the lambda.
+    const lambdaNull = await (await send("PATCH", url, { mmrLambda: null })).json() as any;
+    assert.equal(lambdaNull.collection.mmrLambda, null);
+    const off = await (await send("PATCH", url, { mmr: false, mmrLambda: 0.8 })).json() as any;
+    assert.equal(off.collection.mmr, false);
+    assert.equal(off.collection.mmrLambda, 0.8);
+
+    for (const bad of [{ mmrLambda: -0.1 }, { mmrLambda: 1.1 }, { mmrLambda: "0.5" }, { mmr: "yes" }]) {
+      const response = await send("PATCH", url, bad);
+      assert.equal(response.status, 400);
+      assert.equal(((await response.json()) as any).code, "INVALID_REQUEST_BODY");
+    }
+
+    // Never in the public collection view.
+    const publicBody = await (await request(`/v1/rag/collections/${created.collection.id}`, { headers: { "x-tenant-id": "default", "x-user-id": "local-dev" } })).json() as any;
+    assert.equal(publicBody.collection.mmr, undefined);
+
+    // Create with explicit values.
+    const explicit = await (await send("POST", "/v1/admin/collections", { displayName: "MMR Explicit", embeddingProvider: "builtin", mmr: true, mmrLambda: 0.2 })).json() as any;
+    const explicitBody = (await (await request(`/v1/admin/collections/${explicit.collection.id}`)).json() as any).collection;
+    assert.equal(explicitBody.mmr, true);
+    assert.equal(explicitBody.mmrLambda, 0.2);
+    assert.equal((await send("POST", "/v1/admin/collections", { displayName: "MMR Bad", embeddingProvider: "builtin", mmrLambda: 2 })).status, 400);
+  });
+
   it("OCR settings: create normalization, PATCH reset, validation and reindex impact", async () => {
     const send = (method: string, path: string, body: unknown) => request(path, {
       method,

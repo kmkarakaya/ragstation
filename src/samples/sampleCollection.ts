@@ -81,6 +81,7 @@ export async function ensureSampleCollection(input: {
     // that comes before the rerank model is downloaded keeps the vector order until it is ready.
     hybridSearch: true,
     neighbourPassages: true,
+    mmr: true,
     ocr: true,
     ocrLanguages: [...SAMPLE_OCR_LANGUAGES],
     rerankModel: DEFAULT_BUILTIN_RERANK_MODEL,

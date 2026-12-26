@@ -109,6 +109,8 @@ type CollectionRow = {
   keyword_weight: number | null;
   neighbour_passages: number;
   neighbour_window: number | null;
+  mmr: number;
+  mmr_lambda: number | null;
   ocr: number | null;
   ocr_languages: string | null;
   json_mapping: string | null;
@@ -331,6 +333,8 @@ function initializeSchema(db: SqliteDatabase): void {
       keyword_weight REAL,
       neighbour_passages INTEGER NOT NULL DEFAULT 0,
       neighbour_window INTEGER,
+      mmr INTEGER NOT NULL DEFAULT 0,
+      mmr_lambda REAL,
       ocr INTEGER NOT NULL DEFAULT 0,
       ocr_languages TEXT,
       json_mapping TEXT,
@@ -602,6 +606,9 @@ function migrateSchema(db: SqliteDatabase): void {
   ensureColumn(db, "collections", "keyword_weight", "REAL");
   ensureColumn(db, "collections", "neighbour_passages", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "collections", "neighbour_window", "INTEGER");
+  // MMR diversity of the over-fetched candidates (query time only, never a re-index).
+  ensureColumn(db, "collections", "mmr", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "collections", "mmr_lambda", "REAL");
   // OCR of scanned PDF pages and image files at indexing time (off for collections that existed before it).
   ensureColumn(db, "collections", "ocr", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "collections", "ocr_languages", "TEXT");
@@ -1803,6 +1810,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         keyword_weight,
         neighbour_passages,
         neighbour_window,
+        mmr,
+        mmr_lambda,
         ocr,
         ocr_languages,
         json_mapping,
@@ -1833,6 +1842,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @keywordWeight,
         @neighbourPassages,
         @neighbourWindow,
+        @mmr,
+        @mmrLambda,
         @ocr,
         @ocrLanguages,
         @jsonMapping,
@@ -1864,6 +1875,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       keywordWeight: input.keywordWeight ?? null,
       neighbourPassages: input.neighbourPassages ? 1 : 0,
       neighbourWindow: input.neighbourWindow ?? null,
+      mmr: input.mmr ? 1 : 0,
+      mmrLambda: input.mmrLambda ?? null,
       ocr: input.ocr ? 1 : 0,
       ocrLanguages: JSON.stringify(normalizeOcrLanguages(input.ocrLanguages)),
       jsonMapping: JSON.stringify(normalizeJsonMapping(input.jsonMapping)),
@@ -1923,6 +1936,8 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     addNullablePatch("keywordWeight", "keyword_weight", patch.keywordWeight, updates, values);
     addPatch("neighbourPassages", "neighbour_passages", patch.neighbourPassages === undefined ? undefined : patch.neighbourPassages ? 1 : 0, updates, values);
     addNullablePatch("neighbourWindow", "neighbour_window", patch.neighbourWindow, updates, values);
+    addPatch("mmr", "mmr", patch.mmr === undefined ? undefined : patch.mmr ? 1 : 0, updates, values);
+    addNullablePatch("mmrLambda", "mmr_lambda", patch.mmrLambda, updates, values);
     addPatch("ocr", "ocr", patch.ocr === undefined ? undefined : patch.ocr ? 1 : 0, updates, values);
     addNullablePatch(
       "ocrLanguages",
@@ -3183,6 +3198,8 @@ function mapCollectionRow(row: CollectionRow, vectorStore: string, previousVecto
     keywordWeight: row.keyword_weight ?? null,
     neighbourPassages: row.neighbour_passages === 1,
     neighbourWindow: row.neighbour_window ?? null,
+    mmr: row.mmr === 1,
+    mmrLambda: row.mmr_lambda ?? null,
     ocr: row.ocr === 1,
     ocrLanguages: parseOcrLanguagesJson(row.ocr_languages),
     jsonMapping: parseJsonMappingJson(row.json_mapping),

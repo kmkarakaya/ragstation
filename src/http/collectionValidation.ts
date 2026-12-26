@@ -71,6 +71,8 @@ export type CollectionValidationDraft = {
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
   neighbourWindow?: number | null;
+  mmr?: boolean;
+  mmrLambda?: number | null;
   ocr?: boolean;
   ocrLanguages?: string[] | null;
   jsonMapping?: JsonMapping | null;
@@ -108,6 +110,8 @@ const IMMEDIATE_FIELDS = new Set([
   "keywordWeight",
   "neighbourPassages",
   "neighbourWindow",
+  "mmr",
+  "mmrLambda",
 ]);
 
 const REINDEX_FIELDS = new Set([
@@ -144,6 +148,8 @@ const VALIDATION_FIELD_ORDER = [
   "keywordWeight",
   "neighbourPassages",
   "neighbourWindow",
+  "mmr",
+  "mmrLambda",
   "embeddingProvider",
   "embeddingModel",
   "embeddingServiceId",
@@ -158,7 +164,7 @@ function buildImpact(draft: CollectionValidationDraft): CollectionValidationImpa
   const reindexFields = changedFields.filter((field) => REINDEX_FIELDS.has(field));
 
   if (draft.mode === "create") {
-    const createImmediate = ["displayName", "description", ...RERANK_FIELDS, "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow"];
+    const createImmediate = ["displayName", "description", ...RERANK_FIELDS, "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda"];
     const createImmediateFields = changedFields.filter((field) => createImmediate.includes(field));
     const createReindexFields = changedFields.filter((field) => !createImmediate.includes(field));
     return {
@@ -219,6 +225,8 @@ export function buildCreateCollectionInput(
     keywordWeight: input.keywordWeight,
     neighbourPassages: input.neighbourPassages ?? runtimeConfig.collectionDefaults.neighbourPassages,
     neighbourWindow: input.neighbourWindow,
+    mmr: input.mmr ?? false,
+    mmrLambda: input.mmrLambda,
     ocr: input.ocr ?? false,
     ocrLanguages: normalizeOcrLanguages(input.ocrLanguages),
     jsonMapping: normalizeJsonMapping(input.jsonMapping),
@@ -256,6 +264,8 @@ export function buildCreateValidationDraft(
     if (field === "keywordWeight") return input.keywordWeight != null;
     if (field === "neighbourPassages") return input.neighbourPassages === true;
     if (field === "neighbourWindow") return input.neighbourWindow != null;
+    if (field === "mmr") return input.mmr === true;
+    if (field === "mmrLambda") return input.mmrLambda != null;
     if (field === "ocr") return input.ocr === true;
     if (field === "ocrLanguages") return input.ocr === true;
     return true;
@@ -280,6 +290,8 @@ export function buildCreateValidationDraft(
     keywordWeight: input.keywordWeight ?? null,
     neighbourPassages: input.neighbourPassages ?? false,
     neighbourWindow: input.neighbourWindow ?? null,
+    mmr: input.mmr ?? false,
+    mmrLambda: input.mmrLambda ?? null,
     ocr: input.ocr ?? false,
     ocrLanguages: input.ocr === true ? normalizeOcrLanguages(input.ocrLanguages) : null,
     jsonMapping: normalizeJsonMapping(input.jsonMapping),
@@ -310,6 +322,8 @@ function buildChangedFields(collection: RagCollection, patch: UpdateCollectionPa
   if (patch.keywordWeight !== undefined && patch.keywordWeight !== collection.keywordWeight) changed.push("keywordWeight");
   if (patch.neighbourPassages !== undefined && patch.neighbourPassages !== collection.neighbourPassages) changed.push("neighbourPassages");
   if (patch.neighbourWindow !== undefined && patch.neighbourWindow !== collection.neighbourWindow) changed.push("neighbourWindow");
+  if (patch.mmr !== undefined && patch.mmr !== collection.mmr) changed.push("mmr");
+  if (patch.mmrLambda !== undefined && (patch.mmrLambda ?? null) !== (collection.mmrLambda ?? null)) changed.push("mmrLambda");
   if (patch.ocr !== undefined && patch.ocr !== collection.ocr) changed.push("ocr");
   if (patch.ocrLanguages !== undefined) {
     const nextLanguages = normalizeOcrLanguages(patch.ocrLanguages);
@@ -375,6 +389,8 @@ export function buildUpdateValidationDraft(
     keywordWeight: patch.keywordWeight !== undefined ? patch.keywordWeight : collection.keywordWeight,
     neighbourPassages: patch.neighbourPassages ?? collection.neighbourPassages,
     neighbourWindow: patch.neighbourWindow !== undefined ? patch.neighbourWindow : collection.neighbourWindow,
+    mmr: patch.mmr ?? collection.mmr,
+    mmrLambda: patch.mmrLambda !== undefined ? patch.mmrLambda : collection.mmrLambda,
     ocr: patch.ocr ?? collection.ocr,
     ocrLanguages: (patch.ocr ?? collection.ocr) === true
       ? normalizeOcrLanguages(patch.ocrLanguages !== undefined ? patch.ocrLanguages : collection.ocrLanguages)

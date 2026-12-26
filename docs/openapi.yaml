@@ -3293,6 +3293,18 @@ components:
               type: integer
             maxWindow:
               type: integer
+        mmr:
+          type: object
+          description: The limits of mmrLambda, for forms to show. See the collection fields mmr and mmrLambda.
+          required: [defaultLambda, minLambda, maxLambda]
+          properties:
+            defaultLambda:
+              type: number
+              description: Used when a collection's mmrLambda is null.
+            minLambda:
+              type: number
+            maxLambda:
+              type: number
         ocr:
           type: object
           description: >-
@@ -4641,6 +4653,8 @@ components:
         embeddingServiceId:
           type: string
           description: openai-compatible only; the embedding service used for the query embedding.
+        mmr:
+          $ref: "#/components/schemas/MmrInfo"
         rerank:
           $ref: "#/components/schemas/RerankInfo"
         keyword:
@@ -4670,6 +4684,32 @@ components:
         candidates:
           type: integer
           description: How many passages were (or would have been) scored.
+    MmrInfo:
+      type: object
+      description: >-
+        Only when the collection has MMR diversity on. When the re-picking could not run (the candidates' stored
+        vectors could not be read), the search did not fail: the passages keep the over-fetched order and applied
+        is false with a reason.
+      required: [applied, lambda, candidates, selected]
+      properties:
+        applied:
+          type: boolean
+        reason:
+          type: string
+          enum: [failed]
+          description: >-
+            Only when applied is false. failed: reading the vectors or the picking raised an error (logged).
+        lambda:
+          type: number
+          description: The relevance-against-diversity trade-off the picking used.
+        candidates:
+          type: integer
+          description: How many passages the over-fetched pool held.
+        selected:
+          type: integer
+          description: >-
+            How many of them MMR picked: retrievalK, or the reranker's candidate count when the collection has
+            one (then the picks are the pool the reranker scores).
     KeywordInfo:
       type: object
       description: >-
@@ -4787,6 +4827,10 @@ components:
             The keyword search of hybrid search: the keyword index, loading the passages only it found from the
             vector store, and merging the two rankings. Only when the collection has hybrid search, also when the keyword search
             did not apply.
+        mmrMs:
+          type: integer
+          description: >-
+            Reading the candidates' stored vectors and re-picking them. Only when the collection has MMR diversity on.
         rerankMs:
           type: integer
           description: Scoring the passages with the reranker. Only when the collection has a reranker.
@@ -5102,6 +5146,8 @@ components:
           type: string
         activeVersion:
           type: [string, "null"]
+        mmr:
+          $ref: "#/components/schemas/MmrInfo"
         rerank:
           $ref: "#/components/schemas/RerankInfo"
         keyword:
@@ -5239,6 +5285,19 @@ components:
           description: >-
             Chunks on each side of a passage found; null = 1 (the default). Out of range is 400 INVALID_REQUEST_BODY.
             Applies at once.
+        mmr:
+          type: boolean
+          description: >-
+            Maximal Marginal Relevance diversity of the passages: the over-fetched candidates are re-picked so the
+            first retrievalK passages are not near-copies of one passage. mmrLambda trades relevance against diversity.
+            Create: omitted = off. Applies at once, never needs a re-index.
+        mmrLambda:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: >-
+            Relevance against diversity in the re-picking: 1 = the vector order unchanged, 0 = only diversity counts;
+            null = the server default (mmr.defaultLambda). Applies at once.
         ocr:
           type: boolean
           description: >-
@@ -5371,6 +5430,19 @@ components:
           description: >-
             Chunks on each side of a passage found; null = 1 (the default). Out of range is 400 INVALID_REQUEST_BODY.
             Applies at once.
+        mmr:
+          type: boolean
+          description: >-
+            Maximal Marginal Relevance diversity of the passages: the over-fetched candidates are re-picked so the
+            first retrievalK passages are not near-copies of one passage. mmrLambda trades relevance against diversity.
+            Create: omitted = off. Applies at once, never needs a re-index.
+        mmrLambda:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: >-
+            Relevance against diversity in the re-picking: 1 = the vector order unchanged, 0 = only diversity counts;
+            null = the server default (mmr.defaultLambda). Applies at once.
         ocr:
           type: boolean
           description: >-

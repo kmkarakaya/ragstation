@@ -55,6 +55,13 @@ export function fakeVectorStoreAdapter(spec: {
   chunks?: FakeChunk[];
   /** The stored `sourcePath` values the root check reads (empty = none stored); repeats are left out. */
   storedSourcePaths?: string[];
+  /**
+   * The vectors `openIndexReader().getChunks` answers, keyed by chunk id (`<documentId>:<chunkIndex>`); ids it
+   * does not name come back without a vector (embedding null), as a store that lost them would answer.
+   */
+  storedVectors?: Record<string, number[]>;
+  /** When set, `getChunks` fails with it instead (the read broke). */
+  storedVectorsError?: unknown;
 } = {}): VectorStoreAdapter & {
   vectorStoreCalls: Array<{ collectionName: string }>;
   readableCalls: number;
@@ -134,8 +141,13 @@ export function fakeVectorStoreAdapter(spec: {
         async listChunks() {
           return [];
         },
-        async getChunks() {
-          return new Map();
+        async getChunks(ids: string[]) {
+          if (spec.storedVectorsError !== undefined) throw spec.storedVectorsError;
+          const stored = new Map();
+          for (const id of ids) {
+            stored.set(id, { document: null, embedding: spec.storedVectors?.[id] ?? null });
+          }
+          return stored;
         },
       };
     },

@@ -44,6 +44,7 @@ import { chunkTitle, splitDocumentsInProcess } from "../src/ingestion/chunking.j
 import { canonicalDistance, CHUNK_DISTANCE_KEY } from "../src/vectorStores/types.js";
 import { fuseWithKeywords, KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN, SqliteKeywordIndex, SqliteKeywordRetriever, type KeywordOutcome } from "../src/keywordIndex/index.js";
 import { overFetchCount, removeOverlappingSources, sourceLocation } from "../src/rag.js";
+import { mmrPickIndexes } from "../src/mmr.js";
 import { buildNeighbourContext } from "../src/neighbours.js";
 import { loadRerankModelWithTransformers } from "../src/reranking/builtinReranker.js";
 import { builtinRerankModelIds, DEFAULT_BUILTIN_RERANK_MODEL, DEFAULT_RERANK_CANDIDATES, getBuiltinRerankModelSpec } from "../src/reranking/models.js";
@@ -96,6 +97,8 @@ type QuestionResult = {
   inLoadedText: boolean | null;
   /** 1-based rank of the first hit among the top k, null when none. */
   firstHitRank: number | null;
+  /** Mean pairwise cosine similarity of the first k passages (lower = more varied); null under two passages. */
+  meanPairwiseSimilarity: number | null;
   firstHitDistance: number | null;
   /** Some hit lies within the distance threshold (what a real query would pass on to the model). */
   hitWithinThreshold: boolean;
@@ -198,6 +201,8 @@ async function main(): Promise<void> {
       "no-titles": { type: "boolean" },
       "no-dedupe": { type: "boolean" },
       rerank: { type: "boolean" },
+      mmr: { type: "boolean" },
+      lambda: { type: "string" },
       hybrid: { type: "boolean" },
       "keyword-weight": { type: "string" },
       "rerank-model": { type: "string" },
@@ -249,6 +254,10 @@ async function main(): Promise<void> {
   if (keywordWeight < KEYWORD_WEIGHT_MIN || keywordWeight > KEYWORD_WEIGHT_MAX) {
     throw new Error(`--keyword-weight must be between ${KEYWORD_WEIGHT_MIN} and ${KEYWORD_WEIGHT_MAX}, got ${keywordWeight}.`);
   }
+  const mmr = values.mmr === true;
+  if (values.lambda !== undefined && !mmr) throw new Error("--lambda needs --mmr.");
+  const mmrLambda = number("lambda", 0.5);
+  if (mmrLambda < 0 || mmrLambda > 1) throw new Error(`--lambda must be between 0 and 1, got ${mmrLambda}.`);
   const ocrLanguages = normalizeOcrLanguages((values["ocr-languages"] ?? "eng,tur").split(","));
   const ocr = values["no-ocr"] === true
     ? undefined
@@ -311,7 +320,8 @@ async function main(): Promise<void> {
   console.log(`Corpus: ${fileNames.length} files, ${chunkRecords.length} chunks (chunkSize ${chunkSize}, overlap ${chunkOverlap}); model ${embeddingModel}; k ${k}, threshold ${threshold}`
     + `; OCR ${ocr ? ocr.languages.join("+") : "off"}`
     + (hybrid ? `; hybrid on, keyword weight ${keywordWeight}` : "")
-    + (rerank ? `; rerank ${rerankModel}, ${rerankCandidates} candidates, min score ${minScore ?? "none"}` : ""));
+    + (rerank ? `; rerank ${rerankModel}, ${rerankCandidates} candidates, min score ${minScore ?? "none"}` : "")
+    + (mmr ? `; mmr on, lambda ${mmrLambda}` : ""));
   // In process (no worker): the eval runs one request at a time.
   const reranker = rerank
     ? await loadRerankModelWithTransformers(rerankSpec!, config.embedding.cacheDir, { threads: config.embedding.builtinThreads })
@@ -358,6 +368,8 @@ async function main(): Promise<void> {
     type Pooled = { chunk: Chunk; index: number; distance: number; rerankScore?: number };
     const dedupe = !process.argv.includes("--no-dedupe");
     let pool: Pooled[] = sorted.slice(0, keep);
+    // The candidates before the cut to `keep`: what MMR re-picks from (as the server's over-fetched pool).
+    let preSlicePool: Pooled[] = pool;
     let keyword: KeywordOutcome | undefined;
     if (hybrid) {
       // As retrieveSources does: the vector candidates (with their distance) and the keyword hits, fused; then
@@ -397,13 +409,27 @@ async function main(): Promise<void> {
         }))).map((source) => source.chunkIndex));
         distinct = fused.filter((c) => kept.has(c.index));
       }
-      pool = distinct.filter((c) => c.distance <= threshold).slice(0, keep);
+      preSlicePool = distinct.filter((c) => c.distance <= threshold);
+      pool = preSlicePool.slice(0, keep);
     } else if (dedupe) {
       const candidates = sorted.slice(0, overFetchCount(keep));
       const kept = new Set(removeOverlappingSources(candidates.map((c) => ({
         sourcePath: c.chunk.sourcePath, chunkIndex: c.index, content: c.chunk.text, distanceScore: c.distance,
       }))).map((source) => source.chunkIndex));
-      pool = candidates.filter((c) => kept.has(c.index)).slice(0, keep);
+      preSlicePool = candidates.filter((c) => kept.has(c.index));
+      pool = preSlicePool.slice(0, keep);
+    }
+    // As retrieveSources does with MMR: the over-fetched candidates are re-picked by Maximal Marginal Relevance
+    // (the vectors are in memory here, where the server reads them back from the store). With a reranker the
+    // picks are the pool it scores (keep = its candidate count), without it the k passages themselves.
+    if (mmr) {
+      const picks = mmrPickIndexes({
+        queryVector,
+        poolVectors: preSlicePool.map((c) => c.chunk.vector),
+        lambda: mmrLambda,
+        count: keep,
+      });
+      pool = picks.map((index) => preSlicePool[index]!);
     }
     // As retrieveSources does with a reranker: score the candidates, best first, drop those under the min score.
     if (reranker) {
@@ -415,6 +441,24 @@ async function main(): Promise<void> {
         .filter((c) => minScore === null || c.rerankScore! >= minScore);
     }
     const ranked = pool.slice(0, k);
+    // How alike the first k passages are: the mean pairwise cosine similarity of their vectors. This is the
+    // redundancy MMR trades against relevance; reported for every run so a baseline and an --mmr run compare.
+    let meanPairwiseSimilarity: number | null = null;
+    if (ranked.length >= 2) {
+      const cos = (a: number[], b: number[]) => {
+        let dot = 0, na = 0, nb = 0;
+        for (let i = 0; i < a.length; i += 1) { dot += a[i]! * b[i]!; na += a[i]! * a[i]!; nb += b[i]! * b[i]!; }
+        return na === 0 || nb === 0 ? 0 : dot / (Math.sqrt(na) * Math.sqrt(nb));
+      };
+      let sum = 0, pairs = 0;
+      for (let i = 0; i < ranked.length; i += 1) {
+        for (let j = i + 1; j < ranked.length; j += 1) {
+          sum += cos(ranked[i]!.chunk.vector, ranked[j]!.chunk.vector);
+          pairs += 1;
+        }
+      }
+      meanPairwiseSimilarity = sum / pairs;
+    }
     const expect = item.expect;
     const needle = expect ? normalise(expect.contains) : "";
     // As answerQuestion does with neighbouring passages (no context limit): in the eval the array index is the chunkIndex.
@@ -458,6 +502,7 @@ async function main(): Promise<void> {
         ? null
         : loadedTextByFile.get(expect.file)!.some((text) => text.includes(needle)),
       firstHitRank: firstHitIndex >= 0 ? firstHitIndex + 1 : null,
+      meanPairwiseSimilarity,
       firstHitDistance: firstHit ? firstHit.distance : null,
       hitWithinThreshold: retrieved.some((r, i) => r.hit && ranked[i].distance <= threshold),
       locationCorrect: expect && firstHit ? checkLocation(expect, firstHit.chunk.metadata) : null,
@@ -514,6 +559,8 @@ async function main(): Promise<void> {
   }
   console.log(`\nNo-answer questions: ${rejected}/${noAnswer.length} correctly rejected (best distance > ${threshold}); mean best distance ${fixed(noAnswerMeanBest)}`);
   console.log(`Answerable questions: mean distance of the first hit ${fixed(overall.meanHitDistance)}`);
+  const pairwise = mean(results.filter((r) => r.meanPairwiseSimilarity !== null).map((r) => r.meanPairwiseSimilarity!));
+  console.log(`Passage diversity: mean pairwise cosine similarity within the first ${k} passages ${fixed(pairwise)} (lower = more varied)`);
   if (neighbourWindow !== null) {
     const ctx = answerable.filter((r) => r.contextHit).length;
     console.log(`Neighbours (window ${neighbourWindow}): expected text in the context for ${ctx}/${answerable.length} answerable questions (hit@${k} ${overall.hitK}/${answerable.length}); mean context ${fixed(mean(results.map((r) => r.contextChars!)), 0)} chars (passages found only: ${fixed(mean(results.map((r) => r.foundChars)), 0)})`);

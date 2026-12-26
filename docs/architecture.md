@@ -359,7 +359,7 @@ Successful output:
 - `embeddingModel: string`
 - `chatModel: string`, `chatServiceId: string` (the chat LLM model and service that produced the answer)
 
-Every query response carries the `timings` field (`queueMs`, `embeddingMs`, `searchMs`, `generationQueueMs`, `generationMs`, `totalMs`; plus `keywordSearchMs` when the collection has hybrid search, `rerankMs` when it has a reranker and `neighboursMs` when it has neighbouring passages on).
+Every query response carries the `timings` field (`queueMs`, `embeddingMs`, `searchMs`, `generationQueueMs`, `generationMs`, `totalMs`; plus `keywordSearchMs` when the collection has hybrid search, `mmrMs` when it has MMR diversity on, `rerankMs` when it has a reranker and `neighboursMs` when it has neighbouring passages on).
 
 Example error cases:
 
@@ -422,7 +422,7 @@ Successful output:
 - `embeddingProvider: "builtin" | "openai-compatible"`
 - `embeddingModel: string` (together with the provider: the pair with which the collection's active index was built; not the configured default)
 
-Every retrieve response carries the `timings` field (`queueMs`, `embeddingMs`, `searchMs`, `totalMs`; plus `keywordSearchMs` when the collection has hybrid search and `rerankMs` when it has a reranker).
+Every retrieve response carries the `timings` field (`queueMs`, `embeddingMs`, `searchMs`, `totalMs`; plus `keywordSearchMs` when the collection has hybrid search, `mmrMs` when it has MMR diversity on and `rerankMs` when it has a reranker).
 
 Example error cases:
 
@@ -506,7 +506,7 @@ Implementation in the repo:
 
 - Retrieval is done over the vector store in [src/rag.ts](../src/rag.ts): whichever database `RAG_VECTOR_STORE` names (Chroma by default).
 - The vector store is one `VectorStore` class per database — RAGStation's own `ChromaVectorStore` and `RagstationOpenSearchVectorStore`, and for pgvector, Qdrant and Weaviate a `Ragstation…` subclass of LangChain's package for that database — plus a `VectorStoreAdapter` per database ([src/vectorStores/](../src/vectorStores/)); `createVectorStore({ collectionName, runtimeConfig, embeddingProvider, embeddingModel, embeddingTarget?, vectorStoreAdapter? })` returns it for the collection's embedding, through the adapter's `vectorStore()`. See [Vector store adapter](#vector-store-adapter).
-- The retrieval step is a similarity search, optionally merged with a keyword search ([hybrid search](#hybrid-search)), with an optional rerank of its top passages.
+- The retrieval step is a similarity search, optionally merged with a keyword search ([hybrid search](#hybrid-search)), optionally re-picked for diversity (MMR), with an optional rerank of its top passages.
 - `/retrieve` and `/query` optionally add the chunks around each passage found, in the same file, as `context` (what the chat model gets in `/query`; the terms are in [Neighbouring passages](./user_api_endpoints.md#terms)); the passages found, their order and scores do not change; each gains `contextChunkStart`/`contextChunkEnd` when it was merged.
 
 #### Vector store adapter
@@ -618,7 +618,7 @@ Three decisions for the second database (agreed 2026-12-14, all three in place s
 
 What this means:
 
-- There is no MMR.
+- MMR diversity is optional, per collection, and off unless switched on: the candidates the search already fetched are re-picked by Maximal Marginal Relevance (LangChain's `maximalMarginalRelevance`), so the first k passages are not near-copies of one passage. It runs at query time only and changes nothing in the index: the picking needs the candidates' vectors, and they are the ones the index itself stores, read back through the adapter's `openIndexReader` in one call — nothing is embedded again, and no adapter gained a method for it (the re-index reader already reads vectors per chunk id, in every database). The trade-off is `mmrLambda` (1 = the vector order unchanged). With a reranker the picks are the pool it scores, so each feature keeps one job: MMR varies which passages, the reranker orders them. When the read or the picking fails, the search does not fail: the over-fetched order stays with `mmr.applied: false`, because a less varied search is better than none. It ships off because the evaluation measures a real trade: the passages vary more, and a few answerable questions lose their hit in the first k (the numbers are in the change's release entry); whether it becomes a default is the evaluation's call, per collection and later server-wide.
 - Reranking is optional, per collection, and built in: a cross-encoder (`Horizon-Labs/multilingual-reranker-small`, ONNX, in a worker thread) reads each candidate passage together with the question and scores it. It runs at query time only, so it needs no re-index and changes nothing in the index. When it cannot run (still downloading, busy, too slow, failed) the search does not fail: the passages come back in vector order with `rerank.applied: false` and a reason, because a slower or weaker search is better than none. See [Reranking](./admin_api_endpoints.md#reranking) and [concurrency.md](./concurrency.md#reranking).
 - There is a distance threshold.
 - A search can be limited to given documents (`files`; [Search within given documents](#search-within-given-documents)) and to the chunks whose metadata satisfies conditions (`metadata`; [Metadata filtering](#vector-store-adapter)) — the records' fields, and the intrinsic fields every chunk carries: page, slide, sheet, section, rows, record id, the file's kind (`sourceType`) and the OCR provenance.

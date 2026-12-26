@@ -93,6 +93,7 @@ import { builtinModelRuntimeStates } from "../embeddings/builtin.js";
 import { rerankRuntimeStates } from "../reranking/builtinReranker.js";
 import { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN } from "../keywordIndex/index.js";
 import { NEIGHBOUR_WINDOW_DEFAULT, NEIGHBOUR_WINDOW_MAX, NEIGHBOUR_WINDOW_MIN } from "../neighbours.js";
+import { MMR_LAMBDA_DEFAULT, MMR_LAMBDA_MAX, MMR_LAMBDA_MIN } from "../mmr.js";
 import { DEFAULT_OCR_LANGUAGES, MAX_OCR_LANGUAGES, OCR_LANGUAGE_CODES } from "../ocr/settings.js";
 import { DEFAULT_JSON_MAPPING, JSON_FIELD_PATH_MAX_LENGTH, JSON_METADATA_FIELDS_MAX } from "../ingestion/jsonMapping.js";
 import { externalEmbeddingQueueStates, queryEmbeddingCacheStates } from "../embeddings/index.js";
@@ -157,7 +158,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
     "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
     "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
-    "neighbourPassages", "neighbourWindow", "ocr", "ocrLanguages", "jsonMapping",
+    "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda", "ocr", "ocrLanguages", "jsonMapping",
   ];
   return fields.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
 }
@@ -166,7 +167,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
 const AUDITED_COLLECTION_VALUES = [
   "displayName", "embeddingProvider", "embeddingModel", "embeddingServiceId", "distanceMetric",
   "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold", "rerankModel", "rerankCandidates", "rerankMinScore",
-  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "ocr",
+  "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda", "ocr",
 ] as const satisfies ReadonlyArray<keyof RagCollection>;
 
 /**
@@ -1070,6 +1071,12 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           defaultWindow: NEIGHBOUR_WINDOW_DEFAULT,
           minWindow: NEIGHBOUR_WINDOW_MIN,
           maxWindow: NEIGHBOUR_WINDOW_MAX,
+        },
+        // The allowed range of a collection's mmrLambda (MMR diversity).
+        mmr: {
+          defaultLambda: MMR_LAMBDA_DEFAULT,
+          minLambda: MMR_LAMBDA_MIN,
+          maxLambda: MMR_LAMBDA_MAX,
         },
         // OCR (indexing time): the language codes a collection may choose. Language data is downloaded once into
         // the server's models cache when a collection using it is indexed.

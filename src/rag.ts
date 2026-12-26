@@ -43,6 +43,7 @@ import { auditSafeText } from "./observability/auditThrottle.js";
 import { isTimeoutOrAbortError, OperationTimeoutError, withTimeoutAndAbort } from "./observability/timeout.js";
 import { rerankTexts, type RerankOutcome, type RerankRunner } from "./reranking/builtinReranker.js";
 import { DEFAULT_RERANK_CANDIDATES, type RerankSkipReason } from "./reranking/models.js";
+import { MMR_LAMBDA_DEFAULT, mmrPickIndexes, type MmrInfo, type MmrSettings } from "./mmr.js";
 
 /** Where a passage is in its file. Each format carries only the fields it has (see uploads.formats in server-info). */
 export type SourceLocation = {
@@ -149,6 +150,8 @@ export type RetrievalTimings = {
   searchMs: number;
   /** Only when the collection has hybrid search (also when the keyword search did not apply): the keyword search, loading the passages only it found, merging the two rankings. */
   keywordSearchMs?: number;
+  /** Only when the collection has MMR on: reading the candidates' stored vectors and re-picking. */
+  mmrMs?: number;
   /** Only when the collection has a reranker: waiting for it and scoring. */
   rerankMs?: number;
   /** Loading the neighbouring passages (only when the collection has them on). */
@@ -354,6 +357,8 @@ export type RetrievalResult = {
   /** The distance of the nearest passage the threshold left out; only when thresholdLeftOut is above 0. */
   nearestLeftOutDistance?: number;
   sources: RagSource[];
+  /** Only when the collection has MMR on. */
+  mmr?: MmrInfo;
   /** Only when the collection has a reranker. */
   rerank?: RerankInfo;
   /** Only when the collection has hybrid search. */
@@ -444,7 +449,7 @@ export function interruptedError(
 type RagQueryErrorDetails = Record<string, unknown>;
 
 /** The steps an interruption can name. */
-type InterruptedStep = "Query embedding" | "Vector search" | "Reranking" | "Chat generation" | "Neighbouring passages";
+type InterruptedStep = "Query embedding" | "Vector search" | "MMR selection" | "Reranking" | "Chat generation" | "Neighbouring passages";
 
 export class RagQueryError extends Error {
   readonly code: RagQueryErrorCode;
@@ -1082,6 +1087,8 @@ export async function retrieveSources(
     collectionVerified?: boolean;
     /** When the HTTP request started: timings.totalMs then also counts the checks done before this call. */
     requestStartedAt?: number;
+    /** The collection's MMR diversity; absent = the over-fetched order as it is. */
+    mmr?: MmrSettings;
     /** The collection's reranker; absent = vector order. */
     rerank?: RerankSettings;
     /** Scores passages (tests inject a fake); defaults to the built-in reranker. */
@@ -1432,10 +1439,58 @@ export async function retrieveSources(
     const nearestLeftOutDistance = leftOutDistances.length > 0 ? Math.min(...leftOutDistances) : undefined;
     const searchFinishedAt = Date.now();
 
-    let sources = distinct.slice(0, k);
+    // MMR diversity: the over-fetched candidates are re-picked by Maximal Marginal Relevance, so the first k
+    // passages are not near-copies of one passage. The picks are the whole result when there is no reranker
+    // (k passages, in pick order: the closest first, then the best relevance-against-resemblance trade-offs);
+    // with a reranker they are the pool it scores (its candidate count of them), so it orders a varied set
+    // instead of variations of one passage. The vectors come from the store itself (one read of the candidates'
+    // rows) — never a re-embedding. A failure keeps the over-fetched order; it never fails the search.
+    let selectionPool = distinct;
+    let mmr: MmrInfo | undefined;
+    if (options.mmr) {
+      const lambda = options.mmr.lambda ?? MMR_LAMBDA_DEFAULT;
+      const selectCount = options.rerank ? rerankCount : k;
+      try {
+        const fetchIds: string[] = [];
+        const fetchPositions: number[] = [];
+        const poolVectors: (number[] | null)[] = [];
+        distinct.forEach((source, index) => {
+          if (source.documentId !== undefined && source.chunkIndex !== undefined) {
+            fetchIds.push(`${source.documentId}:${source.chunkIndex}`);
+            fetchPositions.push(index);
+          }
+          poolVectors.push(null);
+        });
+        const stored = fetchIds.length > 0
+          ? await adapter.openIndexReader(options.collectionName).getChunks(fetchIds, options.abortSignal)
+          : new Map<string, never>();
+        fetchPositions.forEach((poolIndex, position) => {
+          poolVectors[poolIndex] = stored.get(fetchIds[position]!)?.embedding ?? null;
+        });
+        const picks = mmrPickIndexes({ queryVector, poolVectors, lambda, count: selectCount });
+        const pickedPositions = new Set(picks);
+        // A candidate whose vector the store did not answer cannot take part in the trade-off; it is appended
+        // in its own order after the picks, so a partial read drops nothing the search found.
+        const unpicked = distinct.filter((_, index) => !pickedPositions.has(index));
+        selectionPool = [...picks.map((index) => distinct[index]!), ...unpicked].slice(0, selectCount);
+        mmr = { applied: true, lambda, candidates: distinct.length, selected: picks.length };
+      } catch (error) {
+        if (options.abortSignal?.aborted) {
+          throw interruptedError("MMR selection", "client_closed", runtimeConfig.ragTimeoutMs, embeddingDetails);
+        }
+        logStep(`MMR selection failed; collection=${options.collectionName}; reqId=${options.context?.requestId || "-"}; error=${errorMessage(error)}`);
+        mmr = { applied: false, lambda, candidates: distinct.length, selected: 0, reason: "failed" };
+      }
+      if (options.audit) {
+        options.audit.mmr = mmr;
+      }
+    }
+    const selectionFinishedAt = Date.now();
+
+    let sources = selectionPool.slice(0, k);
     let rerank: RerankInfo | undefined;
     if (options.rerank) {
-      const pool = distinct.slice(0, rerankCount);
+      const pool = selectionPool.slice(0, rerankCount);
       if (pool.length > 0) reportStage({ stage: "reranking" });
       let outcome: RerankOutcome;
       try {
@@ -1517,7 +1572,8 @@ export async function retrieveSources(
       embeddingMs: embeddingFinishedAt - embeddingBeganAt,
       searchMs: (searchFinishedAt - searchStartedAt) - (keywordSearchMs ?? 0),
       ...(keywordSearchMs !== undefined ? { keywordSearchMs } : {}),
-      ...(options.rerank ? { rerankMs: rerankFinishedAt - searchFinishedAt } : {}),
+      ...(options.mmr ? { mmrMs: selectionFinishedAt - searchFinishedAt } : {}),
+      ...(options.rerank ? { rerankMs: rerankFinishedAt - selectionFinishedAt } : {}),
       ...(neighboursMs !== undefined ? { neighboursMs } : {}),
       totalMs,
     };
@@ -1537,6 +1593,7 @@ export async function retrieveSources(
       thresholdLeftOut,
       ...(thresholdLeftOut > 0 && typeof nearestLeftOutDistance === "number" ? { nearestLeftOutDistance } : {}),
       sources,
+      ...(mmr ? { mmr } : {}),
       ...(rerank ? { rerank } : {}),
       ...(keyword ? { keyword } : {}),
       ...(neighbourInfo ? { neighbours: neighbourInfo } : {}),

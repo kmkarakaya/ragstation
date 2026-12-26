@@ -116,6 +116,7 @@ describe("server facts for API clients", () => {
     });
     assert.deepEqual(body.hybridSearch, { defaultKeywordWeight: 1, minKeywordWeight: 0.1, maxKeywordWeight: 10 });
     assert.deepEqual(body.neighbourPassages, { defaultWindow: 1, minWindow: 1, maxWindow: 3 });
+    assert.deepEqual(body.mmr, { defaultLambda: 0.5, minLambda: 0, maxLambda: 1 });
     assert.deepEqual(body.ocr, { defaultLanguages: DEFAULT_OCR_LANGUAGES, maxLanguages: MAX_OCR_LANGUAGES, languages: OCR_LANGUAGE_CODES });
     assert.ok(body.ocr.languages.includes("tur"));
     assert.deepEqual(body.jsonMapping, {

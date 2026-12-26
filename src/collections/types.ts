@@ -187,6 +187,13 @@ export type RagCollection = {
   neighbourPassages: boolean;
   neighbourWindow: number | null;
   /**
+   * MMR diversity (query time only, never a re-index): the over-fetched candidates are re-picked by Maximal
+   * Marginal Relevance, so the first k passages are not near-copies of one passage.
+   * mmrLambda: 0..1, relevance against diversity; null = the default (MMR_LAMBDA_DEFAULT).
+   */
+  mmr: boolean;
+  mmrLambda: number | null;
+  /**
    * OCR of scanned PDF pages and image files at indexing time. `ocrLanguages` is the normalized language list
    * (tesseract.js-data codes such as `eng` and `tur`); it only affects the index while `ocr` is on.
    */
@@ -412,6 +419,8 @@ export type CreateCollectionInput = {
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
   neighbourWindow?: number | null;
+  mmr?: boolean;
+  mmrLambda?: number | null;
   ocr?: boolean;
   /** OCR languages; absent or null = the default list. The server normalizes them. */
   ocrLanguages?: string[] | null;
@@ -446,6 +455,9 @@ export type UpdateCollectionPatch = {
   neighbourPassages?: RagCollection["neighbourPassages"];
   /** null: back to the default window. */
   neighbourWindow?: RagCollection["neighbourWindow"];
+  mmr?: RagCollection["mmr"];
+  /** null: back to the default lambda. */
+  mmrLambda?: RagCollection["mmrLambda"];
   ocr?: RagCollection["ocr"];
   /** null: back to the default OCR languages. */
   ocrLanguages?: RagCollection["ocrLanguages"] | null;

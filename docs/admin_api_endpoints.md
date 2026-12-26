@@ -121,6 +121,11 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
     "minWindow": 1,
     "maxWindow": 3
   },
+  "mmr": {
+    "defaultLambda": 0.5,
+    "minLambda": 0,
+    "maxLambda": 1
+  },
   "ocr": {
     "defaultLanguages": ["eng", "tur"],
     "maxLanguages": 5,
@@ -143,6 +148,7 @@ Server facts a client needs to build its UI, so it never keeps its own copy of t
 - `reranking` gives the limits of `rerankCandidates`. The rerankers a collection can choose are in [`GET /v1/admin/models`](#get-v1adminmodels) (`rerankModels`), because they change while a client is open. See [Reranking](#reranking).
 - `hybridSearch` gives the limits of `keywordWeight`, for forms. See [Hybrid search](#hybrid-search).
 - `neighbourPassages` gives the limits of `neighbourWindow`, for forms. See [Neighbouring passages](#neighbouring-passages).
+- `mmr` gives the limits of `mmrLambda`, for forms. See [MMR diversity](#mmr-diversity).
 - `ocr` gives the default languages, the maximum count and every supported tesseract.js-data language code, for the OCR fields of a collection. See [OCR](#ocr).
 - `jsonMapping` gives the default record mapping and the bounds of its field paths and metadata list, for the JSON record fields of a collection. See [JSON and JSON Lines records](#json-and-json-lines-records).
 - `sourceFolders.configured` is `true` when the machine setting `RAG_SOURCE_FOLDERS_DIR` is set (see [configuration](./configuration.md)): collections can then read a [server folder](#server-folders). A create form hides the folder choice when it is `false`.
@@ -422,6 +428,7 @@ Optional:
 - `rerankModel`, `rerankCandidates`, `rerankMinScore` (see [Reranking](#reranking))
 - `hybridSearch`, `keywordWeight` (see [Hybrid search](#hybrid-search))
 - `neighbourPassages`, `neighbourWindow` (see [Neighbouring passages](#neighbouring-passages))
+- `mmr`, `mmrLambda` (see [MMR diversity](#mmr-diversity))
 - `ocr`, `ocrLanguages` (see [OCR](#ocr))
 - `jsonMapping` (see [JSON and JSON Lines records](#json-and-json-lines-records))
 - `embeddingProvider`: `builtin` or `openai-compatible`
@@ -468,6 +475,7 @@ Immediate fields:
 - `rerankModel`, `rerankCandidates`, `rerankMinScore` (see [Reranking](#reranking); never touch the index)
 - `hybridSearch`, `keywordWeight` (see [Hybrid search](#hybrid-search); never touch the index)
 - `neighbourPassages`, `neighbourWindow` (see [Neighbouring passages](#neighbouring-passages); never touch the index)
+- `mmr`, `mmrLambda` (see [MMR diversity](#mmr-diversity); never touch the index)
 - `systemPrompt` (see [The system prompt of answers](#the-system-prompt-of-answers); it never touches the index)
 
 Reindex-bound fields:
@@ -484,7 +492,20 @@ Reindex-bound fields:
 
 If any reindex-bound field changes, the backend persists the configuration but expects a reindex before the indexed snapshot fully matches the desired settings.
 
-This classification applies to `PATCH` (update). On **create**, only `displayName`, `description`, the rerank fields (`rerankModel`, `rerankCandidates`, `rerankMinScore`), the hybrid search fields (`hybridSearch`, `keywordWeight`) and the neighbouring passages fields (`neighbourPassages`, `neighbourWindow`) are treated as immediate; every other field (including `retrievalK`, `retrievalDistanceThreshold`, and `distanceMetric`) is reported under `impact.reindexFields`, because a new collection must be indexed before any indexed setting takes effect.
+This classification applies to `PATCH` (update). On **create**, only `displayName`, `description`, the rerank fields (`rerankModel`, `rerankCandidates`, `rerankMinScore`), the hybrid search fields (`hybridSearch`, `keywordWeight`), the neighbouring passages fields (`neighbourPassages`, `neighbourWindow`) and the MMR fields (`mmr`, `mmrLambda`) are treated as immediate; every other field (including `retrievalK`, `retrievalDistanceThreshold`, and `distanceMetric`) is reported under `impact.reindexFields`, because a new collection must be indexed before any indexed setting takes effect.
+
+## MMR diversity
+
+A collection can re-pick its search results by Maximal Marginal Relevance, so the first `retrievalK` passages are not near-copies of one passage: the first pick is the question's closest passage, every next one the best trade-off of closeness against resemblance to the passages already picked. Both fields are optional and nullable on create and `PATCH`, apply at once and never need a re-index:
+
+| Field | Meaning |
+| --- | --- |
+| `mmr` | `true` re-picks the over-fetched candidates; omitted on create = off. |
+| `mmrLambda` | 0-1, relevance against diversity: 1 keeps the vector order, 0 only counts diversity; `null` = the default 0.5 (`GET /v1/admin/server-info` `mmr.defaultLambda`). Out of range is `400 INVALID_REQUEST_BODY`. |
+
+- The candidates' own vectors are read back from the vector store at search time (one read of at most 150 rows, `timings.mmrMs`); nothing is embedded again and the index does not change.
+- With a reranker the re-picked passages are the pool it scores (its `rerankCandidates` of them), so the reranker orders a varied set instead of variations of one passage.
+- It is off for new collections: whether it becomes the default is a measurement question (the evaluation corpus compares hit rates against passage diversity), not a settings one.
 
 ## Reranking
 

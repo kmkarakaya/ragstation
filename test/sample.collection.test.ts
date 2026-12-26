@@ -100,6 +100,8 @@ describe("first-run sample collection", () => {
     const [sample] = await registry.listVisibleCollections({ tenantId: "default", userId: "x", requestId: "r" });
     assert.equal(sample.hybridSearch, true, "hybrid search is on");
     assert.equal(sample.neighbourPassages, true, "neighbouring passages are on");
+    assert.equal(sample.mmr, true, "MMR diversity is on");
+    assert.equal(sample.mmrLambda, null, "its lambda is the default");
     assert.equal(sample.ocr, true, "OCR is on");
     assert.deepEqual(sample.ocrLanguages, [...SAMPLE_OCR_LANGUAGES], "the sample documents are read in their own language");
     assert.equal(sample.rerankModel, DEFAULT_BUILTIN_RERANK_MODEL, "the reranker is on");

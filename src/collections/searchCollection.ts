@@ -12,21 +12,24 @@ import {
   type RetrievalResult,
   type StageListener,
 } from "../rag.js";
+import type { MmrSettings } from "../mmr.js";
 import type { SearchFileScope } from "../documents/searchFiles.js";
 import type { NormalizedMetadataFilter } from "../metadataFilter.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import type { RagCollection } from "./types.js";
 
 /**
- * The search settings a collection carries, as retrieveSources / answerQuestion take them: its reranker, hybrid
- * search and neighbouring passages, each present only when the collection has it on.
+ * The search settings a collection carries, as retrieveSources / answerQuestion take them: its MMR diversity,
+ * reranker, hybrid search and neighbouring passages, each present only when the collection has it on.
  */
 export function collectionSearchSettings(collection: RagCollection): {
+  mmr?: MmrSettings;
   rerank?: RerankSettings;
   hybrid?: HybridSettings;
   neighbours?: NeighbourSettings;
 } {
   return {
+    ...(collection.mmr ? { mmr: { lambda: collection.mmrLambda } } : {}),
     ...(collection.rerankModel
       ? { rerank: { model: collection.rerankModel, candidates: collection.rerankCandidates, minScore: collection.rerankMinScore } }
       : {}),

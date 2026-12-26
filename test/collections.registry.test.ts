@@ -100,6 +100,9 @@ describe("sqlite collection registry", () => {
     // Neighbouring passages: off unless the create names it; window null = the default.
     assert.equal(collection.neighbourPassages, false);
     assert.equal(collection.neighbourWindow, null);
+    // MMR diversity: off unless the create names it; lambda null = the default.
+    assert.equal(collection.mmr, false);
+    assert.equal(collection.mmrLambda, null);
     assert.equal(collection.distanceMetric, "l2");
     assert.deepEqual(collection.storeConfiguration, {
       hnsw: {
@@ -219,9 +222,20 @@ describe("sqlite collection registry", () => {
     const windowCleared = await registry.updateCollection(context, collection.id, { neighbourWindow: null });
     assert.equal(windowCleared.neighbourWindow, null);
 
+    const mmrOn = await registry.updateCollection(context, collection.id, { mmr: true, mmrLambda: 0.3 });
+    assert.equal(mmrOn.mmr, true);
+    assert.equal(mmrOn.mmrLambda, 0.3);
+    assert.equal((await registry.getVisibleCollection(context, collection.id))?.mmr, true);
+    // The lambda is kept while MMR is off; null goes back to the default lambda.
+    const mmrOff = await registry.updateCollection(context, collection.id, { mmr: false });
+    assert.equal(mmrOff.mmr, false);
+    assert.equal(mmrOff.mmrLambda, 0.3);
+    const lambdaCleared = await registry.updateCollection(context, collection.id, { mmrLambda: null });
+    assert.equal(lambdaCleared.mmrLambda, null);
+
     const noOp = await registry.updateCollection(context, collection.id, {});
-    assert.equal(noOp.updatedAt, windowCleared.updatedAt);
-    assert.deepEqual(noOp, windowCleared);
+    assert.equal(noOp.updatedAt, lambdaCleared.updatedAt);
+    assert.deepEqual(noOp, lambdaCleared);
   });
 
   it("stores hybrid search on create", async () => {

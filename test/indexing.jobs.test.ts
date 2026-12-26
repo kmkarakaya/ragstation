@@ -241,7 +241,7 @@ describe("indexing jobs", () => {
         id: "col-1",
         tenantId: "tenant-x",
         hybridSearch: false, keywordWeight: null,
-        neighbourPassages: false, neighbourWindow: null,
+        neighbourPassages: false, neighbourWindow: null, mmr: false, mmrLambda: null,
         ocr: false, ocrLanguages: ["eng"], jsonMapping: DEFAULT_JSON_MAPPING,
         displayName: "Test",
         status: "indexing",
