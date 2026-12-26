@@ -561,6 +561,24 @@ describe("toolError", () => {
     assert.equal(unknown.text, "COLLECTION_INDEX_ALREADY_RUNNING: The search failed on the server. (request id req-1)");
   });
 
+  it("carries the reason of a refused metadata filter, the one message worded for the caller", () => {
+    // The one code whose message the model is given: it is built from the caller's own filter ("metadata.year.gte
+    // must be a number"), so it can never name a service or an index — and it names the condition to change.
+    const refused = toolError(new HttpError(400, "INVALID_METADATA_FILTER", "metadata.year.gte must be a number."), context);
+    assert.deepEqual(refused, {
+      code: "INVALID_METADATA_FILTER",
+      statusCode: 400,
+      text: "INVALID_METADATA_FILTER: The `metadata` filter is not valid, so nothing was searched. Change what the reason names and search again: metadata.year.gte must be a number. (request id req-1)",
+      auditMessage: "metadata.year.gte must be a number.",
+    });
+    // The re-index error of a collection the filter predates: only its owner can act on it, so the sentence says
+    // what the owner must do; the API's own message stays out of it, as it stays out of every other code's.
+    const reindex = toolError(new RagQueryError("METADATA_FILTER_NEEDS_REINDEX", "This collection was indexed before metadata filtering existed, so its metadata cannot be searched. Re-index this collection to use metadata filters.", 409), context);
+    assert.equal(reindex.statusCode, 409);
+    assert.equal(reindex.text, "METADATA_FILTER_NEEDS_REINDEX: This collection was indexed before metadata filtering existed, so a search with a `metadata` filter cannot read it. Its owner must re-index the collection; then search again with the filter. (request id req-1)");
+    assert.equal(reindex.auditMessage, "This collection was indexed before metadata filtering existed, so its metadata cannot be searched. Re-index this collection to use metadata filters.");
+  });
+
   it("names what failed in the fallback sentence for a tool that is not a search", () => {
     const failure = toolError(new Error("ENOENT: no such file"), context, "document list");
     assert.equal(failure.text, "INTERNAL_ERROR: The document list failed on the server. (request id req-1)");

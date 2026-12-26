@@ -36,6 +36,7 @@ const searchTool: McpTool = {
       question: { type: "string", minLength: 1 },
       k: { type: "integer", exclusiveMinimum: 0, maximum: 50 },
       files: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+      metadata: { type: "object", propertyNames: { type: "string" }, additionalProperties: {} },
     },
     required: ["question"],
   },
@@ -101,6 +102,23 @@ describe("admin panel MCP test", () => {
       { question: "q", files: ["handbook.pdf", "policies/leave.md"] }, "the documents the field holds are sent as a list");
     assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", files: [] }), { question: "q" }, "none picked is the whole collection, so nothing is sent");
     assert.deepEqual(protocol.mcpToolArguments(undefined), {});
+  });
+
+  it("sends the metadata filter the field holds as the JSON object it parses to", () => {
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", metadata: '{"author": "Smith", "year": {"gte": 2020}}' }),
+      { question: "q", metadata: { author: "Smith", year: { gte: 2020 } } }, "the object the tool's schema gives");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", metadata: "  " }), { question: "q" }, "an empty field sends nothing");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", metadata: "author Smith" }),
+      { question: "q", metadata: "author Smith" }, "text that is no JSON object goes as it is, and the server refuses it with its own message");
+    assert.deepEqual(protocol.mcpToolArguments(searchTool, { question: "q", metadata: "[1, 2]" }),
+      { question: "q", metadata: "[1, 2]" }, "an array is no metadata object either, and goes the same way");
+  });
+
+  it("gives each argument the control the panel has for it, by name and type", () => {
+    assert.deepEqual(protocol.mcpToolFields(searchTool).map((field) => [field.name, field.control]), [
+      ["question", "text"], ["k", "number"], ["files", "documents"], ["metadata", "json"],
+    ]);
+    assert.deepEqual(protocol.mcpToolFields(readAroundTool).map((field) => field.control), ["passage", "number", "number"]);
   });
 
   it("gives the MCP content a tab of its own, after the code tab, and shows nothing MCP in the key and code tabs", async () => {
