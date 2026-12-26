@@ -17,6 +17,7 @@ import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import { createAdminAuthService } from "../src/http/adminAuth.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
+import { mcpToolInputSchemas } from "../src/mcp/server.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
 import { ACCESS_KEY_PLACEHOLDER, MCP_PROMPT_BLOCK_END, MCP_PROMPT_BLOCK_START, buildCollectionSnippets, mcpServerName, psString, type CollectionSnippet } from "../src/snippets/collectionSnippets.js";
 
@@ -141,6 +142,32 @@ describe("generated code samples", () => {
       assert.match(prompt, /Do not write the key into a file that is committed or shared/);
       assert.match(prompt, /whether you had to be reloaded or restarted/, "it asks the assistant about a restart, it does not state one");
     }
+  });
+
+  it("tells what every MCP tool takes: the connection details against the server's own schemas", () => {
+    // An assistant is set up from the connection details, so a tool argument the server takes and the sample does
+    // not name is one the assistant never sends. The list below is read from the schemas the server registers
+    // (src/mcp/server.ts), not copied: an argument added there and not written into the sample fails here.
+    const connection = snippet(buildCollectionSnippets({ ...input, mode: "retrieve" }), "mcp-connection");
+    const inputs = mcpToolInputSchemas({ maxSearchFiles: 20 });
+    const start = connection.indexOf("Tools:");
+    const end = connection.indexOf("\n\n", start);
+    assert.ok(start > 0 && end > start, "the tools are one block");
+    const block = connection.slice(start, end);
+    const positions = Object.values(MCP_TOOL_NAMES).map((name) => ({ name, at: block.indexOf(JSON.stringify(name)) }));
+    assert.ok(positions.every((position) => position.at >= 0), "every tool of the server is named in the block");
+    for (const { name } of positions) {
+      assert.equal(block.split(JSON.stringify(name)).length, 2, `${name} is named once`);
+    }
+    positions.sort((a, b) => a.at - b.at);
+    positions.forEach((position, index) => {
+      const next = positions[index + 1];
+      // The entry runs to the next tool's name: its arguments are the backticked words of the entry.
+      const text = block.slice(position.at, next ? next.at : block.length);
+      const named = [...text.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map((match) => match[1]);
+      const declared = Object.keys(inputs[position.name as keyof typeof inputs].shape);
+      assert.deepEqual(named, declared, `${position.name}: the sample names exactly the arguments the server takes`);
+    });
   });
 
   it("keeps a collection name that is itself an instruction inside the prompt's data block", () => {

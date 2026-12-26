@@ -595,8 +595,11 @@ function promptValue(value: string): string {
  * The MCP server's connection details: everything an MCP client needs to be set up by hand, and nothing about one
  * assistant. No file format, no command line, no restart rule: the client's own documentation has those.
  *
- * The Tools block names every tool of MCP_TOOL_NAMES, each with what it takes: a tool added there and not here is
- * left out of the sample a client is set up from, so a test fails when the two drift apart.
+ * The Tools block names every tool of MCP_TOOL_NAMES, each with what it takes, its arguments in backticks: a tool
+ * added there and not here is left out of the sample a client is set up from, and an argument of a tool not named
+ * here leaves an assistant set up from the sample less than the server offers. `test/snippets.test.ts` compares the
+ * two lists against the schemas the server registers (`searchToolInputSchema`, `readAroundToolInputSchema`), so a
+ * tool or an argument changed in src/mcp/server.ts and not here fails a test.
  */
 function mcpConnectionDetails(input: CollectionSnippetInput, key: string): string {
   return `MCP server of the ${promptValue(input.displayName)} collection on RAGStation. Set it up by hand in any MCP
@@ -608,8 +611,10 @@ Transport:     Streamable HTTP (one JSON-RPC message per request, no session)
 Header:        ${promptValue(`Authorization: Bearer ${key}`)}
 Tools:         ${promptValue(MCP_TOOL_NAMES.list)} (no arguments: the key's collection and whether it can be searched)
                ${promptValue(MCP_TOOL_NAMES.documents)} (no arguments: the collection's documents — file names, sizes, last-modified dates)
-               ${promptValue(MCP_TOOL_NAMES.search)} (a question and an optional number of passages: the matching ones)
-               ${promptValue(MCP_TOOL_NAMES.readAround)} (a passage's passageId from a search result and optional before/after counts: the passages around it)
+               ${promptValue(MCP_TOOL_NAMES.search)} (\`question\`, and optionally \`k\` — how many passages, \`files\` — only these documents or
+                 folders, \`metadata\` — only the passages carrying the fields it names: the matching passages)
+               ${promptValue(MCP_TOOL_NAMES.readAround)} (\`passageId\` from a search result, and optionally \`before\` and \`after\` — how many
+                 passages to read on each side: the passages around it)
 
 The tools only read: they search this one collection and list its documents, and write nothing. Use an address the
 client's computer reaches; localhost works only on the server's own computer.
