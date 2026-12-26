@@ -812,7 +812,8 @@ records if it should be filterable.
   are: the number `2022` does not match the text `"2022"`. **The negations are absent-or-different**: a chunk that
   does not carry the field satisfies `ne`/`nin` (everything is "not a draft" that was never marked one), while the
   positive operators ask for the field to be there. This is the one rule the five databases had to agree on before
-  "not" could ship, and they do — it is each database's own behaviour, verified against the live servers. There is
+  "not" could ship, and they do: Chroma, Qdrant, Weaviate and OpenSearch admit such a chunk on their own, pgvector's
+  clauses are written to the same rule, and all five were asked against a live server. There is
   no separate existence test, on purpose: Chroma has no such operator, so one could not work the same everywhere —
   and the uses it would serve are exactly what the absent-or-different negations already serve.
 - **A numeric range is exact where the collection holds the field as numbers, and not on two databases where it
@@ -823,16 +824,16 @@ records if it should be filterable.
   compare the value's type and admit nothing. Both differences are known and held by an integration test that fails
   if a database starts answering exactly; neither is fixed, because making them exact means reading the field's type
   before every filtered search.
-- **The keys are AND-ed** — every condition must hold. At most 8 keys, at most 32 values in one `in` list, string
-  values of 1 to 512 characters and none holding a NUL, and numbers of no greater magnitude than
-  9007199254740991 (`Number.MAX_SAFE_INTEGER`); anything beyond, or a malformed condition, is
+- **The keys are AND-ed** — every condition must hold. At most 8 keys, at most 32 values in one
+  `in` or `nin` list, string values of 1 to 512 characters and none holding a NUL, and numbers of no greater
+  magnitude than 9007199254740991 (`Number.MAX_SAFE_INTEGER`); anything beyond, or a malformed condition, is
   `400 INVALID_METADATA_FILTER` whose message names the key and the reason. The bounds are not round numbers picked
   for tidiness: each one is a value the supported databases do not all answer the same way for — one of them fails
   the search on PostgreSQL, another on Weaviate, and a third is answered by Weaviate with *other* chunks — so the
   API refuses them. Everything the bounds leave is asked of live Chroma, pgvector, Qdrant, Weaviate and OpenSearch
   and compared with the reference matcher, and only the two cases above are still answered differently: a numeric
   range over a text field, and a missing key on Weaviate. A refused value is refused wherever it can sit: as the
-  shorthand, in an `in` list and as a range bound alike.
+  shorthand, in an `in` or `nin` list and as a range bound alike.
 - **`k`, the distance threshold, the reranker and hybrid search behave as they do over the whole collection.** The
   conditions narrow the candidates inside the vector database before the closest passages are taken — exactly like
   `files` — so the result is the best `k` of the chunks that satisfy them, not the best `k` of the collection

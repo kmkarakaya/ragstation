@@ -4525,8 +4525,8 @@ components:
         search.
         The one exception is Weaviate, where a field no chunk of the collection carries fails the search: the
         database resolves a filter's names against its own schema, and a name no object ever wrote is not there.
-        At most 8 keys, at most 32 values in one `in` list, string values of 1 to 512 characters and no NUL in
-        one, and a number of no greater magnitude than 9007199254740991; anything else is 400
+        At most 8 keys, at most 32 values in one `in` or `nin` list, string values of 1 to 512 characters and no
+        NUL in one, and a number of no greater magnitude than 9007199254740991; anything else is 400
         INVALID_METADATA_FILTER, whose message names the key and the reason. The bounds are not arbitrary: each of
         them is a value one supported database answers differently for — it fails the search, or answers with other
         chunks — so those values are refused on all five. Everything else was asked of live Chroma, pgvector,
