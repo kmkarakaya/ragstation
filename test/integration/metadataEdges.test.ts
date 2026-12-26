@@ -67,7 +67,8 @@ const CASES: Case[] = [
   { id: "str-long", written: { [KV]: LONG } },
   { id: "str-unicode", written: { [KV]: "ğİş 日本語 — naïve" } },
   { id: "str-plain", written: { [KV]: "plain" } },
-  // A chunk with none of the keys at all: no condition may ever admit it.
+  // A chunk with none of the keys at all: no positive condition may ever admit it; the negations do (they are
+  // absent-or-different), which is what the `ne`/`nin` probes below ask of it.
   { id: "str-none", written: {} },
   // Numbers: an ordinary year, the largest finite double, negative zero, a fraction, a negative integer.
   { id: "num-year", written: { [KN]: 2022 } },
