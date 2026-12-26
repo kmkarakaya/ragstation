@@ -57,6 +57,7 @@ export function serverInstructions(collection: RagCollection | null): string {
     `${MCP_TOOL_NAMES.documents} lists the documents the collection holds (file names, sizes, last-modified dates); use it when you need to see what is there before you search.`,
     `Use ${MCP_TOOL_NAMES.search} whenever a question may be answered by these documents; when one search is not enough, search again with other specific words, preferably the documents' own terms and language.`,
     `To read only some documents, name them in ${MCP_TOOL_NAMES.search}'s \`files\` argument with the names ${MCP_TOOL_NAMES.documents} gives, or name a folder with a trailing slash (reports/2026/) to search every document under it; leave it out to search the whole collection.`,
+    `To search only some of what the index stores — only pages 30 to 45, only the spreadsheets — give ${MCP_TOOL_NAMES.search}'s \`metadata\` argument the fields and operators its description names; leave it out to search the whole collection.`,
     `When a passage looks cut off or its answer continues in the text before or after it, use ${MCP_TOOL_NAMES.readAround} with that passage's passageId to read the passages around it, in the same file.`,
     "Answer from the passages it returns and cite each passage you use by its file and location.",
     "When the passages do not answer the question, say that the documents do not cover it.",
