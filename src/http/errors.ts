@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { RequestContext } from "./requestContext.js";
+import { MetadataFilterError } from "../metadataFilter.js";
 import { RagQueryError, vectorStoreErrorToRagQueryError } from "../rag.js";
 
 export type ApiErrorCode =
@@ -194,6 +195,20 @@ export function buildErrorReply(error: unknown, context?: RequestContext): ApiEr
       statusCode: 409,
       error: "Job Error",
       code: "COLLECTION_INDEX_ALREADY_RUNNING",
+      message: error.message,
+      context,
+    });
+  }
+
+  // A metadata filter condition the caller wrote: the error's own message is worded for the caller from the
+  // caller's own filter ("metadata.year.gte must be a number"), so it is the answer's message, as an HttpError's
+  // is. Mapped here, once: the HTTP routers, the stage stream's `error` event and the MCP tools' `toolError` all
+  // answer a refused filter through this function, with the same code and the same words.
+  if (error instanceof MetadataFilterError) {
+    return errorReply({
+      statusCode: 400,
+      error: "Request failed",
+      code: "INVALID_METADATA_FILTER",
       message: error.message,
       context,
     });

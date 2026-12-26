@@ -11,6 +11,7 @@ import { createSqliteCollectionRegistry, type SqliteRegistry } from "../src/coll
 import type { RagCollection } from "../src/collections/types.js";
 import { config, type ResolvedConfig } from "../src/config.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
+import { jsonMetadataKey } from "../src/ingestion/jsonMapping.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { serverInstructions } from "../src/mcp/server.js";
@@ -217,6 +218,7 @@ describe("the MCP endpoint", () => {
     const instructions = init.message.result.instructions;
     assert.equal(instructions, serverInstructions(own));
     assert.match(instructions, /the document collection "Handbook" \(its administrators describe it as "The staff handbook\."\)/);
+    assert.match(instructions, /`metadata` argument the fields and operators its description names/, "the instructions name the metadata filter, as they name `files`");
     assert.deepEqual(init.message.result.capabilities.tools, { listChanged: false });
     assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" }, { ...bearer, "mcp-protocol-version": LEGACY })).status, 202);
 
@@ -230,7 +232,7 @@ describe("the MCP endpoint", () => {
     }
     const search = tools.find((tool: any) => tool.name === SEARCH);
     assert.deepEqual(search.inputSchema.required, ["question"]);
-    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k", "files"], "no collection to choose: the key has one");
+    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k", "files", "metadata"], "no collection to choose: the key has one");
     assert.equal(search.inputSchema.properties.k.maximum, 50);
     assert.equal(search.inputSchema.properties.question.maxLength, undefined, "the rules of /retrieve: no maximum of its own");
     assert.match(search.inputSchema.properties.k.description, /the collection's own number \(5\)/);
@@ -238,6 +240,14 @@ describe("the MCP endpoint", () => {
     // Searching only some documents: the names the document list gives, and the server's own limit in the text.
     assert.match(search.inputSchema.properties.files.description, /ragstation_list_documents/);
     assert.match(search.inputSchema.properties.files.description, /at most 20 documents/);
+    // Searching only some of what the index stores: the same bag /retrieve takes, a plain object in the JSON
+    // schema (not a union), described for the assistant, with neutral examples as `files` carries.
+    const metadata = search.inputSchema.properties.metadata;
+    assert.equal(metadata.type, "object");
+    assert.deepEqual(metadata.examples, [{ pageNumber: { gte: 30, lte: 45 } }, { sourceType: { in: ["csv", "xlsx"] } }, { author: "Smith" }]);
+    assert.match(metadata.description, /intrinsic field every chunk carries/);
+    assert.match(metadata.description, /Combines with `files`: both apply/);
+    assert.match(search.description, /give the `metadata` the chunks must carry/);
 
     const called = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 3);
     assert.equal(called.status, 200);
@@ -1420,6 +1430,125 @@ describe("the MCP endpoint", () => {
     } finally {
       await made.cleanup();
     }
+  });
+
+  it("takes the metadata filter a call gives, alone and with files, and records it as given", async () => {
+    const made = await makeTestRuntimeConfig();
+    try {
+      const { registry: reg, settle } = await start(made.runtimeConfig, fakeVectorStoreAdapter({ count: 3 }));
+      const { own, bearer } = await seed(reg);
+      mkdirSync(path.join(made.runtimeConfig.uploadsDir, own.id), { recursive: true });
+      writeFileSync(path.join(made.runtimeConfig.uploadsDir, own.id, "handbook.pdf"), "a");
+
+      // The filter alone: the record paths become stored keys and the intrinsic fields keep their names, exactly
+      // as /retrieve's do — the one normalizeMetadataFilter both run normalized it.
+      const filtered = await legacy("tools/call", {
+        name: SEARCH,
+        arguments: { question: "q", metadata: { author: "Smith", year: { gte: 2020 }, pageNumber: { gte: 30, lte: 45 } } },
+      }, bearer);
+      assert.equal(filtered.message.result.isError, undefined);
+      assert.deepEqual(searches.at(-1)!.options.metadataFilter, {
+        [jsonMetadataKey("author")]: { op: "eq", value: "Smith" },
+        [jsonMetadataKey("year")]: { op: "range", gte: 2020 },
+        pageNumber: { op: "range", gte: 30, lte: 45 },
+      });
+      assert.equal(searches.at(-1)!.options.sourceFiles, undefined, "no files named: the whole collection");
+
+      // Combined with files, as /retrieve combines them: both reach the search.
+      const combined = await legacy("tools/call", {
+        name: SEARCH,
+        arguments: { question: "q", files: ["handbook.pdf"], metadata: { sourceType: "pdf" } },
+      }, bearer);
+      assert.equal(combined.message.result.isError, undefined);
+      assert.ok(searches.at(-1)!.options.sourceFiles, "the file scope is there too");
+      assert.deepEqual(searches.at(-1)!.options.metadataFilter, { sourceType: { op: "eq", value: "pdf" } });
+
+      // An empty object is no filter: the search runs over the whole collection, as without the argument.
+      const empty = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", metadata: {} } }, bearer);
+      assert.equal(empty.message.result.isError, undefined);
+      assert.equal(searches.at(-1)!.options.metadataFilter, undefined);
+
+      await settle();
+      const rows = searchRows();
+      assert.deepEqual(rows[0]!.details?.metadataFilter, { author: "Smith", year: { gte: 2020 }, pageNumber: { gte: 30, lte: 45 } },
+        "the row records the call's own field paths, not the stored keys, as /retrieve's row records them");
+      assert.deepEqual(rows[1]!.details?.metadataFilter, { sourceType: "pdf" });
+      assert.deepEqual(rows[1]!.details?.files, ["handbook.pdf"], "and the files, beside them");
+      assert.equal(rows[2]!.details?.metadataFilter, undefined, "the empty filter is no filter, and the row carries none");
+    } finally {
+      await made.cleanup();
+    }
+  });
+
+  it("refuses a metadata condition the validation refuses: a tool error naming the condition, before the search", async () => {
+    const { registry: reg, settle } = await start();
+    const { bearer } = await seed(reg);
+
+    // Every refusal the validation gives is the tool's 400 INVALID_METADATA_FILTER, with the reason — the message
+    // worded for the caller from the caller's own filter — in the text, as /retrieve's 400 names key and reason.
+    for (const [metadata, reason] of [
+      [{ year: { gte: "2020" } }, /metadata\.year\.gte must be a number/],
+      [{ section: { gte: 3 } }, /a range compares numbers/],
+      [{ pageNumber: "5" }, /can never equal it/],
+      [{ ocr: { gte: 0 } }, /ocr is a boolean field/],
+      [{ author: { ne: "Smith" } }, /unknown or mixed operators/],
+      [{ author: {} }, /empty condition/],
+      [{ "a..b": "x" }, /field paths/],
+      [{ author: "" }, /may not be empty/],
+      [Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`k${index}`, 1])), /at most 8/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      searches.length = 0;
+      const refused = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", metadata } }, bearer);
+      assert.equal(refused.message.result.isError, true, JSON.stringify(metadata));
+      const text = refused.message.result.content[0].text as string;
+      assert.match(text, /^INVALID_METADATA_FILTER: /, JSON.stringify(metadata));
+      assert.match(text, /nothing was searched/, JSON.stringify(metadata));
+      assert.match(text, reason, JSON.stringify(metadata));
+      assert.equal(searches.length, 0, "refused before the search ran");
+    }
+
+    // A metadata that is not an object at all: the SDK's own argument validation refuses the call before the tool
+    // runs — the protocol's "Input validation error", as every wrong argument of every tool, and no audit row.
+    searches.length = 0;
+    for (const metadata of ["Smith", ["x"], 42, null]) {
+      const refused = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", metadata } }, bearer);
+      assert.equal(refused.message.result.isError, true, JSON.stringify(metadata));
+      assert.match(refused.message.result.content[0].text as string, /Input validation error/, JSON.stringify(metadata));
+    }
+    assert.equal(searches.length, 0, "and nothing was searched");
+
+    await settle();
+    const rows = searchRows();
+    assert.equal(rows.length, 9, "one failed row per refused filter; the four wrong-shaped ones wrote none");
+    for (const row of rows) {
+      assert.equal(row.status, "failed");
+      assert.equal(row.errorCode, "INVALID_METADATA_FILTER");
+      assert.ok(row.message, "the row keeps the reason the model was given");
+    }
+  });
+
+  it("answers the re-index error of a metadata filter the collection's index predates", async () => {
+    const { registry: reg, settle } = await start();
+    const { bearer } = await seed(reg);
+    // The error itself is the search's (src/rag.ts, an OpenSearch index that predates metadata filtering); what
+    // is checked here is the tool's answer: its own sentence, saying what its owner must do.
+    retrieveOverride = async () => {
+      throw new RagQueryError(
+        "METADATA_FILTER_NEEDS_REINDEX",
+        "This collection was indexed before metadata filtering existed, so its metadata cannot be searched. Re-index this collection to use metadata filters.",
+        409,
+        { collectionName: "phys_own" },
+      );
+    };
+    const call = await legacy("tools/call", { name: SEARCH, arguments: { question: "q", metadata: { author: "Smith" } } }, bearer);
+    assert.equal(call.message.result.isError, true);
+    const text = call.message.result.content[0].text as string;
+    assert.match(text, /^METADATA_FILTER_NEEDS_REINDEX: This collection was indexed before metadata filtering existed/);
+    assert.match(text, /re-index the collection/i);
+    await settle();
+    const row = searchRows().at(-1);
+    assert.equal(row!.status, "failed");
+    assert.equal(row!.errorCode, "METADATA_FILTER_NEEDS_REINDEX");
   });
 
   it("answers the re-index error of a search whose documents are stored under another root", async () => {

@@ -162,6 +162,7 @@ const TOOLS: StubTool[] = [
         question: { type: "string", minLength: 1, description: "What to look for in the documents." },
         k: { type: "integer", exclusiveMinimum: 0, maximum: 50, description: "How many passages to return, 1-50." },
         files: { type: "array", minItems: 1, items: { type: "string" }, description: "To search only some documents." },
+        metadata: { type: "object", propertyNames: { type: "string" }, additionalProperties: {}, description: "To search only some of what the index stores." },
       },
       required: ["question"],
       additionalProperties: false,
@@ -371,7 +372,7 @@ describe("the MCP test's fields follow the chosen tool", () => {
     assert.equal(panel.elements.btnUseMcpCall.disabled, false);
   });
 
-  it("draws the search tool's three fields from its schema, each in the control the panel has for it", async () => {
+  it("draws the search tool's four fields from its schema, each in the control the panel has for it", async () => {
     await connect();
     chooseTool("ragstation_search");
     const shown = fieldsOnScreen();
@@ -379,12 +380,40 @@ describe("the MCP test's fields follow the chosen tool", () => {
       ["question (required)", "INPUT#useMcpField-question"],
       ["k (optional)", "INPUT#useMcpField-k"],
       ["files (optional)", "DIV#useMcpField-files"],
+      ["metadata (optional)", "TEXTAREA#useMcpField-metadata"],
     ], "the fields are the schema's properties, in its order, marked required as the schema says");
     assert.equal((controlOf("k") as unknown as { type: string }).type, "number", "a number argument gets a number field");
     const k = controlOf("k") as unknown as { min: string; max: string; step: string };
     assert.deepEqual([k.min, k.max, k.step], ["1", "50", "1"], "the bounds the schema states reach the input");
     assert.match(shown[0].notes.join(" "), /What to look for in the documents\./, "the tool's own text for the argument is the note");
     assert.match(shown[2].notes.join(" "), /To search only some documents\./);
+    assert.match(shown[3].notes.join(" "), /To search only some of what the index stores\./, "the object argument draws a JSON field with the tool's own text under it");
+  });
+
+  it("sends the search tool's metadata filter as the JSON object the field parses to", async () => {
+    await connect();
+    chooseTool("ragstation_search");
+    typeInto("question", "only the spreadsheets");
+    typeInto("metadata", '{"sourceType": {"in": ["csv", "xlsx"]}}');
+    fire("btnUseMcpCall", "click");
+    await settle();
+    assert.deepEqual(calls.at(-1), {
+      name: "ragstation_search",
+      arguments: { question: "only the spreadsheets", metadata: { sourceType: { in: ["csv", "xlsx"] } } },
+    }, "the filter goes as an object, the type the tool's schema gives");
+
+    // Text that is no JSON object goes as it is: the server's own validation refuses it with its message, so a
+    // filter the user meant is never silently dropped from the call.
+    typeInto("metadata", "sourceType csv");
+    fire("btnUseMcpCall", "click");
+    await settle();
+    assert.equal((calls.at(-1)!.arguments as { metadata?: unknown }).metadata, "sourceType csv");
+
+    // An empty field sends nothing, as every empty field does.
+    typeInto("metadata", "");
+    fire("btnUseMcpCall", "click");
+    await settle();
+    assert.deepEqual(calls.at(-1), { name: "ragstation_search", arguments: { question: "only the spreadsheets" } });
   });
 
   it("draws the read-around tool's fields, with the last search's passages beside the passage id", async () => {
