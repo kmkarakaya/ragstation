@@ -499,7 +499,6 @@ const REQUEST_OPTIONS: Record<SnippetMode, Record<string, RequestOptions>> = {
   },
 };
 
-
 /**
  * One line of the curl sample's comments. Every value in a comment goes through `commentText`, so a collection name
  * or a key cannot end the comment line or move a terminal's cursor when the sample is pasted.
@@ -557,7 +556,7 @@ function commentedOptionsCommand(input: CollectionSnippetInput, key: string): st
     shellComment("the command above works without any of them):"),
     ...command,
     ...explained,
-    shellComment("Every option and every field of the answer: docs/user_api_endpoints.md in the RAGStation repository."),
+    shellComment(API_REFERENCE_LINE),
   ].join("\n");
 }
 
