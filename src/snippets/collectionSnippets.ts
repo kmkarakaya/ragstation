@@ -397,6 +397,8 @@ function javascriptFunction(input: CollectionSnippetInput, key: string): string 
     : "";
   return `// Ask the ${commentText(JSON.stringify(input.displayName))} collection of RAGStation.
 // Works in browsers (on a website allowed for the key) and in Node.js 18+.
+// ${moreOptionsComment(input.mode)}
+// ${commentText(API_REFERENCE_LINE)}
 const RAGSTATION_URL = ${jsString(input.baseUrl)};
 const COLLECTION_ID = ${jsString(input.collectionId)};
 const ACCESS_KEY = ${jsString(key)};
@@ -484,6 +486,28 @@ const REQUEST_OPTIONS: Record<SnippetMode, Record<string, RequestOptions>> = {
 function shellComment(line: string): string {
   return `# ${commentText(line)}`;
 }
+
+/** Every option beyond the question, by name, in the order the request schema names them. */
+function requestOptionsOf(mode: SnippetMode): string[] {
+  return Object.keys(REQUEST_OPTIONS[mode]);
+}
+
+/** The same list in words, for a comment in a sample: "k, files and metadata". */
+function requestOptionsInWords(mode: SnippetMode): string {
+  const names = requestOptionsOf(mode);
+  return names.length < 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The one line the JavaScript and the Python samples carry: both hand the whole response to the caller's own code
+ * and are for a developer who will extend them, so they name the options the sample does not send and point at the
+ * reference instead of copying it. The curl sample shows them as a commented command (commentedOptionsCommand).
+ */
+function moreOptionsComment(mode: SnippetMode): string {
+  return commentText(`The endpoint takes ${requestOptionsInWords(mode)} beside the question, all optional; this sample sends only the question.`);
+}
+
+const API_REFERENCE_LINE = "Every option and every field of the answer: docs/user_api_endpoints.md in the RAGStation repository.";
 
 /**
  * The request options as a commented second command: the same call with every option the endpoint takes beyond the
@@ -615,6 +639,8 @@ RAGSTATION_URL = ${pyString(input.baseUrl)}
 COLLECTION_ID = ${pyString(input.collectionId)}
 # Better: keep the key out of the code and set RAGSTATION_ACCESS_KEY in the environment.
 ACCESS_KEY = os.environ.get("RAGSTATION_ACCESS_KEY", ${pyString(key)})
+# ${moreOptionsComment(input.mode)}
+# ${commentText(API_REFERENCE_LINE)}
 
 
 def ask_collection(question):
