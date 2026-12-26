@@ -28,7 +28,6 @@ describe("runtime static contract", () => {
       ...srcFiles,
       path.resolve(process.cwd(), "README.md"),
       path.resolve(process.cwd(), "docs/architecture.md"),
-      path.resolve(process.cwd(), "test_frontend/index.html"),
       path.resolve(process.cwd(), "docker-compose.yml"),
       path.resolve(process.cwd(), ".env.example"),
     ];

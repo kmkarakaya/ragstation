@@ -260,11 +260,11 @@ describe("app foundation", () => {
     assert.equal(body.alive, true);
   });
 
-  it("serves the admin panel and the browser example wherever the server is started from", async () => {
+  it("serves the admin panel wherever the server is started from", async () => {
     const original = process.cwd();
     process.chdir(os.tmpdir());
     try {
-      for (const route of ["/admin/", "/admin/js/main.js", "/test-frontend/"]) {
+      for (const route of ["/admin/", "/admin/js/main.js"]) {
         const response = await request(route);
         assert.equal(response.status, 200, route);
         await response.text();
@@ -286,6 +286,13 @@ describe("app foundation", () => {
     assert.equal(body.endpoints?.collections, "/v1/rag/collections");
     assert.equal(body.endpoints?.query, "/v1/rag/collections/:collectionId/query");
     assert.equal(body.endpoints?.retrieve, "/v1/rag/collections/:collectionId/retrieve");
+    assert.equal(body.endpoints?.testFrontend, undefined);
+  });
+
+  it("no longer serves the removed /test-frontend example page", async () => {
+    const response = await request("/test-frontend/");
+    assert.equal(response.status, 404);
+    await response.text();
   });
 
   it("returns a structured invalid JSON response with request context", async () => {

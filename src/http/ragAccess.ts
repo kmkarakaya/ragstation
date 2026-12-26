@@ -64,8 +64,8 @@ function allowOrigin(res: Response, origin: string): void {
  *
  * - CORS: a preflight that asks for the Authorization header is answered for any website; the real request then
  *   needs an access key whose allowedOrigins name the page's website. Without a key, pages of other websites are
- *   refused (403); the server's own pages (admin panel, test frontend) and clients without an Origin (curl, apps)
- *   are not affected. Access-Control-Allow-Credentials is never sent: cookies never cross websites.
+ *   refused (403); the server's own page (the admin panel) and clients without an Origin (curl, apps) are not
+ *   affected. Access-Control-Allow-Credentials is never sent: cookies never cross websites.
  * - `Authorization: Bearer <access key>`: the request runs as the key's tenant, may read only the key's collection
  *   and is rate limited by the key; the x-tenant-id header is ignored.
  * - Without a key: with "Public API needs an access key" (Settings) only an admin session is accepted (the panel's Try it tab);

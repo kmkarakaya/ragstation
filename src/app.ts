@@ -46,11 +46,10 @@ import type { prepareRerankModel } from "./reranking/builtinReranker.js";
 import type { LocalModelService } from "./localModels/service.js";
 import type { KeywordIndex } from "./keywordIndex/index.js";
 
-// The admin panel and the browser example ship with the code (src/ or dist/ sits next to them), so they are found
-// wherever the server is started from; data paths (registry, documents) stay relative to the working directory.
+// The admin panel ships with the code (src/ or dist/ sits next to it), so it is found wherever the server is
+// started from; data paths (registry, documents) stay relative to the working directory.
 const APP_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ADMIN_DIR = path.join(APP_ROOT, "admin");
-const TEST_FRONTEND_DIR = path.join(APP_ROOT, "test_frontend");
 
 export type AppDependencies = {
   runtimeConfig?: ResolvedConfig;
@@ -370,7 +369,6 @@ function configureApp(app: Express): void {
         collections: "/v1/rag/collections",
         query: "/v1/rag/collections/:collectionId/query",
         retrieve: "/v1/rag/collections/:collectionId/retrieve",
-        testFrontend: "/test-frontend/",
       },
     });
   });
@@ -396,7 +394,6 @@ function configureApp(app: Express): void {
   });
 
   app.use("/admin", express.static(ADMIN_DIR));
-  app.use("/test-frontend", express.static(TEST_FRONTEND_DIR));
 
 async function getReadinessPayload(registry: CollectionRegistry | undefined, context: RequestContext) {
   const healthChecks = deps.healthChecks;

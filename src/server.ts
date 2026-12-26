@@ -176,7 +176,6 @@ export function formatStartupLinks(runtimeConfig: Pick<ResolvedConfig, "port">):
     "Open:",
     `  Admin panel:   ${baseUrl}/admin`,
     `  Readiness:     ${baseUrl}/ready`,
-    `  Test frontend: ${baseUrl}/test-frontend/`,
   ].join("\n");
 }
 

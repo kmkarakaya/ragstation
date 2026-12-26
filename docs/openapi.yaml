@@ -3424,7 +3424,7 @@ components:
           type: string
         endpoints:
           type: object
-          required: [health, ready, adminCollections, collections, query, retrieve, testFrontend]
+          required: [health, ready, adminCollections, collections, query, retrieve]
           properties:
             health:
               type: string
@@ -3437,8 +3437,6 @@ components:
             query:
               type: string
             retrieve:
-              type: string
-            testFrontend:
               type: string
     HealthResponse:
       type: object

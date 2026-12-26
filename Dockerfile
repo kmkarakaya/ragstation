@@ -37,7 +37,6 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json LICENSE ./
 COPY admin ./admin
-COPY test_frontend ./test_frontend
 # Sample documents for the collection created on the first start. Outside data/, which is a bind mount.
 COPY data/sample ./samples
 

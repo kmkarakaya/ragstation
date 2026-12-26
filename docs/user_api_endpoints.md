@@ -38,7 +38,7 @@ Authorization: Bearer rsk_...
 
 | Request | Result |
 | --- | --- |
-| A page of this server itself (admin panel, test frontend) | Works as before, no CORS headers needed |
+| A page of this server itself (the admin panel) | Works as before, no CORS headers needed |
 | No `Origin` (curl, Python, server-side apps) | Only the key (if any) is checked |
 | Another website, with a key whose `allowedOrigins` contain it (or `*`) | Allowed: `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers` (`X-Request-Id`, `Retry-After`, `X-RateLimit-*`) are sent, also on errors such as `400` and `429` |
 | Another website, with a key that does not allow it | `403 ACCESS_KEY_ORIGIN_NOT_ALLOWED` (readable by the page) |
@@ -68,8 +68,7 @@ Example response:
     "adminCollections": "/v1/admin/collections",
     "collections": "/v1/rag/collections",
     "query": "/v1/rag/collections/:collectionId/query",
-    "retrieve": "/v1/rag/collections/:collectionId/retrieve",
-    "testFrontend": "/test-frontend/"
+    "retrieve": "/v1/rag/collections/:collectionId/retrieve"
   }
 }
 ```
