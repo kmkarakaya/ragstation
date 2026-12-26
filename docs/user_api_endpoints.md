@@ -759,10 +759,13 @@ the archived kinds, and only passages no OCR touched.
 #### The intrinsic fields
 
 Every collection can be filtered by these, with no re-index — the fields are already stored with every chunk. A
-field the collection's files do not produce simply matches nothing: `pageNumber` in a collection of plain text
-files, say. The type is fixed, and a condition that cannot ever hold is refused (`400 INVALID_METADATA_FILTER`)
-rather than answered wrongly or emptily: a range on a text field (the databases do not compare one alike) and a
-scalar of the wrong type (`"pageNumber": "5"` — a number is never the text of one).
+field the collection's files do not produce matches nothing: `pageNumber` in a collection of plain text files, say
+(**Weaviate** is the exception below — there a field no chunk of the collection carries fails the search instead of
+answering empty, and with these fields that is easy to reach: `sheet` on a collection of PDFs). The type of each is
+fixed, and a condition of the wrong type is refused (`400 INVALID_METADATA_FILTER`) rather than answered wrongly: a
+range on a field that is not a number (the databases do not compare text or a boolean the same way) and a scalar of
+a type the field never holds (`"pageNumber": "5"` — a number is never the text of one). A value of the right type
+that the field can never hold is not refused: `"ocr": false` is accepted and matches nothing, as explained below.
 
 | field | type | carried by | notes |
 |---|---|---|---|
@@ -793,7 +796,6 @@ small, so the edge is a passage, not a chapter.
 **A name that is both** — a JSON record with a field called `pageNumber` or `sourceType`, say: the intrinsic field
 wins. The record's own field is still indexed under its hashed key, but no request can name it; rename it in the
 records if it should be filterable.
-
 
 - **A key is an intrinsic field's name or a field path of the records** — `pageNumber`, `sourceType`, or `author`,
   `year`, a nested field `author.name` — exactly as the table above and the JSON mapping name them; the hashed keys

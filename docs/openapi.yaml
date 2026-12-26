@@ -4517,8 +4517,8 @@ components:
         to be there. This is every database's own behaviour, verified against the live servers; there is no
         separate existence operator because Chroma has none, so one could not work the same everywhere. Values are
         strings, numbers or booleans, compared as what they are: a number does not match its text. The
-        intrinsic fields have fixed types, and a condition one of them can never satisfy is refused rather than
-        answered wrongly or emptily: a range on a text field (`section`, `sheet`, `recordId`, `sourceType`) or on
+        intrinsic fields have fixed types, and a condition of the wrong type is refused rather than answered
+        wrongly: a range on a text field (`section`, `sheet`, `recordId`, `sourceType`) or on
         `ocr`, and a scalar whose type is not the field's (`"pageNumber": "5"`). A
         chunk that does not carry the field never matches a positive condition, and a condition that no chunk
         satisfies answers an empty search, not an error — filtering by a field the records do not have is a valid

@@ -13,6 +13,7 @@ import { loadChatbotTab, resetChatbotTab } from "./chatbot.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
 import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
+import { loadPlaygroundDocuments, resetPlaygroundFiles } from "./playgroundFiles.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
 import { loadAccessKeysTab, loadAssistantsTab, loadCodeTab, resetAccessKeyForm } from "./useInApp.js";
@@ -440,7 +441,12 @@ export function activateTab(tabName) {
     switchTab(tabName);
     if (tabName === "ready" && state.selectedCollection) updateReadinessTab();
     if (tabName === "files" && state.selectedCollection) loadCollectionFiles();
-    if (tabName === "playground") updatePlaygroundCapabilityState();
+    if (tabName === "playground") {
+        updatePlaygroundCapabilityState();
+        // The document picker needs the collection's files, read with the panel's session (GET
+        // /v1/admin/collections/:id/files). It is a request parameter, not a form: no unsaved-changes guard.
+        if (state.selectedCollection) void loadPlaygroundDocuments();
+    }
     if (tabName === "keys" && state.selectedCollection) loadAccessKeysTab();
     if (tabName === "use" && state.selectedCollection) loadCodeTab();
     if (tabName === "assistants" && state.selectedCollection) loadAssistantsTab();
@@ -571,6 +577,7 @@ export function resetPhysicalCollectionsSection({ hide = false, message = "The i
 export function resetReadinessAndPlayground(message) {
     state.selectedReadiness = null;
     clearReadinessRefreshNotice();
+    resetPlaygroundFiles();
     clearNode(elements.readinessStatusGrid);
     elements.readinessStatusGrid.appendChild(createEl("div", "rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500", message || "Readiness has not been loaded yet."));
     clearNode(elements.blockerList);

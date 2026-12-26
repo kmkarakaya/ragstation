@@ -18,6 +18,7 @@ import { loadHealth } from "./views/health.js";
 import { activateTab, deleteCollection, handleOverlayClick, reindexCollection, requestCloseInspector, updateReadinessTab } from "./views/inspector.js";
 import { changeJobsStatusFilter, closeJobDetail, getVisibleSelectableJobIds, goToNextJobsPage, goToPreviousJobsPage, loadJobs, refreshJobsList, removeSelectedJobs, renderJobs } from "./views/jobs.js";
 import { runPlayground, setPlaygroundMode } from "./views/playground.js";
+import { setupPlaygroundFiles } from "./views/playgroundFiles.js";
 import { bindLocalModelsEvents } from "./views/localModels.js";
 import { bindEmbeddingServicesEvents } from "./views/services.js";
 
@@ -350,6 +351,7 @@ export function bindEvents() {
     bindDocumentsTabEvents();
     bindSourceFolderEvents();
     setupUseInAppTab();
+    setupPlaygroundFiles();
     setupChatbotTab();
     bindEmbeddingServicesEvents();
     bindLocalModelsEvents();
