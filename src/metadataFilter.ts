@@ -29,7 +29,7 @@
  *
  * The operators are the ones every vector database of RAGStation answers the same way: equality, list membership
  * and their negations of a primitive, numeric ranges. What "not" means on a chunk that lacks the field was the one
- * question the databases had to agree on before `ne`/`nin` could ship, and they do — asked of the live databases:
+ * question the databases had to agree on before `ne`/`nin` could ship, and they do — a shared conformance test asks each live database:
  * Chroma, Qdrant, Weaviate and OpenSearch each admit a chunk that does not carry the field (and every chunk when
  * no chunk carries it), so `ne` means **absent-or-different** everywhere, and pgvector's clauses are written to
  * the same rule. This is what makes `{"ocr": {"ne": true}}` the filter for the text layer: `ocr` is only ever

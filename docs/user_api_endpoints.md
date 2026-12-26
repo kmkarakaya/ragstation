@@ -813,7 +813,7 @@ records if it should be filterable.
   does not carry the field satisfies `ne`/`nin` (everything is "not a draft" that was never marked one), while the
   positive operators ask for the field to be there. This is the one rule the five databases had to agree on before
   "not" could ship, and they do: Chroma, Qdrant, Weaviate and OpenSearch admit such a chunk on their own, pgvector's
-  clauses are written to the same rule, and all five were asked against a live server. There is
+  clauses are written to the same rule, and a shared test checks the rule against all five live databases. There is
   no separate existence test, on purpose: Chroma has no such operator, so one could not work the same everywhere —
   and the uses it would serve are exactly what the absent-or-different negations already serve.
 - **A numeric range is exact where the collection holds the field as numbers, and not on two databases where it
