@@ -25,8 +25,6 @@ Releases and plans:
 - [CHANGELOG.md](../CHANGELOG.md): what each release changed and what to do when you update.
 - [roadmap.md](./roadmap.md): the features we plan next, and what is not planned.
 
-A working browser example of the public API is at [../test_frontend/](../test_frontend/README.md) (served at `/test-frontend/`).
-
 ## Reading order
 
 1. [operations.md](./operations.md) and [configuration.md](./configuration.md) if you run the server.

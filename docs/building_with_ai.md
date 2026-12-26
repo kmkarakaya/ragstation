@@ -79,7 +79,6 @@ Give the agent these files:
 | `docs/building_with_ai.md` (this file) | Always. It holds the integration rules and the prompt. |
 | `docs/http_workflows.md` | Helpful: working request sequences. |
 | `docs/admin_api_endpoints.md` | Only if the app manages collections, documents or jobs. |
-| `test_frontend/index.html` | Helpful: a small working browser client of `/v1/rag` (see [test_frontend/README.md](../test_frontend/README.md)). The docs explain the contract; this file shows one way to respect it. |
 
 The agent still needs product decisions that the docs cannot give. Tell it:
 
