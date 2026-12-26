@@ -185,6 +185,28 @@ describe("generated code samples", () => {
     }
   });
 
+  it("mentions every option /retrieve and /query take in at least one sample", () => {
+    // The samples send the question and name the rest, so an option added to a route and left out of every sample
+    // is one no user of the samples ever learns about. The lists below are read from the routes' own schemas
+    // (src/http/ragRouter.ts) and from what each sample says, not copied into the test.
+    const schemas = { retrieve: retrieveRequestSchema, query: queryRequestSchema };
+    for (const mode of ["query", "retrieve"] as const) {
+      const declared = Object.keys(schemas[mode].shape).filter((name) => name !== "question");
+      const snippets = buildCollectionSnippets({ ...input, mode });
+      // curl: the option table under the commented command, one option per line in its own column.
+      const inCurl = [...snippet(snippets, "curl").matchAll(/^#\s{3,}(\w+)\s{2,}\S/gm)].map((match) => match[1]);
+      assert.deepEqual(inCurl, declared, `${mode}: curl names every option the endpoint takes`);
+      // JavaScript and Python: the one comment that names the options they do not send.
+      for (const id of ["javascript", "python"] as const) {
+        const line = snippet(snippets, id).split("\n").find((text) => text.includes("beside the question, all optional"));
+        assert.ok(line, `${mode}: ${id} names the options it does not send`);
+        const named = /takes (.+) beside the question/.exec(line!)![1]!.split(/,| and /).map((name) => name.trim());
+        assert.deepEqual(named.sort(), [...declared].sort(), `${mode}: ${id} names the same options`);
+      }
+      // The endpoint also streams when asked: the curl sample names that header too.
+      assert.ok(snippet(snippets, "curl").includes("-H 'Accept: text/event-stream'"));
+    }
+  });
 
   it("tells what every MCP tool takes: the connection details against the server's own schemas", () => {
     // An assistant is set up from the connection details, so a tool argument the server takes and the sample does

@@ -65,6 +65,34 @@ function forCaller(context: RequestContext, body: Record<string, unknown>): Reco
   return trimmed;
 }
 
+// `files` is bounded by the setting maxSearchFiles, which a running server can change, so the count is checked
+// in the handler (SEARCH_FILES_TOO_MANY) and not here.
+const searchFiles = z.array(z.string().trim().min(1)).min(1).optional();
+// `metadata` is validated by normalizeMetadataFilter, not by zod: the conditions' errors are worded for the
+// caller ("metadata.year.gte must be a number"), which a zod union of every shape would not survive readably.
+// A refused condition (MetadataFilterError) is mapped to the 400 INVALID_METADATA_FILTER by buildErrorReply,
+// the one home of the error-to-answer mapping, so the MCP search tool answers it the same way.
+const metadataConditions = z.record(z.string(), z.unknown()).optional();
+
+/**
+ * What `/retrieve` and `/query` take. Out of `createRagRouter` because their option list is a fact other files
+ * need: the generated code samples send the question and name the rest
+ * (src/snippets/collectionSnippets.ts), and `test/snippets.test.ts` checks that an option added to a schema and
+ * left out of every sample fails a test instead of going unmentioned.
+ */
+export const retrieveRequestSchema = z.strictObject({
+  question: z.string().trim().min(1),
+  k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
+  files: searchFiles,
+  metadata: metadataConditions,
+});
+
+export const queryRequestSchema = z.strictObject({
+  question: z.string().trim().min(1),
+  files: searchFiles,
+  metadata: metadataConditions,
+});
+
 /** The same body as JSON, or as the stream's final `result` event. */
 function sendResult(res: Response, stream: StageStream | null, body: unknown): void {
   if (stream) stream.result(body);
@@ -139,28 +167,13 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  // `files` is bounded by the setting maxSearchFiles, which a running server can change, so the count is checked
-  // in the handler (SEARCH_FILES_TOO_MANY) and not here.
-  const searchFiles = z.array(z.string().trim().min(1)).min(1).optional();
-  // `metadata` is validated by normalizeMetadataFilter, not by zod: the conditions' errors are worded for the
-  // caller ("metadata.year.gte must be a number"), which a zod union of every shape would not survive readably.
-  // A refused condition (MetadataFilterError) is mapped to the 400 INVALID_METADATA_FILTER by buildErrorReply,
-  // the one home of the error-to-answer mapping, so the MCP search tool answers it the same way.
-  const metadataConditions = z.record(z.string(), z.unknown()).optional();
-  const retrieveSchema = z.strictObject({
-    question: z.string().trim().min(1),
-    k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
-    files: searchFiles,
-    metadata: metadataConditions,
-  });
-
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
   // Errors found before the work starts (body, access, readiness) are normal HTTP errors in both modes.
   router.post("/collections/:collectionId/retrieve", requireRegistry, async (req, res, next) => {
     const requestStartedAt = Date.now();
     let stream: StageStream | null = null;
     try {
-      const parsed = retrieveSchema.safeParse(req.body);
+      const parsed = retrieveRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid retrieve payload", { issues: parsed.error.issues });
       }
@@ -243,18 +256,12 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
     }
   });
 
-  const querySchema = z.strictObject({
-    question: z.string().trim().min(1),
-    files: searchFiles,
-    metadata: metadataConditions,
-  });
-
   router.post("/collections/:collectionId/query", requireRegistry, async (req, res, next) => {
     const requestStartedAt = Date.now();
     let stream: StageStream | null = null;
     try {
       const context = res.locals.requestContext as RequestContext;
-      const parsed = querySchema.safeParse(req.body);
+      const parsed = queryRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid query payload", { issues: parsed.error.issues });
       }
