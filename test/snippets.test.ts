@@ -20,7 +20,7 @@ import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { mcpToolInputSchemas } from "../src/mcp/server.js";
 import { MCP_TOOL_NAMES } from "../src/mcp/toolNames.js";
-import { ACCESS_KEY_PLACEHOLDER, MCP_PROMPT_BLOCK_END, MCP_PROMPT_BLOCK_START, buildCollectionSnippets, mcpServerName, psString, type CollectionSnippet } from "../src/snippets/collectionSnippets.js";
+import { ACCESS_KEY_PLACEHOLDER, MCP_PROMPT_BLOCK_END, MCP_PROMPT_BLOCK_START, WIDGET_SOURCE_LOCATION_SCRIPT, buildCollectionSnippets, mcpServerName, psString, type CollectionSnippet } from "../src/snippets/collectionSnippets.js";
 
 const HOSTILE_NAME = "Docs \"</script><img src=x onerror=alert(1)>'$(touch x) `y`\n# next\\";
 const stubJobRunner = { start: () => {}, abort: async () => {}, drain: async () => {}, shutdown: async () => {} } as unknown as IndexJobRunner;
@@ -145,6 +145,34 @@ describe("generated code samples", () => {
       assert.ok(prompt.includes(`call the tool ${JSON.stringify(MCP_TOOL_NAMES.list)}`), "and asks for the call");
       assert.match(prompt, /Do not write the key into a file that is committed or shared/);
       assert.match(prompt, /whether you had to be reloaded or restarted/, "it asks the assistant about a restart, it does not state one");
+    }
+  });
+
+  it("shows a source's location beside its file name in the chat widget", () => {
+    // A file name alone is a poor citation; the panel's Try it names the place too (describeSourceLocation), and
+    // the box does the same with the fields the source carries and no others.
+    const location = new Function(`${WIDGET_SOURCE_LOCATION_SCRIPT}; return sourceLocation;`)() as (source: Record<string, unknown>) => string;
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ pageNumber: 3 }, "page 3"],
+      [{ pageNumber: 3, pageEnd: 4 }, "pages 3-4"],
+      [{ slideNumber: 7 }, "slide 7"],
+      [{ sheet: "Offices", rowStart: 2, rowEnd: 21 }, "sheet Offices, rows 2-21"],
+      [{ sheet: "Offices", rowStart: 5, rowEnd: 5 }, "sheet Offices, row 5"],
+      [{ recordId: "KB-1" }, "record KB-1"],
+      [{ section: "Rules > Payroll" }, "section Rules > Payroll"],
+      [{ pageNumber: 3, section: "Intro", ocr: true }, "page 3, section Intro"],
+      [{ sourcePath: "a.txt", content: "text" }, ""],
+      [{}, ""],
+    ];
+    for (const [source, expected] of cases) {
+      assert.equal(location(source), expected, JSON.stringify(source));
+    }
+    // The widget puts it next to the file name, and the box is still built the safe way.
+    for (const mode of ["query", "retrieve"] as const) {
+      const widget = snippet(buildCollectionSnippets({ ...input, mode }), "chat-widget");
+      assert.ok(widget.includes(WIDGET_SOURCE_LOCATION_SCRIPT), "the box carries the helper it is tested with");
+      assert.ok(widget.includes("var location = sourceLocation(source);"), "and shows the location next to the file name");
+      assert.doesNotMatch(widget, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, "sources stay DOM nodes");
     }
   });
 

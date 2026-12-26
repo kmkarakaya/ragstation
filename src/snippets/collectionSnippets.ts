@@ -179,6 +179,25 @@ const WIDGET_STYLE = `
 .rs-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 `.trim();
 
+/**
+ * The widget's source-location helper, kept apart so the test can run the code the widget embeds: the place a
+ * passage is in its file, in the words the API's own docs and the admin panel's Try it use
+ * (admin/js/views/playground.js, describeSourceLocation). A source carries only the fields of its format, so the
+ * line is empty for a text file and never invents a location.
+ */
+export const WIDGET_SOURCE_LOCATION_SCRIPT = String.raw`
+  function sourceLocation(source) {
+    var parts = [];
+    if (source.pageNumber) parts.push(source.pageEnd ? "pages " + source.pageNumber + "-" + source.pageEnd : "page " + source.pageNumber);
+    if (source.slideNumber) parts.push("slide " + source.slideNumber);
+    if (source.sheet) parts.push("sheet " + source.sheet);
+    if (source.rowStart) parts.push(source.rowEnd && source.rowEnd !== source.rowStart ? "rows " + source.rowStart + "-" + source.rowEnd : "row " + source.rowStart);
+    if (source.recordId) parts.push("record " + source.recordId);
+    if (source.section) parts.push("section " + source.section);
+    return parts.join(", ");
+  }
+`;
+
 /** The widget's script (the same for every collection; its settings come before it). */
 const WIDGET_SCRIPT = String.raw`
   var host = document.getElementById(ROOT_ID);
@@ -305,7 +324,7 @@ const WIDGET_SCRIPT = String.raw`
   function fileName(path) {
     return (path || "").replace(/^.*[\\/]/, "") || "document";
   }
-
+${WIDGET_SOURCE_LOCATION_SCRIPT}
   function addSources(message, sources) {
     if (!sources || sources.length === 0) return;
     var list = document.createElement("ol");
@@ -314,9 +333,11 @@ const WIDGET_SCRIPT = String.raw`
       var item = document.createElement("li");
       var name = document.createElement("strong");
       name.textContent = fileName(source.sourcePath);
+      // Where the passage is in its file, when the source says: the file name alone is a poor citation.
+      var location = sourceLocation(source);
       var text = source.content || "";
       item.appendChild(name);
-      item.appendChild(document.createTextNode(" " + (text.length > 300 ? text.slice(0, 300) + "..." : text)));
+      item.appendChild(document.createTextNode(" " + (location ? location + " — " : "") + (text.length > 300 ? text.slice(0, 300) + "..." : text)));
       list.appendChild(item);
     });
     message.appendChild(list);
