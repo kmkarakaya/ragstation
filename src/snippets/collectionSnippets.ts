@@ -10,6 +10,7 @@
  * escapes are a security boundary: a name must never break out of a string, a page element or the prompt's values.
  */
 
+import { MAX_RETRIEVAL_K } from "../config.js";
 import type { Notice } from "../http/accessKeyText.js";
 import { MCP_TOOL_NAMES } from "../mcp/toolNames.js";
 
@@ -432,6 +433,89 @@ ${result}
 `;
 }
 
+/**
+ * The options `/retrieve` and `/query` take beyond the question, in the order the request schema names them: the
+ * curl sample shows each one, and the drift guard (test/snippets.test.ts) reads the same list from the route's
+ * schema and checks that the sample mentions all of it.
+ */
+type RequestOptions = {
+  /** The JSON the commented body carries for this option. */
+  example: unknown;
+  /** What it does, in the words of the API reference; the lines after the first are wrapped under it. */
+  what: string[];
+};
+
+const FILES_OPTION: RequestOptions = {
+  example: ["a.md", "reports/2026/"],
+  what: [
+    "only these documents or folders, by the names of the collection's document list",
+    "(a name with a trailing slash is a folder); at most as many as the *Files per search* setting allows",
+  ],
+};
+const METADATA_OPTION: RequestOptions = {
+  example: { pageNumber: { gte: 30, lte: 45 } },
+  what: [
+    "only the passages carrying these fields: the place in the file (pageNumber, slideNumber, section,",
+    "sheet, rowStart), the file's kind (sourceType), OCR (ocr), or the JSON records' own fields",
+  ],
+};
+
+const REQUEST_OPTIONS: Record<SnippetMode, Record<string, RequestOptions>> = {
+  retrieve: {
+    k: {
+      example: 5,
+      what: [`how many passages to return, 1-${MAX_RETRIEVAL_K} (the collection's own number when left out)`],
+    },
+    files: FILES_OPTION,
+    metadata: METADATA_OPTION,
+  },
+  // /query has no k: it takes as many passages as the answer needs.
+  query: {
+    files: FILES_OPTION,
+    metadata: METADATA_OPTION,
+  },
+};
+
+
+/**
+ * One line of the curl sample's comments. Every value in a comment goes through `commentText`, so a collection name
+ * or a key cannot end the comment line or move a terminal's cursor when the sample is pasted.
+ */
+function shellComment(line: string): string {
+  return `# ${commentText(line)}`;
+}
+
+/**
+ * The request options as a commented second command: the same call with every option the endpoint takes beyond the
+ * question, each with a short example. It is commented because the working command above must stay the one a user
+ * pastes and runs; these lines are there to be read and then edited into it.
+ */
+function commentedOptionsCommand(input: CollectionSnippetInput, key: string): string {
+  const options = REQUEST_OPTIONS[input.mode];
+  const body: Record<string, unknown> = { question: EXAMPLE_QUESTION };
+  const explained: string[] = [];
+  for (const [name, option] of Object.entries(options)) {
+    body[name] = option.example;
+    // The name in its own column, the wrapping lines under the text.
+    explained.push(...option.what.map((line, index) => shellComment(index === 0 ? `   ${name.padEnd(10)}${line}` : `   ${" ".repeat(10)}${line}`)));
+  }
+  // The commented command carries the address and the key exactly as the working one does, quoted the same way, so
+  // the lines work when their leading "# " is removed.
+  const command = [
+    `curl -sS -X POST ${shellQuote(endpoint(input))} \\`,
+    `  -H ${shellQuote(`Authorization: Bearer ${key}`)} \\`,
+    `  -H 'Content-Type: application/json' \\`,
+    `  -d ${shellQuote(JSON.stringify(body))}`,
+  ].map(shellComment);
+  return [
+    shellComment(`The same request with the options /${input.mode} takes beyond the question (all of them optional;`),
+    shellComment("the command above works without any of them):"),
+    ...command,
+    ...explained,
+    shellComment("Every option and every field of the answer: docs/user_api_endpoints.md in the RAGStation repository."),
+  ].join("\n");
+}
+
 function curlCommand(input: CollectionSnippetInput, key: string): string {
   const other: SnippetMode = input.mode === "query" ? "retrieve" : "query";
   const otherNote = other === "retrieve"
@@ -445,6 +529,10 @@ ${queryNote}curl -sS -X POST ${shellQuote(endpoint(input))} \\
   -H ${shellQuote(`Authorization: Bearer ${key}`)} \\
   -H 'Content-Type: application/json' \\
   -d ${shellQuote(JSON.stringify({ question: EXAMPLE_QUESTION }))}
+
+${commentedOptionsCommand(input, key)}
+${shellComment("For the stages of the search as they happen, add -H 'Accept: text/event-stream' to a command above:")}
+${shellComment("the answer then comes as one event per stage instead of one JSON body at the end.")}
 
 ${otherNote}
 # ${commentText(endpoint(input, other))}

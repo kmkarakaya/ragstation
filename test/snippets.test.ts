@@ -15,6 +15,7 @@ import type { CollectionRegistry } from "../src/collections/types.js";
 import { config, type ResolvedConfig } from "../src/config.js";
 import { DEFAULT_BUILTIN_EMBEDDING_MODEL } from "../src/embeddings/models.js";
 import { createAdminAuthService } from "../src/http/adminAuth.js";
+import { queryRequestSchema, retrieveRequestSchema } from "../src/http/ragRouter.js";
 import type { RequestContext } from "../src/http/requestContext.js";
 import type { IndexJobRunner } from "../src/indexing/jobRunner.js";
 import { mcpToolInputSchemas } from "../src/mcp/server.js";
@@ -95,6 +96,9 @@ describe("generated code samples", () => {
       assert.ok(curl.includes(`curl -sS -X POST 'https://rag.example.com/v1/rag/collections/docs-1a2b3c4d5e/${mode}'`));
       assert.ok(curl.includes(`-H 'Authorization: Bearer rsk_abc'\\''"</script>'`), "the key is one shell word");
       assert.ok(!curl.includes("\n# next"), "the name stays on its comment line");
+      // The commented second command: its address and its key are escaped like the working command's.
+      assert.equal(curl.split(`-H 'Authorization: Bearer rsk_abc'\\''"</script>'`).length, 3, "the working and the commented command");
+      assert.ok(curl.includes(`#   -d '{"question":"What is this collection about?"${mode === "retrieve" ? ',"k":5,"files":["a.md","reports/2026/"],"metadata":{"pageNumber":{"gte":30,"lte":45}}' : ',"files":["a.md","reports/2026/"],"metadata":{"pageNumber":{"gte":30,"lte":45}}'}}`), "the commented body carries every option with an example");
 
       const python = snippet(snippets, "python");
       assert.equal(python.split('"""').length, 5, "two docstrings, none broken by the name");
@@ -143,6 +147,44 @@ describe("generated code samples", () => {
       assert.match(prompt, /whether you had to be reloaded or restarted/, "it asks the assistant about a restart, it does not state one");
     }
   });
+
+  it("shows the other request options in curl as a commented command that cannot run", () => {
+    // The working command must stay the one a user pastes and runs: everything the sample adds about the other
+    // options is a comment, so pasting the sample runs exactly one request whatever the collection is called.
+    for (const mode of ["query", "retrieve"] as const) {
+      const curl = snippet(buildCollectionSnippets({ ...input, mode }), "curl");
+      const runnable = curl.split("\n").filter((line) => line.trim() !== "" && !line.trimStart().startsWith("#"));
+      assert.equal(runnable.length, 4, `${mode}: only the first command runs when the sample is pasted`);
+      assert.match(runnable[0]!, /^curl -sS -X POST 'https:\/\/rag\.example\.com/);
+      assert.ok(runnable.slice(1).every((line) => line.startsWith("  -")), "its own options are continuation lines");
+      // The options are named one per line, in their own column, and the stream header is named too.
+      for (const name of mode === "query" ? ["files", "metadata"] : ["k", "files", "metadata"]) {
+        assert.ok(curl.split("\n").some((line) => line.startsWith(`#    ${name.padEnd(10)}`) || line.startsWith(`#    ${name}     `)), `${mode}: ${name} is explained`);
+      }
+      assert.ok(!/^#\s{3}k\s/m.test(curl) || mode === "retrieve", `${mode}: no k line for /query, which takes none`);
+      assert.ok(curl.includes("-H 'Accept: text/event-stream'"), "the stage stream is named");
+      assert.ok(curl.includes("docs/user_api_endpoints.md"), "and the reference is pointed at");
+    }
+  });
+
+  it("keeps the values of the commented curl command escaped like the working one's", () => {
+    // The commented command is not run, but it is a copy of the working one, so its address and its key go through
+    // the same escapers (shellQuote, and commentText for the line): a value that breaks one breaks the other too.
+    for (const mode of ["query", "retrieve"] as const) {
+      const curl = snippet(buildCollectionSnippets({ ...input, mode }), "curl");
+      const word = `-H 'Authorization: Bearer rsk_abc'\\''"</script>'`;
+      assert.equal(curl.split(word).length, 3, `${mode}: the working and the commented command carry the same one shell word`);
+      const address = `'https://rag.example.com/v1/rag/collections/docs-1a2b3c4d5e/${mode}'`;
+      assert.equal(curl.split(address).length, 3, `${mode}: the address is one shell word in both`);
+      // No control character of any value reaches the sample, in a comment as anywhere else.
+      const raw = [...curl].filter((character) => {
+        const code = character.codePointAt(0)!;
+        return code !== 10 && (code < 32 || code === 0x2028 || code === 0x2029);
+      });
+      assert.deepEqual(raw.map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`), [], mode);
+    }
+  });
+
 
   it("tells what every MCP tool takes: the connection details against the server's own schemas", () => {
     // An assistant is set up from the connection details, so a tool argument the server takes and the sample does
