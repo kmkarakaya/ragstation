@@ -823,6 +823,14 @@ records if it should be filterable.
   compare the value's type and admit nothing. Both differences are known and held by an integration test that fails
   if a database starts answering exactly; neither is fixed, because making them exact means reading the field's type
   before every filtered search.
+- **Equality of a text value of several words is exact on four databases and a word match on Weaviate.** Chroma,
+  pgvector, Qdrant and OpenSearch compare the value as it is. Weaviate indexes a text field by its words — case
+  folded, order and separators lost — and equality there is "the value has every word of the filter's": probing
+  `{"section": "Alpha > Beta"}` against a collection holding both that path and `Beta > Alpha` admits both, and a
+  longer path such as `Alpha > Beta > Gamma` as well. Single-word values compare exactly there as everywhere;
+  numbers and booleans are exact on all five. Pinned by the same integration test; making it exact means
+  re-indexing the collection into properties declared with whole-value tokenization, which is a design decision
+  not yet taken.
 - **The keys are AND-ed** — every condition must hold. At most 8 keys, at most 32 values in one
   `in` or `nin` list, string values of 1 to 512 characters and none holding a NUL, and numbers of no greater
   magnitude than 9007199254740991 (`Number.MAX_SAFE_INTEGER`); anything beyond, or a malformed condition, is

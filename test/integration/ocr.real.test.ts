@@ -9,6 +9,12 @@ import { loadFileDocuments } from "../../src/ingestion/pipeline.js";
 import { readImage } from "../../src/ingestion/readers/image.js";
 import { readPdf } from "../../src/ingestion/readers/pdf.js";
 import { closeOcrWorkers, OCR_LOW_CONFIDENCE } from "../../src/ocr/tesseract.js";
+import { Document } from "@langchain/core/documents";
+import type { EmbeddingsInterface } from "@langchain/core/embeddings";
+import { splitDocumentsInProcess } from "../../src/ingestion/chunking.js";
+import { sourceTypeForExtension } from "../../src/ingestion/pipeline.js";
+import { normalizeMetadataFilter } from "../../src/metadataFilter.js";
+import { createMemoryVectorStoreAdapter } from "../../src/vectorStores/memory.js";
 
 const ocr = () => ({ languages: ["eng", "tur"], cacheDir: path.join(config.embedding.cacheDir, "ocr") });
 const corpus = (file: string) => path.resolve("test/eval/corpus", file);
@@ -95,6 +101,68 @@ describe("real OCR", () => {
     assert.match(result.documents[0].pageContent, /Arıza bildirimleri vardiya defterine yazılır/);
     assert.equal(result.documents[0].metadata.ocr, true);
     assert.ok(result.documents[0].metadata.ocrConfidence >= OCR_LOW_CONFIDENCE);
+  });
+
+  it("the OCR provenance fields filter a search end to end, through the request's own normalization", async () => {
+    // The positive half of what test/intrinsicMetadata.test.ts pins for the text layer: real OCR'd chunks of
+    // the scanned eval PDF carry `ocr`/`ocrConfidence`, and a request's `metadata` object — translated by the
+    // real `normalizeMetadataFilter` — selects exactly them. One text-layer file alongside makes the negation
+    // meaningful: `{"ocr": {"ne": true}}` must admit it and nothing OCR'd.
+    const files = ["scanned-travel-guide.pdf", "welcome.txt"];
+    const rows: Array<{ file: string; chunk: Document }> = [];
+    for (const file of files) {
+      const extension = file.slice(file.lastIndexOf("."));
+      const loaded = await loadFileDocuments({
+        filePath: corpus(file),
+        extension,
+        sourceType: sourceTypeForExtension(extension)!,
+        ocr: ocr(),
+      });
+      assert.equal(loaded.warnings.length, 0, `${file}: ${loaded.warnings.map((warning) => warning.message).join("; ")}`);
+      const chunks = await splitDocumentsInProcess(loaded.documents, { chunkSize: 1000, chunkOverlap: 200 });
+      assert.ok(chunks.length > 0, `${file}: no chunks`);
+      for (const chunk of chunks) rows.push({ file, chunk });
+    }
+    const scanned = rows.filter((row) => row.file === "scanned-travel-guide.pdf");
+    for (const { chunk } of scanned) {
+      assert.equal(chunk.metadata.ocr, true, "every scanned chunk is OCR-marked");
+      assert.equal(typeof chunk.metadata.ocrConfidence, "number");
+    }
+    for (const { chunk } of rows.filter((row) => row.file === "welcome.txt")) {
+      assert.equal(chunk.metadata.ocr, undefined, "a text-layer chunk never carries the mark");
+    }
+
+    const adapter = createMemoryVectorStoreAdapter();
+    const name = "rag_default_ocr_e2e";
+    await adapter.createCollection({ name, distanceMetric: "cosine" });
+    const store = adapter.vectorStore(name, {
+      embedDocuments: async (texts: string[]) => texts.map(() => [0]),
+      embedQuery: async () => [0],
+    } as unknown as EmbeddingsInterface);
+    const vectors = rows.map((_, index) => rows.map((_, other) => (other === index ? 1 : 0)));
+    await store.addVectors(vectors, rows.map((row) => row.chunk), { ids: rows.map((_, index) => `chunk-${index}`) });
+    const search = async (metadata: unknown) => {
+      const normalized = normalizeMetadataFilter(metadata);
+      const filter = await adapter.searchFilter({ collectionName: name, ...(normalized ? { metadata: normalized } : {}) });
+      const found = await store.similaritySearchVectorWithScore(rows.map(() => 0.5), rows.length, filter);
+      return found.map(([document]) => rows.findIndex((row) => row.chunk.metadata.chunkIndex === document.metadata.chunkIndex
+        && row.chunk.metadata.documentId === document.metadata.documentId));
+    };
+
+    const ocrd = await search({ ocr: true });
+    assert.ok(ocrd.length > 0);
+    assert.ok(ocrd.every((index) => rows[index]!.file === "scanned-travel-guide.pdf"), "only the scanned chunks");
+    assert.equal(ocrd.length, scanned.length, "all of them");
+
+    const textLayer = await search({ ocr: { ne: true } });
+    assert.ok(textLayer.length > 0);
+    assert.ok(textLayer.every((index) => rows[index]!.file === "welcome.txt"), "absent-or-different: the text layer, exactly");
+
+    const confidence = Math.min(...scanned.map((row) => row.chunk.metadata.ocrConfidence as number));
+    const confident = await search({ ocrConfidence: { gte: confidence } });
+    assert.ok(confident.length > 0, "the lowest-confidence chunk passes its own floor");
+    assert.ok(confident.every((index) => rows[index]!.file === "scanned-travel-guide.pdf"));
+    assert.equal((await search({ ocrConfidence: { gt: 100 } })).length, 0, "nothing scores above 100");
   });
 
   it("reports a truncated copy of the eval PNG with only FILE_OCR_INCOMPLETE through loadFileDocuments", async () => {

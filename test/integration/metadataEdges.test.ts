@@ -57,6 +57,7 @@ const LONG = "L".repeat(METADATA_FILTER_MAX_VALUE_LENGTH);
 const KV = jsonMetadataKey("v");
 const KN = jsonMetadataKey("n");
 const KB = jsonMetadataKey("b");
+const KW = jsonMetadataKey("w");
 
 /** The chunks every case is asked about, in the order they are written. */
 const CASES: Case[] = [
@@ -88,6 +89,14 @@ const CASES: Case[] = [
   { id: "key-space", written: { [jsonMetadataKey("with space")]: "yes" } },
   { id: "key-unicode", written: { [jsonMetadataKey("şehir")]: "yes" } },
   { id: "key-none", written: {} },
+  // Multi-word text values of one key whose tokens overlap: the same words in another order, without the
+  // separator, and a longer value the query's words are a subset of. Exact equality tells the four apart;
+  // Weaviate's word tokenization does not — see MULTIWORD_EQ_DIVERGES. They stand for `section`'s heading
+  // paths, the first long multi-word values a filter can name.
+  { id: "words-a-b", written: { [KW]: "Alpha > Beta" } },
+  { id: "words-b-a", written: { [KW]: "Beta > Alpha" } },
+  { id: "words-ab-nosep", written: { [KW]: "Alpha Beta" } },
+  { id: "words-a-b-g", written: { [KW]: "Alpha > Beta > Gamma" } },
 ];
 
 /** The probes: one question per case, each normalized exactly as a request's `metadata` object is. */
@@ -140,6 +149,10 @@ function probes(): Probe[] {
     // Absent-or-different on a key no chunk carries means *everything* matches — the one case where the negation
     // is a no-op. Weaviate errors all the same; see MISSING_KEY_DIVERGES.
     ask("ne on a key no chunk carries", { "nobody.holds.this": { ne: "yes" } }),
+    // Equality of a multi-word text value: the reference admits exactly the chunk whose value it is. Weaviate
+    // tokenizes the text property by words and `Equal` is every query token present — order, separators and
+    // extra trailing words all lost — so it admits the other three as well; see MULTIWORD_EQ_DIVERGES.
+    ask("eq a multi-word text value", { w: "Alpha > Beta" }),
   ];
 }
 
@@ -178,6 +191,24 @@ const TEXT_RANGE_DIVERGES: Record<string, "error" | "wrong answers"> = {
   weaviate: "error",
   opensearch: "wrong answers",
 };
+
+/**
+ * Equality of a **multi-word text value**. The reference — and the four other databases — admit exactly the
+ * chunk whose stored value it is. **Weaviate does not**: a metadata key becomes a text property with the default
+ * word tokenization (only `sourcePath` is declared with `field` tokenization, so a whole path is one token), and
+ * `Equal` on a word-tokenized property is "every query token present in the value" — case-folded, order lost,
+ * separators lost, and a longer value whose tokens are a superset admitted as well. Probed live: of the chunks
+ * carrying `Alpha > Beta`, `Beta > Alpha`, `Alpha Beta` and `Alpha > Beta > Gamma`, the equality
+ * `{"w": "Alpha > Beta"}` admits all four. This is the store difference `docs/architecture.md` left unpinned,
+ * now pinned, and it is easiest to hit on `section` — the first long multi-word value a filter can name, where
+ * `A > B` and `B > A` are different heading paths.
+ *
+ * Not fixed here: the fix is the property's tokenization, which Weaviate fixes at creation — auto-schema creates
+ * the metadata properties with the default before the adapter can declare them — so making equality exact means
+ * declaring the properties with `field` tokenization, and a collection already indexed keeps its word-tokenized
+ * properties until a re-index. That trade-off is the maintainer's to weigh, not guesswork here.
+ */
+const MULTIWORD_EQ_DIVERGES: Record<string, "wrong answers"> = { weaviate: "wrong answers" };
 
 const dummyEmbeddings = {
   embedDocuments: async (texts: string[]) => texts.map(() => [1, 0, 0]),
@@ -272,6 +303,20 @@ describe("metadata filter at the edges its validation allows", () => {
     }
   });
 
+  it("Weaviate's token equality of a multi-word text value still admits the same words in any order", () => {
+    const run = results.find((entry) => entry.store === "weaviate");
+    if (!run) return; // the run of another database on this machine
+    const probe = run.probes.find((entry) => entry.name === "eq a multi-word text value")!;
+    assert.deepEqual(probe.expected, ["words-a-b"], "the reference: exactly the chunk whose value it is");
+    assert.equal(probe.same, false, "weaviate now answers exactly; remove it from MULTIWORD_EQ_DIVERGES");
+    assert.ok(probe.answered?.includes("words-b-a"), "the same words in the other order are admitted");
+    assert.ok(probe.answered?.includes("words-a-b-g"), "a longer value with one more word is admitted");
+    for (const other of results.filter((entry) => entry.store !== "weaviate")) {
+      const theirs = other.probes.find((entry) => entry.name === "eq a multi-word text value")!;
+      assert.equal(theirs.same, true, `${other.store}: ${JSON.stringify(theirs)}`);
+    }
+  });
+
   it("the negation of a key no chunk carries is everything — except where the schema does not have the property", () => {
     for (const run of results) {
       const probe = run.probes.find((entry) => entry.name === "ne on a key no chunk carries")!;
@@ -289,5 +334,6 @@ describe("metadata filter at the edges its validation allows", () => {
 function pinned(store: string, probe: { name: string }): boolean {
   if (probe.name === "range on a text key") return store in TEXT_RANGE_DIVERGES;
   if (probe.name === "eq on a key no chunk carries" || probe.name === "ne on a key no chunk carries") return store in MISSING_KEY_DIVERGES;
+  if (probe.name === "eq a multi-word text value") return store in MULTIWORD_EQ_DIVERGES;
   return false;
 }
