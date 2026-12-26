@@ -7,7 +7,7 @@ import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
 import { listVisibleRagCollections, requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
 import { collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
-import { normalizeMetadataFilter, MetadataFilterError, type NormalizedMetadataFilter } from "../metadataFilter.js";
+import { normalizeMetadataFilter } from "../metadataFilter.js";
 import { resolveSearchFiles } from "../documents/searchFiles.js";
 import { auditSafeText } from "../observability/auditThrottle.js";
 import { answerQuestion } from "../rag.js";
@@ -144,16 +144,9 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
   const searchFiles = z.array(z.string().trim().min(1)).min(1).optional();
   // `metadata` is validated by normalizeMetadataFilter, not by zod: the conditions' errors are worded for the
   // caller ("metadata.year.gte must be a number"), which a zod union of every shape would not survive readably.
+  // A refused condition (MetadataFilterError) is mapped to the 400 INVALID_METADATA_FILTER by buildErrorReply,
+  // the one home of the error-to-answer mapping, so the MCP search tool answers it the same way.
   const metadataConditions = z.record(z.string(), z.unknown()).optional();
-  /** The request's `metadata` as the normalized stored-key filter, or the 400 its own words describe. */
-  const parseMetadataFilter = (value: unknown): NormalizedMetadataFilter | undefined => {
-    try {
-      return normalizeMetadataFilter(value);
-    } catch (error) {
-      if (error instanceof MetadataFilterError) throw new HttpError(400, "INVALID_METADATA_FILTER", error.message);
-      throw error;
-    }
-  };
   const retrieveSchema = z.strictObject({
     question: z.string().trim().min(1),
     k: z.number().int().positive().max(MAX_RETRIEVAL_K).optional(),
@@ -202,7 +195,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
       // The metadata conditions the chunks must satisfy, validated and translated to the stored keys. Like the file
       // names above, before the stream opens: a malformed condition is a 400 in both modes, not an error event of a
       // stream that already started.
-      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
+      const metadataFilter = normalizeMetadataFilter(parsed.data.metadata);
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       // What the search learns goes into this request's one audit row (written by the request log, also on failure).
@@ -299,7 +292,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         : undefined;
       // As /retrieve: the conditions are validated before the stream opens, so a malformed one is a 400 in both
       // modes.
-      const metadataFilter = parseMetadataFilter(parsed.data.metadata);
+      const metadataFilter = normalizeMetadataFilter(parsed.data.metadata);
       if (wantsStageStream(req)) stream = openStageStream(res);
 
       const audit = questionAuditDetails(parsed.data.question, runtimeConfig);

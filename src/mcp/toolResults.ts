@@ -553,6 +553,13 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
   EMBEDDING_PROVIDER_ERROR: "The collection's embedding service refused the search.",
   EMBEDDING_DIMENSION_MISMATCH: "The collection's index does not fit its embedding model, so it cannot be searched. Its owner must re-index it.",
   INVALID_REQUEST_BODY: "The arguments of the call are not valid.",
+  // A search with a `metadata` filter the validation refused: the model can act on this one, so the sentence says
+  // what to do next, and the reason — the reply's own message, worded for the caller from the caller's own filter —
+  // follows it (metadataReason).
+  INVALID_METADATA_FILTER: "The `metadata` filter is not valid, so nothing was searched. Change what the reason names and search again:",
+  // A search with a `metadata` filter on a collection indexed before metadata filtering existed: only its owner can
+  // act on this one, so the sentence says what the owner must do and what to do after.
+  METADATA_FILTER_NEEDS_REINDEX: "This collection was indexed before metadata filtering existed, so a search with a `metadata` filter cannot read it. Its owner must re-index the collection; then search again with the filter.",
   // A search that named documents: the model can act on this one, so the sentence says what to do next.
   SEARCH_FILES_NOT_FOUND: `One of the files or folders you named is not in this collection, so nothing was searched. Call ${MCP_TOOL_NAMES.documents} to read the names the collection holds and search again with one of them.`,
   SEARCH_FILES_TOO_MANY: "The files you named, or the folders you named after their documents are counted, are more than one search may read. Search again with fewer, or search the whole collection by leaving the files out.",
@@ -615,9 +622,20 @@ export function toolError(error: unknown, context: RequestContext, subject: Tool
   return {
     code,
     statusCode: reply.statusCode,
-    text: `${code}: ${sentence}${fileSuggestions(reply.body.details)}${again} (request id ${context.requestId})`,
+    text: `${code}: ${sentence}${fileSuggestions(reply.body.details)}${metadataReason(code, reply.body.message)}${again} (request id ${context.requestId})`,
     auditMessage: auditErrorMessage(code, reply.body.message),
   };
+}
+
+/**
+ * The reason of a refused `metadata` filter, appended to its sentence when it has one. The other codes' messages
+ * may name the embedding service or the index (the reason they stay out of the tool's text); INVALID_METADATA_FILTER's
+ * cannot — it is worded for the caller from the caller's own filter ("metadata.year.gte must be a number"), so it is
+ * the one message safe and useful to give the model: it names the condition to change, and the model can change it
+ * and search again. Like the file suggestions, it is the reply's own text, and the audit row keeps it too.
+ */
+function metadataReason(code: string, message: string | undefined): string {
+  return code === "INVALID_METADATA_FILTER" && message ? ` ${message}` : "";
 }
 
 /**

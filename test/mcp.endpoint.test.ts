@@ -230,7 +230,7 @@ describe("the MCP endpoint", () => {
     }
     const search = tools.find((tool: any) => tool.name === SEARCH);
     assert.deepEqual(search.inputSchema.required, ["question"]);
-    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k", "files"], "no collection to choose: the key has one");
+    assert.deepEqual(Object.keys(search.inputSchema.properties), ["question", "k", "files", "metadata"], "no collection to choose: the key has one");
     assert.equal(search.inputSchema.properties.k.maximum, 50);
     assert.equal(search.inputSchema.properties.question.maxLength, undefined, "the rules of /retrieve: no maximum of its own");
     assert.match(search.inputSchema.properties.k.description, /the collection's own number \(5\)/);
