@@ -479,8 +479,9 @@ paths:
         before the protocol (key, origin, rate limit, body) are ApiErrorResponse bodies; protocol errors are
         JSON-RPC errors, and a failed tool call is a tool result with `isError` true whose text starts with the
         error code, is worded for the tool that failed, says whether to try again, and never carries the error's
-        own message. GET and DELETE are answered
-        405 (Allow POST). The protocol: https://modelcontextprotocol.io/specification.
+        own message — the one exception is a refused metadata filter (INVALID_METADATA_FILTER), whose message is
+        worded for the caller from the caller's own filter and names the condition to change. GET and DELETE are
+        answered 405 (Allow POST). The protocol: https://modelcontextprotocol.io/specification.
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - name: MCP-Protocol-Version
@@ -4534,7 +4535,8 @@ components:
         filter can fuse fewer keyword hits than the limit, never wrong ones. A collection indexed before this
         feature existed holds nothing the database could match, so a filtered search of one is 409
         METADATA_FILTER_NEEDS_REINDEX until it is re-indexed (OpenSearch indexes only; the other databases filter
-        what they already hold).
+        what they already hold). The MCP search tool's `metadata` argument (ragstation_search at POST
+        /v1/rag/mcp) is this same filter, with the same validation and the same errors.
       additionalProperties:
         description: >-
           One condition of one field path: a scalar for equality, or an object of operators (`in` with a list,
