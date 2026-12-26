@@ -293,18 +293,21 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
         // The same bag schema /retrieve uses: zod only checks it is an object, the conditions are validated by the
         // one normalizeMetadataFilter /retrieve runs, and a refused one is the same 400 INVALID_METADATA_FILTER
         // (buildErrorReply maps it; the tool's text carries the reason, worded for the caller).
-        .meta({ examples: [{ pageNumber: { gte: 30, lte: 45 } }, { sourceType: { in: ["csv", "xlsx"] } }, { author: "Smith" }] })
+        .meta({ examples: [{ pageNumber: { gte: 30, lte: 45 } }, { sourceType: { in: ["csv", "xlsx"] } }, { author: "Smith" }, { status: { ne: "draft" } }] })
         .describe("To search only some of what the index stores: the metadata a matching chunk must carry, an object whose keys are AND-ed. "
           + "A key is an intrinsic field every chunk carries — `pageNumber`/`pageEnd` (PDF), `slideNumber` (PPTX), "
           + "`section` (Markdown, DOCX, PPTX, HTML, EPUB), `rowStart`/`rowEnd` (CSV, XLSX), `sheet` (XLSX), `recordId` "
           + "(JSON, JSON Lines), `sourceType` (every chunk: `pdf`, `csv`, …), `ocr`/`ocrConfidence` of the chunks read "
           + "by OCR — or a field path of the collection's JSON and JSON Lines records (`author`, `year`, a nested "
-          + "`author.name`). A plain value is the equality shorthand ({\"author\": \"Smith\"}); an object holds `in` "
-          + "(a list the stored value is one of) or the numeric range bounds `gt`/`gte`/`lt`/`lte` "
-          + "({\"year\": {\"gte\": 2020, \"lt\": 2024}}). The intrinsic fields have fixed types (`pageNumber` numbers, "
-          + "`section`, `sheet`, `sourceType` and `recordId` strings, `ocr` a boolean), and a condition of the wrong "
-          + "type is refused with its reason. At most 8 keys. Combines with `files`: both apply. Left out, the whole "
-          + "collection is searched."),
+          + "`author.name`). A plain value is the equality shorthand ({\"author\": \"Smith\"}); an object holds `ne` "
+          + "(one value the stored one differs from), `in` (a list the stored value is one of), `nin` (its negation) "
+          + "or the numeric range bounds `gt`/`gte`/`lt`/`lte` "
+          + "({\"year\": {\"gte\": 2020, \"lt\": 2024}}). The negations are absent-or-different: a chunk that does not "
+          + "carry the key satisfies `ne`/`nin`, so {\"ocr\": {\"ne\": true}} reads the passages no OCR touched, while "
+          + "the other operators ask for the field to be there. The intrinsic fields have fixed types (`pageNumber` "
+          + "numbers, `section`, `sheet`, `sourceType` and `recordId` strings, `ocr` a boolean), and a condition of the "
+          + "wrong type is refused with its reason. At most 8 keys. Combines with `files`: both apply. Left out, the "
+          + "whole collection is searched."),
     }),
     outputSchema: searchOutputSchema,
     annotations: READ_ONLY,

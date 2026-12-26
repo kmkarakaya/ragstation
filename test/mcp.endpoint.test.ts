@@ -244,9 +244,13 @@ describe("the MCP endpoint", () => {
     // schema (not a union), described for the assistant, with neutral examples as `files` carries.
     const metadata = search.inputSchema.properties.metadata;
     assert.equal(metadata.type, "object");
-    assert.deepEqual(metadata.examples, [{ pageNumber: { gte: 30, lte: 45 } }, { sourceType: { in: ["csv", "xlsx"] } }, { author: "Smith" }]);
+    assert.deepEqual(metadata.examples, [{ pageNumber: { gte: 30, lte: 45 } }, { sourceType: { in: ["csv", "xlsx"] } }, { author: "Smith" }, { status: { ne: "draft" } }]);
     assert.match(metadata.description, /intrinsic field every chunk carries/);
     assert.match(metadata.description, /Combines with `files`: both apply/);
+    // The negations are part of the filter the tool runs (the same normalizeMetadataFilter /retrieve runs), and
+    // absent-or-different is the one thing an assistant cannot guess from the operator's name.
+    assert.match(metadata.description, /`ne` .*`in` .*`nin`/);
+    assert.match(metadata.description, /absent-or-different/);
     assert.match(search.description, /give the `metadata` the chunks must carry/);
 
     const called = await legacy("tools/call", { name: SEARCH, arguments: { question: "How many leave days?" } }, bearer, 3);
@@ -1491,7 +1495,7 @@ describe("the MCP endpoint", () => {
       [{ section: { gte: 3 } }, /a range compares numbers/],
       [{ pageNumber: "5" }, /can never equal it/],
       [{ ocr: { gte: 0 } }, /ocr is a boolean field/],
-      [{ author: { ne: "Smith" } }, /unknown or mixed operators/],
+      [{ author: { exists: true } }, /unknown or mixed operators/],
       [{ author: {} }, /empty condition/],
       [{ "a..b": "x" }, /field paths/],
       [{ author: "" }, /may not be empty/],
