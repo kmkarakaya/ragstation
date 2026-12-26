@@ -40,8 +40,9 @@ export function isPassageOfLastSearch(passages, value) {
  *
  * `control` is the panel's own choice of widget for an argument, by name and type (nothing about which tool it is
  * on): "passage" for a passage id (the last search's passages are offered next to it), "documents" for a list of
- * file names (the collection's document list fills it), "number" / "boolean" for those types and "lines" for any
- * other list (one item per line). Everything else is a text field.
+ * file names (the collection's document list fills it), "number" / "boolean" for those types, "lines" for any
+ * other list (one item per line) and "json" for an object (the JSON typed in it, sent as the object it parses to).
+ * Everything else is a text field.
  */
 export function mcpToolFields(tool) {
     const properties = schemaProperties(tool);
@@ -61,6 +62,7 @@ function fieldControl(name, property) {
     if (property?.type === "integer" || property?.type === "number") return "number";
     if (property?.type === "boolean") return "boolean";
     if (property?.type === "array") return name === "files" && property?.items?.type === "string" ? "documents" : "lines";
+    if (property?.type === "object") return "json";
     if (name === "passageId") return "passage";
     return "text";
 }
@@ -108,6 +110,20 @@ function argumentFor(property, value) {
             const items = Array.isArray(value) ? value : String(value ?? "").split(/\r?\n/);
             const list = items.map((item) => String(item).trim()).filter((item) => item !== "");
             return list.length > 0 ? list : undefined;
+        }
+        case "object": {
+            // An object typed in as JSON (a metadata filter, today): sent as the object it parses to. Empty sends
+            // nothing. Text that is not a JSON object goes as it is, and the server's own validation refuses it with
+            // its message — never dropped here, so a filter the user meant is never silently left out of the call.
+            const text = String(value ?? "").trim();
+            if (text === "") return undefined;
+            try {
+                const parsed = JSON.parse(text);
+                if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+            } catch {
+                // Not JSON at all: the raw text is what the call carries, and the answer says what is wrong.
+            }
+            return text;
         }
         default: {
             const text = String(value ?? "").trim();

@@ -199,7 +199,7 @@ function renderField(tool, field) {
     return box;
 }
 
-/** A field the panel has no special control for: a number, a checkbox, a list of lines or plain text. */
+/** A field the panel has no special control for: a number, a checkbox, a list of lines, a JSON object or plain text. */
 function renderPlainControl(box, field) {
     const value = mcp.values[field.name];
     if (field.control === "boolean") {
@@ -211,14 +211,16 @@ function renderPlainControl(box, field) {
         box.appendChild(input);
         return;
     }
-    const input = createEl(field.control === "lines" ? "textarea" : "input", FIELD_CLASS);
+    // A list of lines and a JSON object are both typed in as text; everything else is a single-line field.
+    const multiline = field.control === "lines" || field.control === "json";
+    const input = createEl(multiline ? "textarea" : "input", FIELD_CLASS);
     input.id = fieldId(field);
     if (field.control === "number") {
         input.type = "number";
         input.step = "1";
         if (field.min !== undefined) input.min = String(field.min);
         if (field.max !== undefined) input.max = String(field.max);
-    } else {
+    } else if (!multiline) {
         input.type = "text";
     }
     input.value = value === undefined || value === null ? "" : String(value);
