@@ -6416,7 +6416,8 @@ components:
                 description: >-
                   chat-widget, javascript, curl, powershell and python ask the collection through /v1/rag.
                   mcp-connection and mcp-setup-prompt are the agent-neutral MCP setup: mcp-connection lists the
-                  server's name, address, transport, header and tool names for a manual setup of any MCP client;
+                  server's name, address, transport, header, and every tool with the arguments it takes, for a
+                  manual setup of any MCP client;
                   mcp-setup-prompt is one English text, filled in with the same values, that the user pastes into
                   any coding assistant, which then adds the server to its own MCP settings in its own format.
                   Neither names one assistant's command or file format.
