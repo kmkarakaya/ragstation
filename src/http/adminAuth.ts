@@ -142,6 +142,8 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/file-content\/?$/, capability: "read", actionTokenRequired: false },
   { method: "POST", pattern: /^\/v1\/admin\/collections\/[^/]+\/files\/?$/, capability: "manageDocuments", actionTokenRequired: true },
   { method: "DELETE", pattern: /^\/v1\/admin\/collections\/[^/]+\/files\/[^/]+\/?$/, capability: "manageDocuments", actionTokenRequired: true },
+  // Taking a document out of search (and back) changes what every searcher finds, like a delete: admins only, token required.
+  { method: "PATCH", pattern: /^\/v1\/admin\/collections\/[^/]+\/files\/[^/]+\/?$/, capability: "manageDocuments", actionTokenRequired: true },
   // Access keys (and code samples that show one) are admin-only; samples with a placeholder need read only.
   { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/access-keys\/?$/, capability: "manageAccessKeys", actionTokenRequired: false },
   { method: "POST", pattern: /^\/v1\/admin\/collections\/[^/]+\/access-keys\/?$/, capability: "manageAccessKeys", actionTokenRequired: true },

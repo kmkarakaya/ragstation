@@ -1249,11 +1249,12 @@ Upload, list, open, replace and delete the documents of a collection. Every coll
 
 - After an upload (new or replaced document), the collection's `indexState` becomes `reindex_required` with `documentsChanged: true` until the next successful reindex (`POST /v1/admin/collections/:collectionId/reindex`). Until then, searches use the previous content.
 - A delete takes effect in search right away: the document's chunks are removed from the active index (vector and keyword index), so no reindex is needed (and the last document of a collection can be removed too).
+- A document can also be taken **out of search without deleting it** (`PATCH .../files/:fileName` with `{"searchable": false}`): its chunks leave the active index at once, the file stays in the collection and in the listing marked as hidden, and index jobs skip it while it is hidden — for a document that must not be found for a while but must not be lost either, such as a superseded policy kept for the record.
 
 Rules for every upload and delete:
 
-- While a reindex job of the collection is queued or running, uploads and deletes return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
-- A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself.
+- While a reindex job of the collection is queued or running, uploads, deletes and the searchable switch return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
+- A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself. The searchable switch is the one exception: it writes nothing to the folder — the registry alone remembers it — so it works for folder collections too.
 - Supported types: `.txt`, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub`, `.csv`, `.xlsx`, `.json`, `.jsonl` (the list is `uploads.extensions` in `GET /v1/admin/server-info`). An image is only indexed when the collection has [OCR](#ocr) on. File names are plain names (no paths), may not start with a dot, and may not contain `< > : " | ? *` or control characters. UTF-8 names (for example Turkish characters) are kept.
 - Each file may be at most `maxUploadFileSizeMb` (Settings > Uploads; default 50 MB; larger files return `413 FILE_TOO_LARGE`), at most 20 files per request (`400 TOO_MANY_FILES`).
 - Uploads and deletes need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
@@ -1271,9 +1272,9 @@ Example response:
   "sourceFolder": null,
   "writable": true,
   "files": [
-    { "name": "handbook.pdf", "sizeBytes": 248331, "modifiedAt": "2026-11-18T10:12:03.000Z", "supported": true, "ocrNeed": "scanned_pages" },
-    { "name": "photo.png", "sizeBytes": 184320, "modifiedAt": "2026-11-18T10:14:00.000Z", "supported": true, "ocrNeed": "image_file" },
-    { "name": "notes.txt", "sizeBytes": 1520, "modifiedAt": "2026-11-18T10:15:00.000Z", "supported": true, "ocrNeed": null }
+    { "name": "handbook.pdf", "sizeBytes": 248331, "modifiedAt": "2026-11-18T10:12:03.000Z", "supported": true, "searchable": true, "ocrNeed": "scanned_pages" },
+    { "name": "photo.png", "sizeBytes": 184320, "modifiedAt": "2026-11-18T10:14:00.000Z", "supported": true, "searchable": true, "ocrNeed": "image_file" },
+    { "name": "notes.txt", "sizeBytes": 1520, "modifiedAt": "2026-11-18T10:15:00.000Z", "supported": true, "searchable": false, "ocrNeed": null }
   ],
   "fileCount": 3,
   "totalBytes": 434171,
@@ -1281,7 +1282,7 @@ Example response:
 }
 ```
 
-`indexState` is abbreviated here; it has the same shape as in `GET /v1/admin/collections/:collectionId`. `name` is the file name; `supported: false` marks files the indexer skips. `sourceFolder` is the [server folder](#server-folders) the collection reads, or `null` for uploaded documents; `writable` is `false` for a folder collection (its files cannot be uploaded or deleted here). For a folder collection `name` is relative to the folder, with `/` separators, and may include subfolders (`2026/leave.pdf`).
+`indexState` is abbreviated here; it has the same shape as in `GET /v1/admin/collections/:collectionId`. `name` is the file name; `supported: false` marks files the indexer skips. `searchable: false` marks a document taken out of search (see the PATCH below): it is listed like every other file — the switch hides it from searchers, never from the admins who manage the collection. `sourceFolder` is the [server folder](#server-folders) the collection reads, or `null` for uploaded documents; `writable` is `false` for a folder collection (its files cannot be uploaded or deleted here). For a folder collection `name` is relative to the folder, with `/` separators, and may include subfolders (`2026/leave.pdf`).
 
 `ocrNeed` says whether the file needs [OCR](#ocr) to be searchable at all, and why:
 
@@ -1345,6 +1346,32 @@ Files that cannot be accepted are listed in `rejected` (`UNSUPPORTED_FILE` or `I
 Deletes one document and returns `204 No Content`. URL-encode the name (for example `my%20notes.md`). An unknown name returns `404 DOCUMENT_NOT_FOUND`.
 
 If the collection has an active index, the document's chunks are removed from it first, and the collection's `chunkCount` and `documentCount` are lowered accordingly and `indexedFileCount` by one; the document no longer appears in search results. If the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is deleted, so the request can be retried.
+
+### `PATCH /v1/admin/collections/:collectionId/files/:fileName`
+
+Takes one document out of search (`{"searchable": false}`) or puts it back (`true`) — without touching the file itself. URL-encode the name; a document in a subfolder of a server folder collection encodes its slashes too (`policies%2F2024%2Fleave.pdf`).
+
+```json
+{ "searchable": false }
+```
+
+**Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. Needs no re-index and no re-reading of anything; the answer is immediate:
+
+```json
+{ "fileName": "old-policy.pdf", "searchable": false }
+```
+
+**Showing again** starts an incremental re-index that reads the document back in, and the answer carries the job:
+
+```json
+{ "fileName": "old-policy.pdf", "searchable": true, "reindexJob": { "id": "job_01J…", "status": "queued" } }
+```
+
+The document is searchable again when the job finishes (an incremental job copies the unchanged files, so only the returning one is read and embedded). No job is started — `reindexJob` is `null` — when there is nothing to restore into: the collection was never indexed, or the file is gone from its folder (then the switch is simply forgotten). If the re-index cannot start because the embedding model cannot be reached, the document stays hidden and the error says why, so the request can be retried.
+
+Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
+
+Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit.
 
 ### `GET /v1/admin/collections/:collectionId/file-content`
 

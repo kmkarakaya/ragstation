@@ -247,7 +247,7 @@ curl -X POST $BASE/v1/rag/collections/<collection-id>/retrieve \
 
 The same flow in Windows PowerShell is in [docs/http_workflows.md](docs/http_workflows.md) (uploads use `curl.exe`, because Windows PowerShell 5.1 cannot send files with `Invoke-RestMethod`).
 
-List the documents with `GET /v1/admin/collections/<collection-id>/files` and delete one with `DELETE /v1/admin/collections/<collection-id>/files/<file-name>` (URL-encode names with spaces); a deleted document is removed from the index at once. Deleting the collection deletes its documents too. Files are limited to 50 MB each by default (Settings > Uploads). Details of the sign-in and action tokens: [Level 6](#level-6--sign-in-users-and-settings) and [docs/http_workflows.md](docs/http_workflows.md).
+List the documents with `GET /v1/admin/collections/<collection-id>/files` and delete one with `DELETE /v1/admin/collections/<collection-id>/files/<file-name>` (URL-encode names with spaces); a deleted document is removed from the index at once. To keep a document but take it out of search — a superseded policy kept for the record — send `PATCH` on the same address with `{"searchable": false}`; its chunks leave the index at once and index jobs skip it until `{"searchable": true}` reads it back in. Deleting the collection deletes its documents too. Files are limited to 50 MB each by default (Settings > Uploads). Details of the sign-in and action tokens: [Level 6](#level-6--sign-in-users-and-settings) and [docs/http_workflows.md](docs/http_workflows.md).
 
 Uploaded files are kept in the collection's own folder on the server (`./data/collections/<collection-id>`). A collection reads no other folder, except a server folder an admin chose as below.
 

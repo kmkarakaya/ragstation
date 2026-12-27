@@ -144,6 +144,12 @@ export async function buildPhysicalCollection(input: {
    * are read again and the others are copied. A file missing here, or held `true`, is read again.
    */
   knownOcrNeeds?: Map<string, boolean>;
+  /**
+   * Documents taken out of search, as names relative to the collection's folder with "/" separators: this build
+   * neither reads them nor copies their chunks from the active index, exactly as if they were not in the folder
+   * (the source snapshot stays folder-wide, so hiding never shows as a folder change).
+   */
+  hiddenSourceFiles?: ReadonlySet<string>;
   deps?: {
     analyzeIndexingSource?: typeof analyzeIndexingSource;
     /** Replaces collection creation (tests); defaults to the adapter. */
@@ -428,6 +434,7 @@ export async function buildPhysicalCollection(input: {
       logEvent: input.logEvent,
       loadFile,
       signal,
+      ...(input.hiddenSourceFiles?.size ? { skipSourceFiles: input.hiddenSourceFiles } : {}),
     }).catch((error: unknown) => {
       // Only the collection's own folder missing means "nothing uploaded yet"; any other missing path is a real error.
       const missing = error as NodeJS.ErrnoException;

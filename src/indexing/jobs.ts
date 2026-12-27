@@ -201,6 +201,16 @@ export async function runIndexJob(input: {
           console.warn(`Failed to read the OCR of the documents of ${collection.id}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
+      // Documents taken out of search: the build neither reads them nor copies their chunks, exactly as if they
+      // were not in the folder. The names are already in the shape the scan compares (relative, "/" separators).
+      // Nothing here is fatal: a missing answer means nothing is skipped, which is the visible state of every file.
+      let hiddenSourceFiles: Set<string> | undefined;
+      try {
+        const hidden = await registry.listHiddenDocuments({ tenantId: collection.tenantId }, collection.id);
+        if (hidden.length > 0) hiddenSourceFiles = new Set(hidden);
+      } catch (error) {
+        console.warn(`Failed to read the hidden documents of ${collection.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
       const recordOcrNeeds = async (needs: Array<{ filePath: string; ocrNeed: OcrNeed }>): Promise<void> => {
         try {
           const files = [];
@@ -277,6 +287,7 @@ export async function runIndexJob(input: {
         onEvent: (event) => recordJobEvent(registry, jobId, event),
         mode: job.requestedMode,
         knownOcrNeeds,
+        ...(hiddenSourceFiles ? { hiddenSourceFiles } : {}),
         onOcrNeeds: recordOcrNeeds,
         // The job record shows the mode and the reuse counts while the job runs.
         onPlan: async (plan) => {

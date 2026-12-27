@@ -340,6 +340,8 @@ async function runBuild(input: {
   parser?: typeof inProcessParser;
   /** What the collection's last index knows about each file's OCR (jobs.ts reads it from the registry). */
   knownOcrNeeds?: Map<string, boolean>;
+  /** Documents taken out of search (jobs.ts reads them from the registry), relative names with "/" separators. */
+  hiddenSourceFiles?: ReadonlySet<string>;
   /** Makes the vector write fail (the build then fails and cleans up). */
   failWrite?: boolean;
 }) {
@@ -362,6 +364,7 @@ async function runBuild(input: {
     },
     onOcrNeeds: (needs) => { ocrNeeds.push(...needs); },
     ...(input.knownOcrNeeds ? { knownOcrNeeds: input.knownOcrNeeds } : {}),
+    ...(input.hiddenSourceFiles ? { hiddenSourceFiles: input.hiddenSourceFiles } : {}),
     deps: {
       parser: input.parser ?? inProcessParser,
       createCollection: async () => {},
@@ -567,6 +570,60 @@ describe("incremental re-index", () => {
     assert.deepEqual(
       second.target.records.map(({ id, document, vector }) => ({ id, document, vector })),
       first.target.records.map(({ id, document, vector }) => ({ id, document, vector })),
+    );
+  });
+
+  it("a hidden document is neither read nor copied: the re-index gives exactly what its deletion gives", async () => {
+    const source = path.join(dir, "hidden-docs");
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source, "visible.txt"), paragraph("visible", 8));
+    await fs.writeFile(path.join(source, "secret.txt"), paragraph("secret", 6));
+    await fs.mkdir(path.join(source, "nested"));
+    await fs.writeFile(path.join(source, "nested", "inner.txt"), paragraph("inner", 5));
+    const collection = baseCollection(source);
+
+    const first = await runBuild({ collection, version: "v1" });
+    assert.equal(first.result.indexedFileCount, 3);
+
+    // secret.txt and nested/inner.txt are taken out of search. The incremental re-index must not copy their
+    // chunks from the active index (they are there), must not read them again (no re-embedding), and must give
+    // exactly the index it gives when the files are simply absent — the same behaviour a folder deletion has.
+    const active = memoryStore(first.target.records);
+    const hidden = await runBuild({
+      collection: indexedCollection(collection, "v1"),
+      version: "v2",
+      active,
+      hiddenSourceFiles: new Set(["secret.txt", "nested/inner.txt"]),
+    });
+    assert.equal(hidden.result.mode, "incremental");
+    assert.equal(hidden.result.indexedFileCount, 1, "only visible.txt is in the new index");
+    assert.ok(
+      hidden.target.records.every((record) => /[\\/]visible\.txt$/.test(String(record.metadata.sourcePath))),
+      "no chunk of a hidden document is carried over",
+    );
+    const visibleChunks = first.target.records.filter((record) => /[\\/]visible\.txt$/.test(String(record.metadata.sourcePath))).length;
+    assert.equal(hidden.result.chunkCount, visibleChunks);
+    assert.equal(hidden.result.reusedFileCount, 1, "visible.txt is copied, hidden files are not");
+    assert.equal(hidden.embedded.length, 0, "nothing was read again — the hidden files least of all");
+    assert.equal(
+      active.reads.chunkIds,
+      visibleChunks,
+      "only the copied file's texts and vectors were read back; the hidden files' chunks were never touched",
+    );
+
+    // And a full re-index skips them all the same (nothing copies in a full build; the skip is the scan's).
+    const full = await runBuild({
+      collection: indexedCollection(collection, "v1"),
+      version: "v3",
+      mode: "full",
+      hiddenSourceFiles: new Set(["secret.txt", "nested/inner.txt"]),
+    });
+    assert.equal(full.result.indexedFileCount, 1);
+    assert.equal(full.result.chunkCount, visibleChunks);
+    assert.deepEqual(
+      full.embedded.sort(),
+      first.embedded.filter((text) => text.includes("visible")).sort(),
+      "only visible.txt's texts were embedded",
     );
   });
 

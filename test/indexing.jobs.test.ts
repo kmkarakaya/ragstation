@@ -211,6 +211,9 @@ describe("indexing jobs", () => {
       listDocumentOcrNeeds: async () => [],
       recordDocumentOcrNeeds: async () => {},
       removeDocumentOcrNeeds: async () => {},
+      listHiddenDocuments: async () => [],
+      hideDocument: async () => {},
+      unhideDocument: async () => {},
       listFolderCollections: () => [],
       markDocumentsChanged: async () => {},
       listEmbeddingServices: async () => [],
@@ -620,6 +623,48 @@ describe("indexing jobs", () => {
       },
     });
     assert.deepEqual(knownToTheBuild, new Map([[path.join(folder, "scan.pdf"), true]]));
+  });
+
+  it("runIndexJob tells the build which documents are hidden, in the scan's own name shape", async () => {
+    const context = { tenantId: "tenant-hidden", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Documents");
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "nested/inner.txt", hiddenBy: "u" });
+
+    let hiddenToTheBuild: ReadonlySet<string> | undefined;
+    await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async (input) => {
+          hiddenToTheBuild = input.hiddenSourceFiles;
+          return { sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 };
+        },
+      },
+    });
+    assert.deepEqual(hiddenToTheBuild, new Set(["secret.txt", "nested/inner.txt"]));
+
+    // Nothing hidden: the build is not even given the set.
+    await registry.unhideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt" });
+    await registry.unhideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "nested/inner.txt" });
+    const next = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+    hiddenToTheBuild = new Set(["unset-marker"]);
+    await runIndexJob({
+      registry,
+      jobId: next.id,
+      runtimeConfig,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async (input) => {
+          hiddenToTheBuild = input.hiddenSourceFiles;
+          return { sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 };
+        },
+      },
+    });
+    assert.equal(hiddenToTheBuild, undefined);
   });
 
   it("runIndexJob returns cancelled status and does not emit failure log when aborted", async () => {
