@@ -927,7 +927,7 @@ The response uses four terms:
 - To see which context passage holds a source, a source whose passage was merged with others carries `contextChunkStart` and `contextChunkEnd`: the `chunkIndex` range of that context passage (the same as `chunkStart` and `chunkEnd` of its `context` item). They are absent when the passage stayed alone, and when the collection has neighbouring passages off or loading them failed.
 - In `query` with the setting `maxContextTokens` the passages found come first: a neighbouring chunk is only added while there is room. Otherwise (and always in `retrieve`, which has no chat model) every neighbouring chunk is added: with k = 5 and neighbourWindow 1, up to 10 neighbouring chunks are added and the context holds at most 15 chunks.
 - The response carries `neighbours`: `{ "applied": true, "window": 1, "added": 4 }` (`added` counts neighbouring chunks), only for a collection with neighbouring passages on. If loading them fails, the request does not fail: `retrieve` returns the passages found and `query` answers from them, there is no `context`, and `applied` is `false` with `reason: "fetch_failed"` (logged). A client can show or ignore this.
-- `timings.neighboursMs` gives the loading time. There is no new stage in `text/event-stream`.
+- `timings.neighboursMs` gives the loading time. With `Accept: text/event-stream` the loading is reported as the stage `neighbours` ([Request stages](#request-stages-and-timings)).
 - A client that reads responses strictly should accept `context`, `neighbours` and `contextChunkStart`/`contextChunkEnd`.
 - Benefit and cost: fewer "no answer" replies when an answer runs across a chunk boundary; a longer `context` (and, in `query`, a longer prompt: more tokens, slightly slower answers).
 
