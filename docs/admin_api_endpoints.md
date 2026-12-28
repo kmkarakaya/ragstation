@@ -851,7 +851,7 @@ Notes:
 
 - `collectionId`, `operation`, `accessKeyId`, `status` and `channel` are optional filters; each can be supplied multiple times for an OR filter over exact matches. An `accessKeyId` of another tenant matches nothing (no error).
 - `answered=false` lists the questions the documents could not answer (`answered=true` the answered ones); rows that are not queries match neither.
-- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
+- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `document_searchable_update`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
 - When `collectionId` is provided, the route applies the same tenant visibility checks as other collection-scoped admin endpoints, one collection at a time.
 - Another tenant's collection returns `403 COLLECTION_FORBIDDEN`; an unknown collection returns `404 COLLECTION_NOT_FOUND`.
 - `limit` is capped by the backend, and `nextCursor` is opaque.
@@ -1251,13 +1251,13 @@ Upload, list, open, replace and delete the documents of a collection. Every coll
 - A delete takes effect in search right away: the document's chunks are removed from the active index (vector and keyword index), so no reindex is needed (and the last document of a collection can be removed too).
 - A document can also be taken **out of search without deleting it** (`PATCH .../files/:fileName` with `{"searchable": false}`): its chunks leave the active index at once, the file stays in the collection and in the listing marked as hidden, and index jobs skip it while it is hidden — for a document that must not be found for a while but must not be lost either, such as a superseded policy kept for the record.
 
-Rules for every upload and delete:
+Rules for every upload, delete and searchable switch:
 
 - While a reindex job of the collection is queued or running, uploads, deletes and the searchable switch return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
 - A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself. The searchable switch is the one exception: it writes nothing to the folder — the registry alone remembers it — so it works for folder collections too.
 - Supported types: `.txt`, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub`, `.csv`, `.xlsx`, `.json`, `.jsonl` (the list is `uploads.extensions` in `GET /v1/admin/server-info`). An image is only indexed when the collection has [OCR](#ocr) on. File names are plain names (no paths), may not start with a dot, and may not contain `< > : " | ? *` or control characters. UTF-8 names (for example Turkish characters) are kept.
 - Each file may be at most `maxUploadFileSizeMb` (Settings > Uploads; default 50 MB; larger files return `413 FILE_TOO_LARGE`), at most 20 files per request (`400 TOO_MANY_FILES`).
-- Uploads and deletes need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
+- Uploads, deletes and the searchable switch need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
 - Files are written next to a temporary name and then renamed, so an interrupted upload never replaces an existing document.
 
 ### `GET /v1/admin/collections/:collectionId/files`
@@ -1371,7 +1371,7 @@ The document is searchable again when the job finishes (an incremental job copie
 
 Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
 
-Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit.
+Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit. The switch changes what every searcher finds, so it is recorded in the [audit log](#audit-log) as `document_searchable_update` on the collection, like an upload or a delete.
 
 ### `GET /v1/admin/collections/:collectionId/file-content`
 

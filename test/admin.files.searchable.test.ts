@@ -387,6 +387,40 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.deepEqual(after.folderIndex.pending, { added: [], changed: [], removed: [] });
   });
 
+  it("is recorded in the audit log with its collection, nested names included, and the keyword index loses it too", async () => {
+    const foldersRoot = path.join(projectRoot, "server-folders");
+    const inner = path.join(foldersRoot, "hr", "policies", "2024");
+    await mkdir(inner, { recursive: true });
+    await writeFile(path.join(inner, "leave.md"), "# Leave policy");
+    const keywordCalls: Array<{ name: string; sourcePath: string }> = [];
+    await start({ sourceFoldersDir: foldersRoot }, undefined, {
+      documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 2, documentCount: 1 }) },
+      keywordIndex: {
+        deleteBySourcePath: (name: string, sourcePath: string) => { keywordCalls.push({ name, sourcePath }); return 2; },
+      } as unknown as AppDependencies["keywordIndex"],
+    });
+    const id = await createCollection({ displayName: "HR", sourceFolder: "hr" });
+    const running = await indexTheCollection(id, { indexedFileCount: 1, documentCount: 1, chunkCount: 2 });
+
+    const hidden = await patchFile(id, "policies/2024/leave.md", false);
+    assert.equal(hidden.status, 200, JSON.stringify(await hidden.clone().json().catch(() => null)));
+
+    // The keyword index loses the document with its vector chunks, on the same path string (a folder collection's
+    // nested document included), so hybrid search does not answer from a document that is out of search.
+    assert.deepEqual(keywordCalls, [{
+      name: running.targetPhysicalCollection,
+      sourcePath: path.join(foldersRoot, "hr", "policies", "2024", "leave.md"),
+    }]);
+
+    // And the switch is audited like an upload or a delete: the row names the collection, however the name travelled.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const audit = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_searchable_update`);
+    assert.equal(audit.status, 200);
+    const body = await audit.json() as any;
+    assert.deepEqual(body.auditLog.map((entry: any) => entry.operation), ["document_searchable_update"]);
+    assert.equal(body.auditLog[0].collectionId, id);
+  });
+
   it("a document hidden before it was ever indexed is not a forever-pending addition either", async () => {
     const foldersRoot = path.join(projectRoot, "server-folders");
     await mkdir(path.join(foldersRoot, "hr"), { recursive: true });

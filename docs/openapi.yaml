@@ -1823,7 +1823,9 @@ paths:
         gone — then there is nothing to restore into). Setting the state the document already has changes
         nothing and starts no job. The switch lives in the registry only: it works for server folder
         collections too, and the folder is never written to. A file deleted through the API takes its switch
-        with it; a hidden file replaced by an upload stays hidden — unhiding is explicit.
+        with it; a hidden file replaced by an upload stays hidden — unhiding is explicit. Needs the
+        manageDocuments capability (operator, admin) and an action token, and is recorded in the audit log as
+        document_searchable_update on the collection.
       security:
         - AdminSessionCookie: []
       parameters:

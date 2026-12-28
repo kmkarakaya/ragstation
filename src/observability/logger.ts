@@ -296,6 +296,17 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
         operation: "collection_update",
       };
     }
+
+    // Taking a document out of search changes what every searcher finds, so it is recorded like an upload or a
+    // delete. The name is everything after "files/" and is left URL-encoded: a folder collection's documents name
+    // their sub-folders with a "%2F", which no single path segment could carry.
+    const fileMatch = /^\/v1\/admin\/collections\/([^/]+)\/files\/(.+)$/.exec(req.path);
+    if (fileMatch) {
+      return {
+        collectionId: decodeURIComponent(fileMatch[1] ?? ""),
+        operation: "document_searchable_update",
+      };
+    }
   }
 
   // The key's collection is set by the route (res.locals.collectionId), so the entry shows in its activity log.
