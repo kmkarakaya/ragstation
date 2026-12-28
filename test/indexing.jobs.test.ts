@@ -667,6 +667,40 @@ describe("indexing jobs", () => {
     assert.equal(hiddenToTheBuild, undefined);
   });
 
+  it("a job that cannot read the hidden documents fails instead of reading them back in", async () => {
+    const context = { tenantId: "tenant-hidden-read", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Read Failure");
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+
+    // The registry cannot answer which documents are out of search. Building anyway would put secret.txt in front
+    // of every searcher when the swap happens, so the job must fail with the old index still active.
+    const blindRegistry = new Proxy(registry, {
+      get(target, property, receiver) {
+        if (property === "listHiddenDocuments") return async () => { throw new Error("hidden documents unreadable"); };
+        return Reflect.get(target, property, receiver);
+      },
+    }) as CollectionRegistry;
+
+    let built = false;
+    const result = await runIndexJob({
+      registry: blindRegistry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async () => {
+          built = true;
+          return { sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 };
+        },
+      },
+    });
+    assert.equal(built, false, "the build never ran");
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /hidden documents unreadable/);
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the switch survived");
+  });
+
   it("runIndexJob returns cancelled status and does not emit failure log when aborted", async () => {
     const context = { tenantId: "tenant-abort", userId: "u", requestId: "r" };
     const collection = await createCollection(context, "Abort Test");
