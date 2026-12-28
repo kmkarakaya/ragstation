@@ -108,11 +108,13 @@ describe("a registry created by the last release", () => {
     // The last release had no index on the audit log's key column (an indexed column cannot be dropped).
     old.exec("DROP INDEX IF EXISTS idx_operational_logs_access_key_desc");
     for (const [table, column] of ADDED_COLUMNS) old.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
-    // Nor did it know per document whether it needs OCR.
+    // Nor did it know per document whether it needs OCR, or which documents are taken out of search.
     old.exec("DROP TABLE IF EXISTS collection_documents");
+    old.exec("DROP TABLE IF EXISTS collection_hidden_documents");
     addRemovedCollectionColumns(old);
     old.close();
     assert.equal(tableExists(dbPath, "collection_documents"), false);
+    assert.equal(tableExists(dbPath, "collection_hidden_documents"), false);
     for (const [table, column] of ADDED_COLUMNS) assert.equal(columnsOf(dbPath, table).includes(column), false);
     for (const column of REMOVED_COLLECTION_COLUMNS) assert.ok(columnsOf(dbPath, "collections").includes(column), column);
 
@@ -134,6 +136,13 @@ describe("a registry created by the last release", () => {
       ]);
       await registry.removeDocumentOcrNeeds({ tenantId: context.tenantId, collectionId: serverCollection.id, fileNames: ["scan.pdf"] });
       assert.deepEqual(await registry.listDocumentOcrNeeds(context, serverCollection.id), []);
+      // The switch this version added works on the old registry too: no document is hidden until one is hidden.
+      assert.ok(tableExists(dbPath, "collection_hidden_documents"));
+      assert.deepEqual(await registry.listHiddenDocuments(context, serverCollection.id), []);
+      await registry.hideDocument({ tenantId: context.tenantId, collectionId: serverCollection.id, fileName: "old-policy.pdf", hiddenBy: "test" });
+      assert.deepEqual(await registry.listHiddenDocuments(context, serverCollection.id), ["old-policy.pdf"]);
+      await registry.unhideDocument({ tenantId: context.tenantId, collectionId: serverCollection.id, fileName: "old-policy.pdf" });
+      assert.deepEqual(await registry.listHiddenDocuments(context, serverCollection.id), []);
 
       const migrated = await registry.getVisibleCollection(context, serverCollection.id);
       // No service is made up for it: it reports that its embedding service is missing until one is chosen.
