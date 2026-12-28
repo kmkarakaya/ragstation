@@ -28,6 +28,7 @@ Who it is for:
 - **Documents read the way they are written.** A PDF's pages are joined across a page break, DOCX keeps its headings, lists and tables, Markdown, HTML and PPTX are split at headings first, and a chunk that is only a heading or repeats its neighbour merges into it. [details](docs/architecture.md#55-indexing-layer)
 - **Search folders you already have.** Share one folder once, pick its subfolders in the panel, and RAGStation reads them in place — read-only, nothing copied — and re-indexes on its own when files change. [details](docs/configuration.md#server-folders-folder-sources)
 - **Reads pictures of text, with OCR (Optional).** Switch it on per collection and choose up to five languages; its scanned PDF pages and its PNG/JPEG images are then read with Tesseract inside RAGStation. [details](docs/admin_api_endpoints.md#ocr)
+- **Keep a document, take it out of search.** A superseded policy or a draft can stay in the collection while its passages leave the index at once; re-indexes skip it until you switch it back on. [details](docs/admin_api_endpoints.md#patch-v1admincollectionscollectionidfilesfilename)
 - **Re-index without downtime.** A new index is built beside the active one and replaces it only when it is complete, and an incremental re-index embeds only the files that changed.
 
 ### Search
