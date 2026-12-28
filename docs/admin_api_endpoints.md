@@ -1371,7 +1371,7 @@ The document is searchable again when the job finishes (an incremental job copie
 
 Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
 
-Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit. The switch changes what every searcher finds, so it is recorded in the [audit log](#audit-log) as `document_searchable_update` on the collection, like an upload or a delete.
+Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit. The switch changes what every searcher finds, so it is recorded in the [audit log](#get-v1adminaudit-log) as `document_searchable_update` on the collection, like an upload or a delete.
 
 ### `GET /v1/admin/collections/:collectionId/file-content`
 
