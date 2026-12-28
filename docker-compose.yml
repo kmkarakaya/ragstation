@@ -105,7 +105,7 @@ services:
   # Linux Docker creates a missing host folder as root, which the database then cannot write; this one-shot
   # service gives the folder to that uid before OpenSearch starts. It uses the same image, so nothing extra is pulled.
   opensearch-init:
-    image: opensearchproject/opensearch:3.9.0
+    image: opensearchproject/opensearch:3.10.1
     profiles: ["opensearch"]
     user: root
     entrypoint: ["sh", "-c"]
@@ -115,7 +115,7 @@ services:
     restart: "no"
 
   opensearch:
-    image: opensearchproject/opensearch:3.9.0
+    image: opensearchproject/opensearch:3.10.1
     profiles: ["opensearch"]
     depends_on:
       opensearch-init:
