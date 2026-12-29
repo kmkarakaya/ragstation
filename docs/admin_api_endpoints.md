@@ -868,6 +868,7 @@ Notes:
 - `timings`, `k`, `retrievedCount`, `sourceCount`, `topDistance`, `topRerankScore`, `stream`.
 - `rerank`: `{ model, applied, reason, candidates, error? }`.
 - `keyword`: `{ applied, reason?, matches, error? }`, only for a collection with hybrid search (`error` with `reason: "failed"`).
+- `mmr`: `{ applied, lambda, candidates, selected, reason? }`, only for a retrieve or query of a collection with MMR diversity on (`applied: false` when the candidates' vectors could not be read; then the passages keep the over-fetched order).
 - `neighbours`: `{ applied, window, added }`, only for a retrieve or query of a collection with neighbouring passages on (`applied: false` when loading them failed).
 - `answered`: `true`, or `false` when the documents did not hold the answer. Such a row is `succeeded` with no `errorCode`: the request worked and nothing was made up. The client still got `422`; the code is in `noAnswerReason` (`NO_RELEVANT_CONTEXT` or `ANSWER_NOT_IN_RETRIEVED_CONTEXT`).
 - `chatServiceId`, `chatModel`, and `tokens` (`{ input, output, total }`) when the model's usage report gives them.
@@ -891,7 +892,7 @@ Notes:
 **Changes record values, never secrets.** Update rows say what changed and from what to what; lists, objects and secrets are never written as values:
 
 - `settings_update`: `details.changedSettings` (the keys) and `details.changes` (`{ key: { from, to } }`, effective values; a reset records the default; a value saved unchanged is not listed).
-- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`, `ocr`, `ocrLanguages`). `ocrLanguages` is written as one bounded comma-separated value, not as a list. `description`, `systemPrompt` and `jsonMapping` are only listed as changed; no `sourceFolder` values.
+- `collection_update`: `details.changedFields` and `details.changes` with from/to for the short fields (`displayName`, embedding provider, model and service, `distanceMetric`, `chunkSize`, `chunkOverlap`, `retrievalK`, `retrievalDistanceThreshold`, the rerank fields, `hybridSearch`, `keywordWeight`, `neighbourPassages`, `neighbourWindow`, the MMR fields (`mmr`, `mmrLambda`), `ocr`, `ocrLanguages`). `ocrLanguages` is written as one bounded comma-separated value, not as a list. `description`, `systemPrompt` and `jsonMapping` are only listed as changed; no `sourceFolder` values.
 - `embedding_service_update` and `chat_service_update`: `changedFields` and `changes` for `displayName`, `baseUrl` (without user, password, query or fragment) and `maxParallelRequests`. The API key is only listed as `changed` or `removed`.
 - `chat_settings_update`: `changedFields` and from/to of `{ serviceId, model }`. `chat_system_prompt_update`: only that it changed.
 
