@@ -1046,7 +1046,7 @@ In a Vanilla RAG backend at least this visibility is useful:
 - retrieval latency
 - generation latency
 
-In the repo, retrieval/generation latency is visible in two places: the structured operational logs always carry `latencyMs` and the related details; the query/retrieve responses always return the `timings` field (the queue, embedding, search and generation times).
+In the repo, retrieval/generation latency is visible in two places: the query/retrieve responses always return the `timings` field (the queue, embedding, search and generation times); the structured operational logs carry `latencyMs` where the operation was measured — the field is optional on the event ([src/observability/logger.ts](../src/observability/logger.ts), `OperationalLogEvent.latencyMs?: number`), the request log and the index/cleanup/MCP steps set it, and an event that reports a start or a skip without a clock (`folder_scan` `started`, for one) leaves it out, stored as `null` (`latency_ms`).
 
 ### 11.4 There is a readiness layer, but it does not guarantee the real RAG flow one to one
 
