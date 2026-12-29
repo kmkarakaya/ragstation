@@ -7058,11 +7058,11 @@ components:
         includeInSearch:
           type: boolean
           description: >-
-            Whether the document is in search. false = taken out of search (PATCH .../files/{fileName}): its
+            Whether the document is to be included in search. false = taken out of search (PATCH .../files/{fileName}): its
             chunks are not in the index and index jobs skip it, but the file stays in the collection and in this
             listing, marked. true promises only that nothing hides the document, not that it can be found now: a
-            file that is not indexed yet is read in and becomes searchable only after a successful re-index, or
-            the first index of a collection that was never indexed.
+            supported file that is not indexed yet can be found only after the next successful index job, and a file
+            that is not supported or has no readable text is never found.
         ocrNeed:
           type: [string, "null"]
           nullable: true
