@@ -240,6 +240,90 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal(job?.requestedMode, "auto", "incremental: unchanged files are copied, the returning one is read");
   });
 
+  it("an unhide whose re-index fails still asks for a re-index, so the missing document is visible", async () => {
+    const started: string[] = [];
+    await start({}, undefined, {
+      documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 2, documentCount: 1 }) },
+    }, makeJobRunner(started));
+    const context = { tenantId: "default", userId: "local-dev", requestId: "r" };
+    const id = await createCollection();
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }, { name: "b.md", content: "# B" }])).status, 201);
+    await indexTheCollection(id, { indexedFileCount: 2, documentCount: 2, chunkCount: 4 });
+
+    // No index job ran between the hide and the unhide: a.md's chunks left the index when it was hidden and
+    // nothing read them back.
+    assert.equal((await patchFile(id, "a.md", false)).status, 200);
+    const back = await patchFile(id, "a.md", true);
+    assert.equal(back.status, 200);
+    const jobId = ((await back.json()) as any).reindexJob?.id as string;
+    assert.ok(jobId);
+    assert.deepEqual(started, [jobId], "the runner was asked to run it — the stub runner runs nothing");
+
+    // The job fails (Chroma down, an embedding error, anything): the document is out of the index and out of the
+    // hidden list, so nothing but the listing can say so.
+    await registry.failIndexJob(jobId, "The vector store is unreachable");
+
+    const listed = await listFiles(id);
+    assert.equal(listed.files.find((file: any) => file.name === "a.md")?.searchable, true, "the switch is off");
+    assert.deepEqual(await registry.listHiddenDocuments(context, id), [],
+      "no document is hidden, so the next index job reads it back in and is not asked to skip it");
+    assert.equal(listed.indexState.status, "reindex_required", JSON.stringify(listed.indexState));
+    assert.ok(listed.indexState.reasons.includes("documents_changed"), JSON.stringify(listed.indexState.reasons));
+    assert.equal(listed.indexState.documentsChanged, true);
+  });
+
+  it("an unhide whose re-index is cancelled asks for a re-index too", async () => {
+    const started: string[] = [];
+    await start({}, undefined, {
+      documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 1, documentCount: 1 }) },
+    }, makeJobRunner(started));
+    const id = await createCollection();
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
+    await indexTheCollection(id, { indexedFileCount: 1, documentCount: 1, chunkCount: 1 });
+
+    assert.equal((await patchFile(id, "a.md", false)).status, 200);
+    const back = await patchFile(id, "a.md", true);
+    const jobId = ((await back.json()) as any).reindexJob?.id as string;
+    await registry.cancelIndexJob(jobId);
+
+    const listed = await listFiles(id);
+    assert.equal(listed.indexState.status, "reindex_required");
+    assert.ok(listed.indexState.reasons.includes("documents_changed"), JSON.stringify(listed.indexState.reasons));
+  });
+
+  it("a server folder collection says the same after a failed unhide, and the folder check stays quiet", async () => {
+    const foldersRoot = path.join(projectRoot, "server-folders");
+    await mkdir(path.join(foldersRoot, "hr"), { recursive: true });
+    await writeFile(path.join(foldersRoot, "hr", "hr-a.md"), "# A");
+    await writeFile(path.join(foldersRoot, "hr", "hr-b.md"), "# B");
+    const started: string[] = [];
+    await start({ sourceFoldersDir: foldersRoot }, undefined, {
+      documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 1, documentCount: 1 }) },
+    }, makeJobRunner(started));
+    const id = await createCollection({ displayName: "HR", sourceFolder: "hr" });
+    const running = await indexTheCollection(id, { indexedFileCount: 2, documentCount: 2, chunkCount: 2 });
+    const stamp = async (name: string) => {
+      const stats = await stat(path.join(foldersRoot, "hr", name));
+      return { name, sizeBytes: stats.size, modifiedAt: stats.mtime.toISOString() };
+    };
+    registry.setIndexJobSourceFingerprint(running.id, "fp", [await stamp("hr-a.md"), await stamp("hr-b.md")]);
+
+    assert.equal((await patchFile(id, "hr-b.md", false)).status, 200);
+    const back = await patchFile(id, "hr-b.md", true);
+    const jobId = ((await back.json()) as any).reindexJob?.id as string;
+    await registry.failIndexJob(jobId, "Cancelled by the operator");
+
+    const listed = await listFiles(id);
+    assert.equal(listed.files.find((file: any) => file.name === "hr-b.md")?.searchable, true);
+    assert.equal(listed.indexState.status, "reindex_required", JSON.stringify(listed.indexState));
+    assert.ok(listed.indexState.reasons.includes("documents_changed"));
+    // The folder itself did not change and the last succeeded job saw both files: the folder check has nothing to
+    // report and starts nothing (its fingerprint is unchanged), so indexState is where the gap shows.
+    assert.equal(listed.folderIndex.status, "in_sync", JSON.stringify(listed.folderIndex));
+    assert.deepEqual(listed.folderIndex.pending, { added: [], changed: [], removed: [] });
+    assert.equal(listed.folderIndex.lastFinishedJob?.status, "failed");
+  });
+
   it("a visible document asked to be visible changes nothing and starts no job", async () => {
     const started: string[] = [];
     await start({}, undefined, {}, makeJobRunner(started));

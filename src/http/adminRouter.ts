@@ -1781,6 +1781,11 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         : null;
       await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
       if (job) {
+        // The document is out of the index until that job finishes (hiding removed its chunks), so the collection
+        // says so the whole time: a job that fails or is cancelled leaves documents_changed set and the listing's
+        // indexState at "reindex_required" instead of a silent "synced" with a document missing from the index.
+        // A job that succeeds clears it (completeIndexJob), exactly as an upload does.
+        await deps.registry!.markDocumentsChanged(context, collectionId);
         deps.jobRunner!.start(job.id);
         res.locals.jobId = job.id;
         res.locals.physicalCollection = job.targetPhysicalCollection;
