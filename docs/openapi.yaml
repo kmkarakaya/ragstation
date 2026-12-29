@@ -5632,6 +5632,18 @@ components:
           minimum: 1
           maximum: 3
           description: Chunks on each side of a passage found; null = 1 (the default). Applies at once.
+        mmr:
+          type: boolean
+          description: >-
+            Maximal Marginal Relevance diversity of the passages: the over-fetched candidates are re-picked so the
+            first retrievalK passages are not near-copies of one passage. Applies at once, never needs a re-index.
+        mmrLambda:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: >-
+            Relevance against diversity in the re-picking: 1 = the vector order unchanged, 0 = only diversity counts;
+            null = the server default (mmr.defaultLambda). Applies at once.
         ocr:
           type: boolean
           description: Whether scanned PDF pages and image files are OCR'd at indexing time. Reindex-bound.
