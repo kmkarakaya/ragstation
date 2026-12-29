@@ -400,7 +400,7 @@ Capability: `read` (everyone signed in).
 }
 ```
 
-Groups (`id`): `apps` (Apps & websites), `load`, `uploads`, `collections` (New collections), `answers`, `housekeeping`. A setting has `type` (`integer`, `number`, `boolean`, `string` or `choice`), optional `unit`, `min`, `max` and `options`, `optional` (may be `null`: empty means the provider's default or no limit), the effective `value`, its `default`, `isDefault`, and when and by whom it was last saved (`null` when never).
+Groups (`id`): `apps` (Apps & websites), `load`, `uploads`, `collections` (New collections), `answers`, `housekeeping`, `audit` (Audit log). A setting has `type` (`integer`, `number`, `boolean`, `string` or `choice`), optional `unit`, `min`, `max` and `options`, `optional` (may be `null`: empty means the provider's default or no limit), the effective `value`, its `default`, `isDefault`, and when and by whom it was last saved (`null` when never).
 
 ### `PUT /v1/admin/settings`
 
@@ -477,7 +477,6 @@ Immediate fields:
 - `hybridSearch`, `keywordWeight` (see [Hybrid search](#hybrid-search); never touch the index)
 - `neighbourPassages`, `neighbourWindow` (see [Neighbouring passages](#neighbouring-passages); never touch the index)
 - `mmr`, `mmrLambda` (see [MMR diversity](#mmr-diversity); never touch the index)
-- `systemPrompt` (see [The system prompt of answers](#the-system-prompt-of-answers); it never touches the index)
 
 Reindex-bound fields:
 
@@ -492,6 +491,8 @@ Reindex-bound fields:
 - `jsonMapping` (see [JSON and JSON Lines records](#json-and-json-lines-records))
 
 If any reindex-bound field changes, the backend persists the configuration but expects a reindex before the indexed snapshot fully matches the desired settings.
+
+`systemPrompt` belongs to neither group: validation does not classify it. On create and on update it never appears in `impact.immediateFields` or `impact.reindexFields`, and changing it never asks for a re-index — answers read the stored prompt on the next `/query` (see [The system prompt of answers](#the-system-prompt-of-answers)).
 
 This classification applies to `PATCH` (update). On **create**, only `displayName`, `description`, the rerank fields (`rerankModel`, `rerankCandidates`, `rerankMinScore`), the hybrid search fields (`hybridSearch`, `keywordWeight`), the neighbouring passages fields (`neighbourPassages`, `neighbourWindow`) and the MMR fields (`mmr`, `mmrLambda`) are treated as immediate; every other field (including `retrievalK`, `retrievalDistanceThreshold`, and `distanceMetric`) is reported under `impact.reindexFields`, because a new collection must be indexed before any indexed setting takes effect.
 
@@ -821,6 +822,7 @@ Supported query params:
 - `accessKeyId`
 - `status` (`started`, `succeeded`, `failed`, `rejected`, `skipped` or `cancelled`; anything else is `400 INVALID_REQUEST_BODY`)
 - `channel` (`mcp`, `website` or `app`; anything else is `400 INVALID_REQUEST_BODY`)
+- `answered` (`true` or `false`; anything else is `400 INVALID_REQUEST_BODY`)
 - `limit`
 - `cursor`
 
