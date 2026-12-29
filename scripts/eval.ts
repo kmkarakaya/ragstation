@@ -12,7 +12,8 @@
  *
  * Usage: npm run eval -- [--chunk-size N] [--chunk-overlap N] [--k N] [--threshold X] [--corpus DIR] [--questions FILE]
  *        [--no-titles] [--no-dedupe] [--embedding-model ID] [--rerank] [--rerank-model ID] [--candidates N] [--min-score X]
- *        [--hybrid] [--keyword-weight N] [--neighbours N] [--no-ocr] [--ocr-languages eng,tur] [--no-files] [--limit-to-expected]
+ *        [--hybrid] [--keyword-weight N] [--neighbours N] [--mmr] [--lambda X] [--no-ocr] [--ocr-languages eng,tur]
+ *        [--no-files] [--limit-to-expected]
  * --no-ocr       read the corpus the way a collection with OCR switched off does: scanned PDF pages and image
  *                 files contribute no chunks, so their questions miss.
  * --no-files     ignore a question's `files` (the documents it names) and search the whole corpus, so the same
@@ -28,6 +29,10 @@
  *                 in-memory SQLite FTS5 index, the server's keywordIndex module) by weighted Reciprocal Rank Fusion, then
  *                 repeats left out, the distance threshold, the reranker pool and k, in retrieveSources' order.
  * --keyword-weight N  the keyword search's weight in the fusion, 0.1-10, default 1 (only with --hybrid).
+ * --mmr               re-pick the kept candidates by maximal marginal relevance, as a collection with mmr on does;
+ *                     the first pick stays the closest passage and each next one trades closeness against likeness
+ *                     to the ones already picked. --lambda X (0-1, default 0.5) is that trade-off and needs --mmr.
+ *                     Every run reports the mean pairwise cosine similarity of its first k, with or without --mmr.
  * Writes the full per-question result to .local/eval/<ISO timestamp>.json.
  */
 import fs from "node:fs";
