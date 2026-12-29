@@ -200,6 +200,7 @@ async function describeFolderIndex(
   context: RequestContext,
   collection: RagCollection,
   files: CollectionFile[],
+  hiddenNames: Set<string>,
 ) {
   const activeJob = await registry.getActiveJobForCollection(context, collection.id);
   const running = activeJob && (activeJob.status === "queued" || activeJob.status === "running") ? activeJob : null;
@@ -208,10 +209,11 @@ async function describeFolderIndex(
     statuses: ["succeeded", "failed", "cancelled"],
     limit: 1,
   })).jobs[0]?.job;
-  const previous = collection.activePhysicalCollection
-    ? registry.getLastSucceededJobSourceFiles(collection.id)
-    : null;
-  const supported = files.filter((file) => file.supported);
+  // Documents taken out of search are no pending change: they are out of both sides of the comparison, because a
+  // re-index skips them either way — nothing about them is waiting to be done.
+  const jobFiles = collection.activePhysicalCollection ? registry.getLastSucceededJobSourceFiles(collection.id) : null;
+  const previous = jobFiles ? jobFiles.filter((file) => !hiddenNames.has(file.name)) : jobFiles;
+  const supported = files.filter((file) => file.supported && !hiddenNames.has(file.name));
   const diff = previous ? diffSourceFiles(previous, supported, Infinity) : null;
   const pending = {
     added: diff?.addedFiles ?? [],
@@ -1420,18 +1422,22 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       // What the index jobs (and the uploads) learned about each file's OCR, joined on the file's name; a file
       // whose size or modification time changed since it was read has no answer (withOcrNeeds).
       const files = withOcrNeeds(listed, await deps.registry!.listDocumentOcrNeeds(context, collectionId));
+      // Documents taken out of search are listed like every other file, marked — the switch hides them from
+      // searchers, never from the admins who manage the collection.
+      const hiddenNames = new Set(await deps.registry!.listHiddenDocuments(context, collectionId));
+      const filesWithIncludeInSearch = files.map((file) => ({ ...file, includeInSearch: !hiddenNames.has(file.name) }));
       res.json({
         collectionId,
         // A server-folder collection is read-only here: its files are changed in the folder itself.
         sourceFolder: source.kind === "folder" ? source.sourceFolder : null,
         writable: source.writable,
-        files,
+        files: filesWithIncludeInSearch,
         fileCount: files.length,
         totalBytes: files.reduce((sum, file) => sum + file.sizeBytes, 0),
         indexState: collection.indexState,
         // Only for folder collections: does the index match the folder (nothing is read, only the listing above).
         ...(source.kind === "folder"
-          ? { folderIndex: await describeFolderIndex(deps.registry!, runtimeConfig, context, collection, files) }
+          ? { folderIndex: await describeFolderIndex(deps.registry!, runtimeConfig, context, collection, files, hiddenNames) }
           : {}),
       });
     } catch (error) {
@@ -1626,8 +1632,10 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
 
       await fs.rm(filePath);
-      // Nothing is known about a file that is gone.
+      // Nothing is known about a file that is gone — neither what was learned about it nor a hidden switch,
+      // so a file uploaded under the same name later starts visible.
       await deps.registry!.removeDocumentOcrNeeds({ tenantId: context.tenantId, collectionId, fileNames: [fileName] });
+      await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
       if (removed.chunkCount > 0) {
         await deps.registry!.updateCollection(context, collectionId, {
           chunkCount: Math.max(0, (collection.chunkCount ?? 0) - removed.chunkCount),
@@ -1640,6 +1648,160 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
       res.locals.collectionId = collectionId;
       res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * Takes one document out of search (`{"includeInSearch": false}`) or puts it back (`true`) — without touching the
+   * file itself. Hiding removes the file's chunks from the active index right away, the same way a delete does;
+   * index jobs skip the file while it is hidden, so no re-index brings it back. Showing it again starts an
+   * incremental re-index that reads it back in. The switch lives in the registry only, so it works for server
+   * folder collections too — the folder is never written to.
+   */
+  const patchFileBodySchema = z.strictObject({
+    includeInSearch: z.boolean(),
+  });
+
+  router.patch("/collections/:collectionId/files/:fileName", requireRegistry, async (req, res, next) => {
+    try {
+      const collectionId = req.params.collectionId as string;
+      const fileName = req.params.fileName as string;
+      const context = res.locals.requestContext as RequestContext;
+      const parsedBody = patchFileBodySchema.safeParse(req.body ?? {});
+      if (!parsedBody.success) {
+        throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid document patch payload", { issues: parsedBody.error.issues });
+      }
+      const collection = await requireVisibleCollection(context, collectionId);
+      // Like every documents change: a running job would index the file as it was started, and its swap would
+      // silently undo the switch, so the change waits for the job to finish.
+      const activeJob = await deps.registry!.getActiveJobForCollection(context, collectionId);
+      if (activeJob && (activeJob.status === "queued" || activeJob.status === "running")) {
+        throw new HttpError(
+          409,
+          "COLLECTION_INDEX_ALREADY_RUNNING",
+          `Index job ${activeJob.id} is ${activeJob.status}; change documents after it finishes.`,
+          { jobId: activeJob.id, status: activeJob.status },
+        );
+      }
+
+      const hidden = (await deps.registry!.listHiddenDocuments(context, collectionId)).includes(fileName);
+      const wantIncludedInSearch = parsedBody.data.includeInSearch;
+      res.locals.collectionId = collectionId;
+
+      // Setting the state the document already has changes nothing — and starts no re-index.
+      if (wantIncludedInSearch !== hidden) {
+        res.json({ fileName, includeInSearch: wantIncludedInSearch });
+        return;
+      }
+
+      const source = await resolveCollectionSource(runtimeConfig, collection);
+      const document = await findOpenableDocument(source.folder, fileName);
+
+      if (!wantIncludedInSearch) {
+        // Hiding. The file must be there to hide; a hidden row of a file that is gone is cleaned up by unhiding
+        // or by the collection's deletion, never left behind here (see the re-check after the write below).
+        if (!document) {
+          throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${fileName} was not found in this collection.`);
+        }
+        // Out of search right away, not only after the next re-index — the same removal a delete does, with the
+        // same failure contract: if the index cannot be changed, nothing is hidden and the request can be retried.
+        let removed = { chunkCount: 0, documentCount: 0 };
+        if (collection.activePhysicalCollection) {
+          try {
+            removed = await (deps.documentIndex?.deleteSourceChunks ?? deleteSourceChunks)({
+              name: collection.activePhysicalCollection,
+              sourcePath: document.filePath,
+              vectorStoreAdapter,
+            });
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new HttpError(
+              503,
+              "COLLECTION_STORAGE_INCONSISTENT",
+              `The document could not be removed from the search index, so it was not hidden. Check that the vector store is running and try again. (${reason})`,
+              { physicalCollection: collection.activePhysicalCollection },
+            );
+          }
+          try {
+            deps.keywordIndex?.deleteBySourcePath(collection.activePhysicalCollection, document.filePath);
+          } catch (error) {
+            console.warn(
+              `Removing ${fileName} from the keyword index of ${collection.activePhysicalCollection} failed; its rows stay until the next re-index: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+        await deps.registry!.hideDocument({ tenantId: context.tenantId, collectionId, fileName, hiddenBy: context.userId });
+        if (removed.chunkCount > 0) {
+          await deps.registry!.updateCollection(context, collectionId, {
+            chunkCount: Math.max(0, (collection.chunkCount ?? 0) - removed.chunkCount),
+            documentCount: Math.max(0, (collection.documentCount ?? 0) - removed.documentCount),
+            ...(typeof collection.indexedFileCount === "number"
+              ? { indexedFileCount: Math.max(0, collection.indexedFileCount - 1) }
+              : {}),
+          });
+        }
+        // A delete may have completed between the file check at the top and this write: its removal ran, the file
+        // went, and its own unhide found no row to remove. The rule is that a file uploaded under a deleted name
+        // starts visible, so a switch row for a file that is now gone is removed again, and the request answers
+        // what hiding a missing file answers. A delete that lands after this check removes the row itself (its
+        // unhide runs after the file is gone), so only a delete and a new upload of the same name, both within this request, leave the row; the counts stay right either way — the
+        // removal that ran first carries the chunks, the second one returns 0 and changes nothing.
+        if (!await findOpenableDocument(source.folder, fileName)) {
+          await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
+          throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${fileName} was not found in this collection.`);
+        }
+        res.json({ fileName, includeInSearch: false });
+        return;
+      }
+
+      // Showing again. A file that is gone from the folder is simply forgotten (nothing to read back in), and a
+      // collection without an active index has nothing to restore into — the first index reads it like every other
+      // file. Otherwise the switch and the re-index that restores the file are one promise, so nothing is flipped
+      // before the job can be created: the checks run first (their failure leaves the file hidden, to be retried),
+      // then the job record exists, then the row goes — before the runner starts, so the job already sees the file
+      // as visible — and then the job runs.
+      let reindexJob: { id: string; status: string } | null = null;
+      const restore = document && collection.activePhysicalCollection;
+      if (restore) {
+        await assertEmbeddingAvailable({
+          runtimeConfig,
+          target: await resolveEmbeddingTarget({
+            registry: deps.registry,
+            runtimeConfig,
+            context,
+            target: desiredEmbeddingTarget(collection),
+          }),
+          action: "The document cannot be made searchable again, because its re-index cannot start.",
+          check: deps.healthChecks?.checkEmbeddingTarget,
+        });
+        if (!deps.jobRunner) {
+          throw new HttpError(500, "INTERNAL_ERROR", "Job Runner is not available");
+        }
+      }
+      const job = restore
+        ? await startReindexJob({
+          registry: deps.registry!,
+          collectionId,
+          context,
+          runtimeConfig,
+          mode: "auto",
+        })
+        : null;
+      await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
+      if (job) {
+        // The document is out of the index until that job finishes (hiding removed its chunks), so the collection
+        // says so the whole time: a job that fails or is cancelled leaves documents_changed set and the listing's
+        // indexState at "reindex_required" instead of a silent "synced" with a document missing from the index.
+        // A job that succeeds clears it (completeIndexJob), exactly as an upload does.
+        await deps.registry!.markDocumentsChanged(context, collectionId);
+        deps.jobRunner!.start(job.id);
+        res.locals.jobId = job.id;
+        res.locals.physicalCollection = job.targetPhysicalCollection;
+        reindexJob = { id: job.id, status: job.status };
+      }
+      res.json({ fileName, includeInSearch: true, reindexJob });
     } catch (error) {
       next(error);
     }

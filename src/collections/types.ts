@@ -825,6 +825,12 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   recordDocumentOcrNeeds(input: { tenantId: string; collectionId: string; files: DocumentOcrNeed[] }): Promise<void>;
   /** Forgets one document's OCR (a delete, or an upload that replaced the file). */
   removeDocumentOcrNeeds(input: { tenantId: string; collectionId: string; fileNames: string[] }): Promise<void>;
+  /** The names of the documents taken out of search (hidden), relative to the collection's folder with "/" separators. */
+  listHiddenDocuments(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<string[]>;
+  /** Takes a document out of search: the row's presence is the switch; the file itself is never touched. */
+  hideDocument(input: { tenantId: string; collectionId: string; fileName: string; hiddenBy: string }): Promise<void>;
+  /** Puts a document back into search (also how a delete forgets the switch). */
+  unhideDocument(input: { tenantId: string; collectionId: string; fileName: string }): Promise<void>;
   /** File list of the collection's newest succeeded job (other than `excludeJobId`) that recorded one, null if none. */
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null;
   /** source_fingerprint of the collection's most recent finished job (any finished status) that recorded one (a job cancelled before it ran did not), null if none. */

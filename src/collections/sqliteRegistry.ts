@@ -429,6 +429,15 @@ function initializeSchema(db: SqliteDatabase): void {
       PRIMARY KEY (collection_id, file_name)
     );
 
+    CREATE TABLE IF NOT EXISTS collection_hidden_documents (
+      collection_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      hidden_at TEXT NOT NULL,
+      hidden_by TEXT NOT NULL,
+      PRIMARY KEY (collection_id, file_name)
+    );
+
     CREATE TABLE IF NOT EXISTS index_job_events (
       id TEXT PRIMARY KEY,
       job_id TEXT NOT NULL,
@@ -1004,6 +1013,33 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       for (const fileName of fileNames) statement.run(input.collectionId, input.tenantId, fileName);
     });
     transaction(input.fileNames);
+  }
+
+  async listHiddenDocuments(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<string[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT file_name FROM collection_hidden_documents
+         WHERE collection_id = ? AND tenant_id = ? ORDER BY file_name`,
+      )
+      .all(collectionId, context.tenantId) as Array<{ file_name: string }>;
+    return rows.map((row) => row.file_name);
+  }
+
+  async hideDocument(input: { tenantId: string; collectionId: string; fileName: string; hiddenBy: string }): Promise<void> {
+    this.db.prepare(
+      `INSERT INTO collection_hidden_documents (collection_id, tenant_id, file_name, hidden_at, hidden_by)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(collection_id, file_name) DO UPDATE SET
+         tenant_id = excluded.tenant_id,
+         hidden_at = excluded.hidden_at,
+         hidden_by = excluded.hidden_by`,
+    ).run(input.collectionId, input.tenantId, input.fileName, new Date().toISOString(), input.hiddenBy);
+  }
+
+  async unhideDocument(input: { tenantId: string; collectionId: string; fileName: string }): Promise<void> {
+    this.db.prepare(
+      "DELETE FROM collection_hidden_documents WHERE collection_id = ? AND tenant_id = ? AND file_name = ?",
+    ).run(input.collectionId, input.tenantId, input.fileName);
   }
 
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null {
@@ -2927,6 +2963,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       this.db.prepare("DELETE FROM access_keys WHERE tenant_id = ? AND collection_id = ?").run(context.tenantId, collectionId);
       // What it knew about the OCR of its documents goes with it: no file of an archived collection is listed.
       this.db.prepare("DELETE FROM collection_documents WHERE collection_id = ?").run(collectionId);
+      this.db.prepare("DELETE FROM collection_hidden_documents WHERE collection_id = ?").run(collectionId);
 
       // Soft delete the collection
       this.db.prepare(`

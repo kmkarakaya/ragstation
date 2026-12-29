@@ -28,6 +28,7 @@ Who it is for:
 - **Documents read the way they are written.** A PDF's pages are joined across a page break, DOCX keeps its headings, lists and tables, Markdown, HTML and PPTX are split at headings first, and a chunk that is only a heading or repeats its neighbour merges into it. [details](docs/architecture.md#55-indexing-layer)
 - **Search folders you already have.** Share one folder once, pick its subfolders in the panel, and RAGStation reads them in place — read-only, nothing copied — and re-indexes on its own when files change. [details](docs/configuration.md#server-folders-folder-sources)
 - **Reads pictures of text, with OCR (Optional).** Switch it on per collection and choose up to five languages; its scanned PDF pages and its PNG/JPEG images are then read with Tesseract inside RAGStation. [details](docs/admin_api_endpoints.md#ocr)
+- **Keep a document, take it out of search.** A superseded policy or a draft can stay in the collection while its passages leave the index at once; re-indexes skip it until you switch it back on. [details](docs/admin_api_endpoints.md#patch-v1admincollectionscollectionidfilesfilename)
 - **Re-index without downtime.** A new index is built beside the active one and replaces it only when it is complete, and an incremental re-index embeds only the files that changed.
 
 ### Search
@@ -247,7 +248,7 @@ curl -X POST $BASE/v1/rag/collections/<collection-id>/retrieve \
 
 The same flow in Windows PowerShell is in [docs/http_workflows.md](docs/http_workflows.md) (uploads use `curl.exe`, because Windows PowerShell 5.1 cannot send files with `Invoke-RestMethod`).
 
-List the documents with `GET /v1/admin/collections/<collection-id>/files` and delete one with `DELETE /v1/admin/collections/<collection-id>/files/<file-name>` (URL-encode names with spaces); a deleted document is removed from the index at once. Deleting the collection deletes its documents too. Files are limited to 50 MB each by default (Settings > Uploads). Details of the sign-in and action tokens: [Level 6](#level-6--sign-in-users-and-settings) and [docs/http_workflows.md](docs/http_workflows.md).
+List the documents with `GET /v1/admin/collections/<collection-id>/files` and delete one with `DELETE /v1/admin/collections/<collection-id>/files/<file-name>` (URL-encode names with spaces); a deleted document is removed from the index at once. To keep a document but take it out of search — a superseded policy kept for the record — send `PATCH` on the same address with `{"includeInSearch": false}`; its chunks leave the index at once and index jobs skip it until `{"includeInSearch": true}` reads it back in. Deleting the collection deletes its documents too. Files are limited to 50 MB each by default (Settings > Uploads). Details of the sign-in and action tokens: [Level 6](#level-6--sign-in-users-and-settings) and [docs/http_workflows.md](docs/http_workflows.md).
 
 Uploaded files are kept in the collection's own folder on the server (`./data/collections/<collection-id>`). A collection reads no other folder, except a server folder an admin chose as below.
 

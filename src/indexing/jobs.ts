@@ -18,6 +18,7 @@ import type { OcrNeed } from "../ingestion/ocrNeed.js";
 import { diffSourceFiles } from "./sourceChanges.js";
 import type { EmbeddingTarget } from "../embeddings/index.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
+import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { resolveEmbeddingTarget, targetApiKey } from "../embeddings/services.js";
 import { redactSecret } from "../providers/openaiCompatible.js";
@@ -201,6 +202,14 @@ export async function runIndexJob(input: {
           console.warn(`Failed to read the OCR of the documents of ${collection.id}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
+      // Documents taken out of search: the build neither reads them nor copies their chunks, exactly as if they
+      // were not in the folder. The names are already in the shape the scan compares (relative, "/" separators).
+      // Unlike the OCR knowledge above, a failure here is fatal: building without the list would read the hidden
+      // documents back into the new index, and the blue/green swap would put them in front of every searcher
+      // though nobody asked for that. The job fails instead; the active index is untouched, so the documents stay
+      // out of search, and re-indexing again is the retry.
+      const hidden = await registry.listHiddenDocuments({ tenantId: collection.tenantId }, collection.id);
+      const hiddenSourceFiles = hidden.length > 0 ? new Set(hidden) : undefined;
       const recordOcrNeeds = async (needs: Array<{ filePath: string; ocrNeed: OcrNeed }>): Promise<void> => {
         try {
           const files = [];
@@ -277,6 +286,7 @@ export async function runIndexJob(input: {
         onEvent: (event) => recordJobEvent(registry, jobId, event),
         mode: job.requestedMode,
         knownOcrNeeds,
+        ...(hiddenSourceFiles ? { hiddenSourceFiles } : {}),
         onOcrNeeds: recordOcrNeeds,
         // The job record shows the mode and the reuse counts while the job runs.
         onPlan: async (plan) => {
@@ -292,10 +302,51 @@ export async function runIndexJob(input: {
         ...(input.keywordIndex ? { deps: { keywordIndex: input.keywordIndex } } : {}),
       });
 
+      // A document taken out of search *while* this job ran. The documents API refuses the switch only while a job
+      // is queued or running and checks before it acts, so a hide that lands between that check and this job's
+      // read above is not in the list the build skipped: its chunks are in the new index and the swap would put
+      // them back in front of searchers. They are removed here, before the swap, from the new index alone. If this
+      // second read or a removal fails, the job fails with the reason: the swap never happened, the old active
+      // index serves as it was, the abandoned target is cleaned up with the retired indexes, the hidden row stays
+      // and a re-index is the retry (repeating the hide does nothing: the row is already there).
+      const hiddenAfterBuild = await registry.listHiddenDocuments({ tenantId: collection.tenantId }, collection.id);
+      const hiddenDuringTheBuild = sourceFolderOf
+        ? hiddenAfterBuild.filter((name) => !hiddenSourceFiles?.has(name))
+        : [];
+      // indexedFileCount counts the files the build read or copied; a document hidden meanwhile that never
+      // reached the new index (its load failed, or it was not in the folder at the scan) was never counted, so
+      // it is not subtracted. A build result without the list (a test stub) lowers the count as before.
+      const indexedDuringTheBuild = result.indexedFileNames ? new Set(result.indexedFileNames) : undefined;
+      let indexedFileCount = result.indexedFileCount;
+      let documentCount = result.parsedSourceDocumentCount;
+      let chunkCount = result.chunkCount;
+      for (const name of hiddenDuringTheBuild) {
+        const sourcePath = path.join(sourceFolderOf!, ...name.split("/"));
+        const removed = await (input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig)).deleteSourceChunks({
+          collectionName: job.targetPhysicalCollection,
+          sourcePath,
+        });
+        if (input.keywordIndex) {
+          try {
+            input.keywordIndex.deleteBySourcePath(job.targetPhysicalCollection, sourcePath);
+          } catch (error) {
+            // The vector chunks are gone; a keyword row whose chunk is missing is skipped and the next build
+            // drops it, so the keyword index goes on being out of date rather than the job failing.
+            console.warn(`Removing ${name} from the keyword index of ${job.targetPhysicalCollection} failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (!indexedDuringTheBuild || indexedDuringTheBuild.has(name)) {
+          indexedFileCount = Math.max(0, indexedFileCount - 1);
+        }
+        documentCount = Math.max(0, documentCount - removed.documentCount);
+        chunkCount = Math.max(0, chunkCount - removed.chunkCount);
+        log(`Document ${name} was taken out of search while job ${jobId} ran; it is not in the new index.`);
+      }
+
       job = await registry.completeIndexJob(jobId, {
-        indexedFileCount: result.indexedFileCount,
-        documentCount: result.parsedSourceDocumentCount,
-        chunkCount: result.chunkCount,
+        indexedFileCount,
+        documentCount,
+        chunkCount,
         activePhysicalCollection: job.targetPhysicalCollection,
         activeVersion: targetVersion,
         retentionMs: runtimeConfig.cleanupRetentionMs,

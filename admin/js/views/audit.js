@@ -42,6 +42,7 @@ export function normalizeAuditCollectionValues(values = []) {
 const AUDIT_OPERATION_LABELS = {
     collection_create: "Create collection",
     collection_update: "Change collection settings",
+    document_search_update: "Take a document out of search or back",
     delete: "Delete collection",
     job: "Job detail",
     job_cancel: "Cancel index job",

@@ -43,6 +43,22 @@ const JOB_PHASE_COUNT = 6;
 /** A build of a collection without documents (none uploaded yet, or none of a supported type) stops with this. */
 export const NO_DOCUMENTS_MESSAGE = `This collection has no indexable documents. Upload documents (${SUPPORTED_EXTENSIONS.join(", ")}), then re-index.`;
 export const NO_FOLDER_DOCUMENTS_MESSAGE = `The server folder of this collection has no indexable documents (${SUPPORTED_EXTENSIONS.join(", ")}).`;
+/**
+ * Every document of the collection is taken out of search (the documents API's `includeInSearch: false`), so a re-index
+ * has nothing to read. Said apart from "no documents": the files are there, they are simply all hidden.
+ */
+export const ALL_DOCUMENTS_HIDDEN_MESSAGE = `Every document of this collection is taken out of search, so there is nothing to index. Make a document searchable again, then re-index.`;
+
+/**
+ * The same, for a folder that also holds files the indexer does not read: "every document" would not be true
+ * while those files are in the folder, so the message says what they are and how many there are.
+ */
+export function allDocumentsHiddenWithUnsupportedMessage(unsupportedFileCount: number): string {
+  const others = unsupportedFileCount === 1
+    ? "1 other file in the folder is not indexable"
+    : `${unsupportedFileCount} other files in the folder are not indexable`;
+  return `Every document of this collection that can be indexed is taken out of search, and ${others}, so there is nothing to index. Make a document searchable again, then re-index.`;
+}
 /** Chunks embedded and then written together in step 5 (a slice is written only once it is fully embedded). */
 
 export const WRITE_SLICE_SIZE = 64;
@@ -144,6 +160,12 @@ export async function buildPhysicalCollection(input: {
    * are read again and the others are copied. A file missing here, or held `true`, is read again.
    */
   knownOcrNeeds?: Map<string, boolean>;
+  /**
+   * Documents taken out of search, as names relative to the collection's folder with "/" separators: this build
+   * neither reads them nor copies their chunks from the active index, exactly as if they were not in the folder
+   * (the source snapshot stays folder-wide, so hiding never shows as a folder change).
+   */
+  hiddenSourceFiles?: ReadonlySet<string>;
   deps?: {
     analyzeIndexingSource?: typeof analyzeIndexingSource;
     /** Replaces collection creation (tests); defaults to the adapter. */
@@ -173,6 +195,12 @@ export async function buildPhysicalCollection(input: {
   parsedSourceDocumentCount: number;
   /** Files with indexable content (parsedSourceDocumentCount counts loaded parts: a PDF gives one per page). */
   indexedFileCount: number;
+  /**
+   * The same files as `indexedFileCount`, by the relative name the documents API and the hidden-documents list
+   * use ("/" separators). A job subtracts the count for a document taken out of search while it ran only when
+   * its name is here: a file whose load failed, or that was not in the folder at the scan, was never counted.
+   */
+  indexedFileNames: string[];
   chunkCount: number;
   mode: IndexJobMode;
   fullReason: FullReindexReason | null;
@@ -428,6 +456,7 @@ export async function buildPhysicalCollection(input: {
       logEvent: input.logEvent,
       loadFile,
       signal,
+      ...(input.hiddenSourceFiles?.size ? { skipSourceFiles: input.hiddenSourceFiles } : {}),
     }).catch((error: unknown) => {
       // Only the collection's own folder missing means "nothing uploaded yet"; any other missing path is a real error.
       const missing = error as NodeJS.ErrnoException;
@@ -494,6 +523,17 @@ export async function buildPhysicalCollection(input: {
     const documents = analysis.documents;
 
     if (documents.length === 0) {
+      // Every file the indexer can read was skipped because it is taken out of search: say that, not "upload
+      // documents" — the files are in the folder, they are all hidden. Files the indexer does not read are not
+      // documents of the collection; when some are in the folder too, the message says so, because "every
+      // document is taken out of search" would not be true while they sit there.
+      const unsupportedFileCount = analysis.unsupportedFiles?.length ?? 0;
+      const readableFileCount = (analysis.fileCount ?? 0) - unsupportedFileCount;
+      if (analysis.skippedFileCount > 0 && analysis.skippedFileCount === readableFileCount) {
+        throw new Error(unsupportedFileCount > 0
+          ? allDocumentsHiddenWithUnsupportedMessage(unsupportedFileCount)
+          : ALL_DOCUMENTS_HIDDEN_MESSAGE);
+      }
       throw new Error(source.kind === "folder" ? NO_FOLDER_DOCUMENTS_MESSAGE : NO_DOCUMENTS_MESSAGE);
     }
 
@@ -865,6 +905,7 @@ export async function buildPhysicalCollection(input: {
       sourceDocumentCount: documents.length,
       parsedSourceDocumentCount: analysis.loadedDocumentCount,
       indexedFileCount: analysis.sourceFiles.length,
+      indexedFileNames: analysis.sourceFiles.map((file) => portableFilePath(file.path, sourceFolder)),
       chunkCount: indexedChunks.length,
       mode: decision.mode,
       fullReason: decision.fullReason,

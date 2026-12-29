@@ -29,6 +29,8 @@ export type IndexingSourceAnalysis = {
   sourcePath: string;
   sourceFiles: SourceFileSummary[];
   fileCount: number;
+  /** How many listed files were skipped because they are taken out of search (a subset of `fileCount`). */
+  skippedFileCount: number;
   loadedDocumentCount: number;
   documents: Document[];
   unsupportedFiles: UnsupportedSourceFile[];
@@ -57,6 +59,12 @@ export type AnalyzeIndexingSourceOptions = {
   ocr?: FileReadOptions["ocr"];
   /** Collection JSON record mapping for every file; the index build usually forwards it through its custom loadFile. */
   jsonMapping?: FileReadOptions["jsonMapping"];
+  /**
+   * Files not to read or even list, as names relative to sourcePath with "/" separators (the documents API's
+   * `name` shape): the documents taken out of search. A skipped file is not read — its bytes never enter the
+   * build — and not copied from the active index either, exactly as if it were not in the folder.
+   */
+  skipSourceFiles?: ReadonlySet<string>;
 };
 
 export type SourceFileToLoad = {
@@ -81,11 +89,19 @@ export async function analyzeIndexingSource(
   const unsupportedFiles: UnsupportedSourceFile[] = [];
   const fileWarnings: SourceFileWarning[] = [];
   const loadedDocuments: Document[] = [];
+  let skippedFileCount = 0;
   const loadFile: (file: SourceFileToLoad, loadOptions?: { signal?: AbortSignal }) => Promise<LoadedFile> = options.loadFile
     ?? ((file, loadOptions) => loadFileDocuments(file, loadOptions?.signal));
 
   for (const filePath of sourceFilePaths) {
     if (options.signal?.aborted) throw new Error("Build aborted");
+    if (options.skipSourceFiles?.size) {
+      const relativeName = path.relative(sourcePath, filePath).split(path.sep).join("/");
+      if (options.skipSourceFiles.has(relativeName)) {
+        skippedFileCount += 1;
+        continue;
+      }
+    }
     const extension = path.extname(filePath).toLowerCase();
 
     const sourceType = sourceTypeForExtension(extension);
@@ -142,6 +158,7 @@ export async function analyzeIndexingSource(
     sourcePath,
     sourceFiles,
     fileCount: sourceFilePaths.length,
+    skippedFileCount,
     loadedDocumentCount: loadedDocuments.length,
     documents: loadedDocuments,
     unsupportedFiles,

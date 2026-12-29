@@ -1809,6 +1809,106 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+    patch:
+      tags: [Admin Collections]
+      operationId: patchCollectionFile
+      summary: Take one document out of search, or put it back
+      description: >-
+        `{"includeInSearch": false}` takes the document out of search without deleting it: its chunks leave the
+        active index at once (the same removal a delete does, with the same failure contract — 503
+        COLLECTION_STORAGE_INCONSISTENT hides nothing), the file itself stays in the collection and in the
+        documents listing marked as hidden, and index jobs skip it while it is hidden, so no re-index brings
+        it back. A job that was already running when this request passed its 409 check does not undo it: the job
+        reads the switch again just before it swaps the new index in, and a hide whose row is written before that
+        second read is left out of the new index (a hide whose row is written after the read — the 409 check is a
+        check, not a lock — stays in the new index until the next re-index reads the list again and skips it).
+        `{"includeInSearch": true}` puts it back and starts
+        an incremental re-index that reads it again (the answer carries the job as reindexJob; reindexJob is null
+        when the collection was never indexed or the file is gone — then there is nothing to restore into, and
+        the answer names no reason). If that job fails or is cancelled the document is out of the index until
+        the next successful re-index, and the collection says so: indexState reindex_required with
+        documentsChanged. Setting the state the document already has changes nothing and starts no job. The
+        switch lives in the registry only: it works for server folder collections too, and the folder is never
+        written to. A file deleted through the API takes its switch with it; a hidden file replaced by an upload
+        stays hidden — unhiding is explicit; and a server folder file that leaves the folder outside the API
+        keeps its row, so a file added back under the same name is still out of search until it is set again.
+        Needs the manageDocuments capability (operator, admin) and an action token, and is recorded in the audit
+        log as document_search_update on the collection (the row names the collection, not the document).
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+        - name: fileName
+          in: path
+          required: true
+          description: URL-encoded file name (a document in a subfolder of a server folder collection names it with %2F)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [includeInSearch]
+              properties:
+                includeInSearch:
+                  type: boolean
+      responses:
+        "200":
+          description: The document's state after the patch
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fileName, includeInSearch]
+                properties:
+                  fileName:
+                    type: string
+                  includeInSearch:
+                    type: boolean
+                  reindexJob:
+                    type: object
+                    nullable: true
+                    description: >-
+                      null when putting the document back started no re-index (the collection was never indexed,
+                      or the file is gone from its folder); absent when hiding or when the state did not change
+                    properties:
+                      id:
+                        type: string
+                      status:
+                        type: string
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          description: COLLECTION_NOT_FOUND or DOCUMENT_NOT_FOUND (hiding a document that is not in the collection)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: COLLECTION_INDEX_ALREADY_RUNNING (a reindex job is queued or running; the switch waits for it)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          $ref: "#/components/responses/ApiError"
+        "503":
+          description: COLLECTION_STORAGE_INCONSISTENT (the search index could not be updated; nothing was hidden)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v1/admin/collections/{collectionId}/file-content:
     get:
       tags: [Admin Collections]
@@ -6954,7 +7054,7 @@ components:
             type: string
     CollectionFile:
       type: object
-      required: [name, sizeBytes, modifiedAt, supported, ocrNeed]
+      required: [name, sizeBytes, modifiedAt, supported, ocrNeed, includeInSearch]
       properties:
         name:
           type: string
@@ -6967,6 +7067,14 @@ components:
         supported:
           type: boolean
           description: Whether the indexer reads this file type
+        includeInSearch:
+          type: boolean
+          description: >-
+            Whether the document is to be included in search. false = taken out of search (PATCH .../files/{fileName}): its
+            chunks are not in the index and index jobs skip it, but the file stays in the collection and in this
+            listing, marked. true promises only that nothing hides the document, not that it can be found now: a
+            supported file that is not indexed yet can be found only after the next successful index job, and a file
+            that is not supported or has no readable text is never found.
         ocrNeed:
           type: [string, "null"]
           nullable: true

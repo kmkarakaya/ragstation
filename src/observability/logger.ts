@@ -296,6 +296,19 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
         operation: "collection_update",
       };
     }
+
+    // Taking a document out of search changes what every searcher finds, so it is recorded like an upload or a
+    // delete. The row names the collection only, never the document. One path segment, like every other branch
+    // here and like the route itself: Express does not decode req.path, so a folder collection's nested document
+    // arrives URL-encoded ("policies%2F2024%2Fleave.md") and is one segment; a name sent with raw slashes never
+    // reaches the route (the router answers 404) and is not this operation.
+    const fileMatch = /^\/v1\/admin\/collections\/([^/]+)\/files\/([^/]+)$/.exec(req.path);
+    if (fileMatch) {
+      return {
+        collectionId: decodeURIComponent(fileMatch[1] ?? ""),
+        operation: "document_search_update",
+      };
+    }
   }
 
   // The key's collection is set by the route (res.locals.collectionId), so the entry shows in its activity log.

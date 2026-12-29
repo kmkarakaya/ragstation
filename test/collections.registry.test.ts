@@ -311,6 +311,27 @@ describe("sqlite collection registry", () => {
     assert.equal(untouched.sourceFolder, "other");
   });
 
+  it("hides and unhides a document, tenant-scoped, and forgets the switch with the collection", async () => {
+    const collection = await registry.createCollection(context, collectionInput);
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), []);
+
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "nested/inner.txt", hiddenBy: "u" });
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["nested/inner.txt", "secret.txt"]);
+
+    // Another tenant never sees the rows (the same scoping every registry query has).
+    assert.deepEqual(await registry.listHiddenDocuments({ tenantId: "other-tenant" }, collection.id), []);
+
+    await registry.unhideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt" });
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["nested/inner.txt"]);
+    // Unhiding what is not hidden is not an error (the delete cleanup relies on it).
+    await registry.unhideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "never-hidden.txt" });
+
+    // The collection's deletion takes the switches with it, like the OCR knowledge.
+    await registry.deleteCollection(context, collection.id);
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), []);
+  });
+
   it("records a job's source fingerprint and returns the last finished one", async () => {
     const collection = await registry.createCollection(context, collectionInput);
     assert.equal(registry.getLastFinishedJobSourceFingerprint(collection.id), null);

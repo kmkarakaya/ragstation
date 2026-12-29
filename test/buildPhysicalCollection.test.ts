@@ -7,7 +7,7 @@ import path from "node:path";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { NO_FOLDER_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
-import { buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
+import { ALL_DOCUMENTS_HIDDEN_MESSAGE, allDocumentsHiddenWithUnsupportedMessage, buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { summarizeJobProgress } from "../src/indexing/jobProgress.js";
 import { config } from "../src/config.js";
 import { collectionFolder } from "../src/documents/collectionFiles.js";
@@ -67,6 +67,7 @@ describe("buildPhysicalCollection", () => {
           sourcePath: "data",
           sourceFiles: [],
           fileCount: 1,
+          skippedFileCount: 0,
           loadedDocumentCount: 1,
           unsupportedFiles: [],
           fileWarnings: [],
@@ -170,6 +171,7 @@ describe("buildPhysicalCollection", () => {
             { path: "data/bio.docx", extension: ".docx", sourceType: "docx", loadedDocumentCount: 1 },
           ],
           fileCount: 3,
+          skippedFileCount: 0,
           loadedDocumentCount: 3,
           unsupportedFiles: [{ path: "data/notes.xyz", extension: ".xyz", reason: "Unsupported file extension." }],
           fileWarnings: [{ path: "data/scan.pdf", code: "FILE_HAS_NO_TEXT", message: "No text could be read from this file." }],
@@ -232,6 +234,7 @@ describe("buildPhysicalCollection", () => {
           sourcePath: folder,
           sourceFiles: [{ path: path.join(folder, "ok.txt"), extension: ".txt", sourceType: "text", loadedDocumentCount: 1 }],
           fileCount: 56,
+          skippedFileCount: 0,
           loadedDocumentCount: 1,
           unsupportedFiles: skipped,
           fileWarnings: warned,
@@ -296,6 +299,7 @@ describe("buildPhysicalCollection", () => {
           sourcePath: "data",
           sourceFiles: [],
           fileCount: 1,
+          skippedFileCount: 0,
           loadedDocumentCount: 1,
           unsupportedFiles: [],
           fileWarnings: [],
@@ -357,6 +361,7 @@ describe("buildPhysicalCollection", () => {
             sourcePath: "data",
             sourceFiles: [],
             fileCount: 1,
+            skippedFileCount: 0,
             loadedDocumentCount: 1,
             unsupportedFiles: [],
             fileWarnings: [],
@@ -573,6 +578,85 @@ describe("buildPhysicalCollection", () => {
     );
     assert.equal(scanned, path.join(config.uploadsDir, "col-no-folder"));
 
+    // Every document taken out of search: the job stops with the reason, not with "upload documents" — the files
+    // are in the folder, they are all hidden. (An auto and a full re-index reach this the same way: the skip is in
+    // the scan, before any mode decision.)
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v1",
+        targetVersion: "v1",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md", "nested/b.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 2,
+            skippedFileCount: 2,
+            unsupportedFiles: [],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === ALL_DOCUMENTS_HIDDEN_MESSAGE,
+    );
+
+    // Every document the indexer can read is hidden, and the folder holds files it does not read: the message
+    // says both — "every document is taken out of search" alone would not be true.
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v2",
+        targetVersion: "v2",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 2,
+            skippedFileCount: 1,
+            unsupportedFiles: [{ path: "b.exe", extension: ".exe", reason: "Unsupported file extension." }],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === allDocumentsHiddenWithUnsupportedMessage(1),
+    );
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v3",
+        targetVersion: "v3",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md", "nested/b.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 4,
+            skippedFileCount: 2,
+            unsupportedFiles: [
+              { path: "c.exe", extension: ".exe", reason: "Unsupported file extension." },
+              { path: "d.bin", extension: ".bin", reason: "Unsupported file extension." },
+            ],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === allDocumentsHiddenWithUnsupportedMessage(2),
+    );
+
     // Another missing path (a file removed during the scan, a missing loader file) stays the real error.
     const elsewhere = path.join(config.uploadsDir, "col-no-folder", "gone.pdf");
     await assert.rejects(
@@ -707,6 +791,7 @@ describe("buildPhysicalCollection", () => {
             sourcePath: "data",
             sourceFiles: [0, 1, 2].map((n) => ({ path: `data/file-${n}.txt`, extension: ".txt", sourceType: "txt", loadedDocumentCount: 1 })),
             fileCount: 3,
+            skippedFileCount: 0,
             loadedDocumentCount: documents.length,
             unsupportedFiles: [],
             documents,
