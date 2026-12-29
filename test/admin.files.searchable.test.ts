@@ -503,6 +503,19 @@ describe("taking a document out of search (the searchable switch)", () => {
     const body = await audit.json() as any;
     assert.deepEqual(body.auditLog.map((entry: any) => entry.operation), ["document_searchable_update"]);
     assert.equal(body.auditLog[0].collectionId, id);
+
+    // The name travels URL-encoded because a raw slash is not one path segment: the router does not match such a
+    // request at all, and the audit row above is for the document that exists, not for a malformed path.
+    const raw = await fetch(`${baseUrl}/v1/admin/collections/${id}/files/policies/2024/leave.md`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ searchable: false }),
+    });
+    assert.equal(raw.status, 404);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_searchable_update`);
+    const rows = ((await again.json()) as any).auditLog as any[];
+    assert.equal(rows.length, 1, "the request that never reached the route adds no row");
   });
 
   it("a document hidden before it was ever indexed is not a forever-pending addition either", async () => {
