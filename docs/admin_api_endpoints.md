@@ -1355,7 +1355,7 @@ Takes one document out of search (`{"searchable": false}`) or puts it back (`tru
 { "searchable": false }
 ```
 
-**Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. Needs no re-index and no re-reading of anything; the answer is immediate:
+**Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. A job that was already running when this request passed its `409` check does not undo it either: the job reads the switch again before it swaps the new index in and leaves the document out of it. Needs no re-index and no re-reading of anything; the answer is immediate:
 
 ```json
 { "fileName": "old-policy.pdf", "searchable": false }
@@ -1367,11 +1367,19 @@ Takes one document out of search (`{"searchable": false}`) or puts it back (`tru
 { "fileName": "old-policy.pdf", "searchable": true, "reindexJob": { "id": "job_01J…", "status": "queued" } }
 ```
 
-The document is searchable again when the job finishes (an incremental job copies the unchanged files, so only the returning one is read and embedded). No job is started — `reindexJob` is `null` — when there is nothing to restore into: the collection was never indexed, or the file is gone from its folder (then the switch is simply forgotten). If the re-index cannot start because the embedding model cannot be reached, the document stays hidden and the error says why, so the request can be retried.
+The document is searchable again when the job finishes (an incremental job copies the unchanged files, so only the returning one is read and embedded). No job is started — `reindexJob` is `null` — when there is nothing to restore into: the collection was never indexed, or the file is gone from its folder (then the switch is simply forgotten). The answer names no reason; these are the two cases. If the re-index cannot start because the embedding model cannot be reached, the document stays hidden and the error says why, so the request can be retried.
+
+A started job can still fail or be cancelled: the switch is off, the document's chunks are not in the index until the next successful re-index, and the collection says so — the listing answers `searchable: true` for the file while `indexState` is `reindex_required` with `documentsChanged: true`, exactly as after an upload. The next re-index (manual, or the folder check for a server folder collection whose fingerprint changed) reads it back in; no document is skipped, because none is hidden any more.
 
 Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
 
-Two edges, honestly: a document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. But a hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit. The switch changes what every searcher finds, so it is recorded in the [audit log](#get-v1adminaudit-log) as `document_searchable_update` on the collection, like an upload or a delete.
+Three edges, honestly:
+
+- A document **deleted through the API** takes its switch with it — the same name uploaded later starts visible.
+- A hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit.
+- A **server folder** collection's file that leaves the folder outside the API (deleted or renamed there) keeps its switch: only the delete route, an unhide and the collection's deletion remove a row, and nothing sweeps a row whose file is gone. A file added back later **under the same name is still out of search** — the listing marks it `searchable: false`, every re-index skips it, and the folder check does not undo it — until someone sends `{"searchable": true}`, which then starts the re-index that reads it back in.
+
+The switch changes what every searcher finds, so it is recorded in the [audit log](#get-v1adminaudit-log) as `document_searchable_update` on the collection, like an upload or a delete. The row names the collection, not the document.
 
 ### `GET /v1/admin/collections/:collectionId/file-content`
 

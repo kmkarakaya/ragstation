@@ -1818,14 +1818,19 @@ paths:
         active index at once (the same removal a delete does, with the same failure contract — 503
         COLLECTION_STORAGE_INCONSISTENT hides nothing), the file itself stays in the collection and in the
         documents listing marked as hidden, and index jobs skip it while it is hidden, so no re-index brings
-        it back. `{"searchable": true}` puts it back and starts an incremental re-index that reads it again
-        (the answer carries the job as reindexJob; no job when the collection was never indexed or the file is
-        gone — then there is nothing to restore into). Setting the state the document already has changes
-        nothing and starts no job. The switch lives in the registry only: it works for server folder
-        collections too, and the folder is never written to. A file deleted through the API takes its switch
-        with it; a hidden file replaced by an upload stays hidden — unhiding is explicit. Needs the
-        manageDocuments capability (operator, admin) and an action token, and is recorded in the audit log as
-        document_searchable_update on the collection.
+        it back. A job that was already running when this request passed its 409 check does not undo it: the job
+        reads the switch again before it swaps the new index in. `{"searchable": true}` puts it back and starts
+        an incremental re-index that reads it again (the answer carries the job as reindexJob; reindexJob is null
+        when the collection was never indexed or the file is gone — then there is nothing to restore into, and
+        the answer names no reason). If that job fails or is cancelled the document is out of the index until
+        the next successful re-index, and the collection says so: indexState reindex_required with
+        documentsChanged. Setting the state the document already has changes nothing and starts no job. The
+        switch lives in the registry only: it works for server folder collections too, and the folder is never
+        written to. A file deleted through the API takes its switch with it; a hidden file replaced by an upload
+        stays hidden — unhiding is explicit; and a server folder file that leaves the folder outside the API
+        keeps its row, so a file added back under the same name is still out of search until it is set again.
+        Needs the manageDocuments capability (operator, admin) and an action token, and is recorded in the audit
+        log as document_searchable_update on the collection (the row names the collection, not the document).
       security:
         - AdminSessionCookie: []
       parameters:
@@ -1867,7 +1872,9 @@ paths:
                   reindexJob:
                     type: object
                     nullable: true
-                    description: Present only when putting the document back started a re-index
+                    description: >-
+                      null when putting the document back started no re-index (the collection was never indexed,
+                      or the file is gone from its folder); absent when hiding or when the state did not change
                     properties:
                       id:
                         type: string
