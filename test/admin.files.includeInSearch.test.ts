@@ -37,7 +37,7 @@ function formWith(files: Upload[]): FormData {
   return form;
 }
 
-describe("taking a document out of search (the searchable switch)", () => {
+describe("taking a document out of search (the includeInSearch switch)", () => {
   let projectRoot: string;
   let runtimeConfig: ResolvedConfig;
   let liveConfig: ResolvedConfig;
@@ -86,11 +86,11 @@ describe("taking a document out of search (the searchable switch)", () => {
     return response.json() as Promise<any>;
   }
 
-  function patchFile(collectionId: string, fileName: string, searchable: boolean) {
+  function patchFile(collectionId: string, fileName: string, includeInSearch: boolean) {
     return fetch(`${baseUrl}/v1/admin/collections/${collectionId}/files/${encodeURIComponent(fileName)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ searchable }),
+      body: JSON.stringify({ includeInSearch }),
     });
   }
 
@@ -116,7 +116,7 @@ describe("taking a document out of search (the searchable switch)", () => {
   }
 
   beforeEach(async () => {
-    projectRoot = await mkdtemp(path.join(os.tmpdir(), "ragstation-searchable-"));
+    projectRoot = await mkdtemp(path.join(os.tmpdir(), "ragstation-includeInSearch-"));
     await mkdir(path.join(projectRoot, "data"), { recursive: true });
     runtimeConfig = {
       ...config,
@@ -156,11 +156,11 @@ describe("taking a document out of search (the searchable switch)", () => {
     const running = await indexTheCollection(id, { indexedFileCount: 2, documentCount: 2, chunkCount: 5 });
 
     const everyFile = await listFiles(id);
-    assert.ok(everyFile.files.every((file: any) => file.searchable === true), "everything is searchable before");
+    assert.ok(everyFile.files.every((file: any) => file.includeInSearch === true), "every file is in search before");
 
     const hidden = await patchFile(id, "a.md", false);
     assert.equal(hidden.status, 200);
-    assert.deepEqual(await hidden.json(), { fileName: "a.md", searchable: false });
+    assert.deepEqual(await hidden.json(), { fileName: "a.md", includeInSearch: false });
 
     // The chunks are gone at once, exactly like a delete — but the file itself stays.
     assert.deepEqual(calls, [{ name: running.targetPhysicalCollection, sourcePath: path.join(folder, "a.md") }]);
@@ -172,8 +172,8 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.deepEqual(await registry.listHiddenDocuments(context, id), ["a.md"]);
 
     const listed = await listFiles(id);
-    assert.equal(listed.files.find((file: any) => file.name === "a.md")?.searchable, false);
-    assert.equal(listed.files.find((file: any) => file.name === "b.md")?.searchable, true);
+    assert.equal(listed.files.find((file: any) => file.name === "a.md")?.includeInSearch, false);
+    assert.equal(listed.files.find((file: any) => file.name === "b.md")?.includeInSearch, true);
   });
 
   it("hiding is idempotent and never touches the index twice", async () => {
@@ -190,7 +190,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal(calls.length, 1);
     const second = await patchFile(id, "a.md", false);
     assert.equal(second.status, 200);
-    assert.deepEqual(await second.json(), { fileName: "a.md", searchable: false });
+    assert.deepEqual(await second.json(), { fileName: "a.md", includeInSearch: false });
     assert.equal(calls.length, 1, "no second removal");
     const after = await registry.getVisibleCollection(context, id);
     assert.equal(after?.chunkCount, 0, "counts are not decremented twice");
@@ -211,7 +211,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     // Back again: no job either — the first index will read it like every file.
     const back = await patchFile(id, "a.md", true);
     assert.equal(back.status, 200);
-    assert.deepEqual(await back.json(), { fileName: "a.md", searchable: true, reindexJob: null });
+    assert.deepEqual(await back.json(), { fileName: "a.md", includeInSearch: true, reindexJob: null });
   });
 
   it("showing the document again starts an incremental re-index and the file stays where it is", async () => {
@@ -231,7 +231,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal(back.status, 200);
     const body = await back.json() as any;
     assert.equal(body.fileName, "a.md");
-    assert.equal(body.searchable, true);
+    assert.equal(body.includeInSearch, true);
     assert.ok(body.reindexJob?.id, "a re-index job comes with the answer");
     assert.deepEqual(started, [body.reindexJob.id], "and the runner was asked to run exactly that job");
     assert.deepEqual(await registry.listHiddenDocuments(context, id), [], "the switch is off");
@@ -264,7 +264,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     await registry.failIndexJob(jobId, "The vector store is unreachable");
 
     const listed = await listFiles(id);
-    assert.equal(listed.files.find((file: any) => file.name === "a.md")?.searchable, true, "the switch is off");
+    assert.equal(listed.files.find((file: any) => file.name === "a.md")?.includeInSearch, true, "the switch is off");
     assert.deepEqual(await registry.listHiddenDocuments(context, id), [],
       "no document is hidden, so the next index job reads it back in and is not asked to skip it");
     assert.equal(listed.indexState.status, "reindex_required", JSON.stringify(listed.indexState));
@@ -314,7 +314,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     await registry.failIndexJob(jobId, "Cancelled by the operator");
 
     const listed = await listFiles(id);
-    assert.equal(listed.files.find((file: any) => file.name === "hr-b.md")?.searchable, true);
+    assert.equal(listed.files.find((file: any) => file.name === "hr-b.md")?.includeInSearch, true);
     assert.equal(listed.indexState.status, "reindex_required", JSON.stringify(listed.indexState));
     assert.ok(listed.indexState.reasons.includes("documents_changed"));
     // The folder itself did not change and the last succeeded job saw both files: the folder check has nothing to
@@ -333,7 +333,7 @@ describe("taking a document out of search (the searchable switch)", () => {
 
     const response = await patchFile(id, "a.md", true);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { fileName: "a.md", searchable: true });
+    assert.deepEqual(await response.json(), { fileName: "a.md", includeInSearch: true });
     assert.deepEqual(started, []);
   });
 
@@ -385,7 +385,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     await start();
     const id = await createCollection();
     assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
-    for (const body of [{}, { searchable: "no" }, { searchable: true, extra: 1 }]) {
+    for (const body of [{}, { includeInSearch: "no" }, { includeInSearch: true, extra: 1 }]) {
       const response = await fetch(`${baseUrl}/v1/admin/collections/${id}/files/a.md`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
@@ -423,7 +423,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.deepEqual(await registry.listHiddenDocuments(context, id), [], "the hidden row went with the file");
 
     assert.equal((await upload(id, [{ name: "a.md", content: "# A again" }])).status, 201);
-    assert.equal((await listFiles(id)).files[0]?.searchable, true);
+    assert.equal((await listFiles(id)).files[0]?.includeInSearch, true);
   });
 
   it("a delete that completes while a hide is in flight leaves no switch row: the name comes back visible", async () => {
@@ -458,7 +458,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.deepEqual(await registry.listHiddenDocuments(context, id), [], "no switch row for a deleted file");
 
     assert.equal((await upload(id, [{ name: "a.md", content: "# A again" }])).status, 201);
-    assert.equal((await listFiles(id)).files[0]?.searchable, true, "the name starts visible again");
+    assert.equal((await listFiles(id)).files[0]?.includeInSearch, true, "the name starts visible again");
   });
 
   it("a replaced upload stays hidden: the switch is a decision, not a property of the bytes", async () => {
@@ -471,7 +471,7 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal((await patchFile(id, "a.md", false)).status, 200);
 
     assert.equal((await upload(id, [{ name: "a.md", content: "# A new version" }])).status, 201);
-    assert.equal((await listFiles(id)).files[0]?.searchable, false, "still hidden — unhiding is explicit");
+    assert.equal((await listFiles(id)).files[0]?.includeInSearch, false, "still hidden — unhiding is explicit");
   });
 
   it("works for a server folder collection, nested documents included, though its files are read-only otherwise", async () => {
@@ -508,8 +508,8 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal(hidden.status, 200, JSON.stringify(await hidden.clone().json().catch(() => null)));
     assert.deepEqual(await registry.listHiddenDocuments(context, id), ["policies/2024/leave.md"]);
     const after = await listFiles(id);
-    assert.equal(after.files.find((file: any) => file.name === "policies/2024/leave.md")?.searchable, false);
-    assert.equal(after.files.find((file: any) => file.name === "welcome.md")?.searchable, true);
+    assert.equal(after.files.find((file: any) => file.name === "policies/2024/leave.md")?.includeInSearch, false);
+    assert.equal(after.files.find((file: any) => file.name === "welcome.md")?.includeInSearch, true);
     // And the folder was never touched.
     assert.ok(names.length === after.files.length);
 
@@ -546,10 +546,10 @@ describe("taking a document out of search (the searchable switch)", () => {
 
     // And the switch is audited like an upload or a delete: the row names the collection, however the name travelled.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const audit = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_searchable_update`);
+    const audit = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_search_update`);
     assert.equal(audit.status, 200);
     const body = await audit.json() as any;
-    assert.deepEqual(body.auditLog.map((entry: any) => entry.operation), ["document_searchable_update"]);
+    assert.deepEqual(body.auditLog.map((entry: any) => entry.operation), ["document_search_update"]);
     assert.equal(body.auditLog[0].collectionId, id);
 
     // The name travels URL-encoded because a raw slash is not one path segment: the router does not match such a
@@ -557,11 +557,11 @@ describe("taking a document out of search (the searchable switch)", () => {
     const raw = await fetch(`${baseUrl}/v1/admin/collections/${id}/files/policies/2024/leave.md`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ searchable: false }),
+      body: JSON.stringify({ includeInSearch: false }),
     });
     assert.equal(raw.status, 404);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const again = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_searchable_update`);
+    const again = await fetch(`${baseUrl}/v1/admin/audit-log?collectionId=${encodeURIComponent(id)}&operation=document_search_update`);
     const rows = ((await again.json()) as any).auditLog as any[];
     assert.equal(rows.length, 1, "the request that never reached the route adds no row");
   });
