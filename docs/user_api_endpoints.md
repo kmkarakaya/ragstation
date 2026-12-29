@@ -238,7 +238,16 @@ Public collection list and detail responses use a sanitized DTO:
       "chunkOverlap": 200,
       "embeddingProvider": "builtin",
       "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-      "embeddingServiceId": null
+      "embeddingServiceId": null,
+      "ocr": false,
+      "ocrLanguages": null,
+      "jsonMapping": {
+        "textField": "text",
+        "idField": "id",
+        "metadataFields": null
+      },
+      "sourceFolder": null,
+      "vectorStore": "chroma"
     },
     "desiredSnapshot": {
       "distanceMetric": "cosine",
@@ -246,10 +255,20 @@ Public collection list and detail responses use a sanitized DTO:
       "chunkOverlap": 200,
       "embeddingProvider": "builtin",
       "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-      "embeddingServiceId": null
+      "embeddingServiceId": null,
+      "ocr": false,
+      "ocrLanguages": null,
+      "jsonMapping": {
+        "textField": "text",
+        "idField": "id",
+        "metadataFields": null
+      },
+      "sourceFolder": null,
+      "vectorStore": "chroma"
     },
     "changedFields": [],
     "documentsChanged": false,
+    "reasons": [],
     "note": "The index matches the saved settings."
   },
   "readyUrl": "/v1/rag/collections/col_123/ready",
@@ -297,7 +316,16 @@ Example response:
           "chunkOverlap": 200,
           "embeddingProvider": "builtin",
           "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-          "embeddingServiceId": null
+          "embeddingServiceId": null,
+          "ocr": false,
+          "ocrLanguages": null,
+          "jsonMapping": {
+            "textField": "text",
+            "idField": "id",
+            "metadataFields": null
+          },
+          "sourceFolder": null,
+          "vectorStore": "chroma"
         },
         "desiredSnapshot": {
           "distanceMetric": "cosine",
@@ -305,10 +333,20 @@ Example response:
           "chunkOverlap": 200,
           "embeddingProvider": "builtin",
           "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
-          "embeddingServiceId": null
+          "embeddingServiceId": null,
+          "ocr": false,
+          "ocrLanguages": null,
+          "jsonMapping": {
+            "textField": "text",
+            "idField": "id",
+            "metadataFields": null
+          },
+          "sourceFolder": null,
+          "vectorStore": "chroma"
         },
         "changedFields": [],
         "documentsChanged": false,
+        "reasons": [],
         "note": "The index matches the saved settings."
       },
       "readyUrl": "/v1/rag/collections/col_123/ready",
