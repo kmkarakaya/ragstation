@@ -172,9 +172,9 @@ Purpose:
 Output:
 
 - `collections[]`
-- For each item `id`, `displayName`, `description`, `status`, `activeVersion`, `chunkCount`, `updatedAt`
+- For each item `id`, `displayName`, `description`, `status`, `indexedFileCount`, `chunkCount`, `activeVersion`, `updatedAt`, `indexState` ([src/http/ragRouter.ts](../src/http/ragRouter.ts), `mapToPublicCollectionDTO`)
 - For each item `readyUrl`, `queryUrl`, `retrieveUrl`
-- If there is no active index yet, `activeVersion` and `chunkCount` are `null`; the fields are not dropped from the response shape.
+- If there is no active index yet, `activeVersion`, `chunkCount` and `indexedFileCount` are `null`; the fields are not dropped from the response shape.
 
 This endpoint does not return `capabilities.query` or `capabilities.retrieve`. The list is only a registry-level discovery contract; the real query/retrieve availability must be read from the `capabilities` field of the `GET /v1/rag/collections/:collectionId/ready` response.
 
@@ -193,6 +193,7 @@ Input:
 Output:
 
 - `name`
+- `version`
 - `status`
 - `message`
 - `endpoints`
@@ -220,6 +221,7 @@ Output:
 
 - `status`
 - `alive`
+- `version`
 - `port`
 - `uptimeSec`
 - `timestamp`
@@ -263,17 +265,18 @@ Output:
   - `blockerCodes`
   - `warningCodes`
   - `recommendedActions`
+  - `blockers` / `warnings` (each reduced to `code`, `message`, `recommendedAction`)
   - `dependencies.registry.ok`
-  - `dependencies.vectorStore.ok` / `dependencies.vectorStore.type` (the kind of database in use, from the adapter)
+  - `dependencies.vectorStore.ok` / `dependencies.vectorStore.type` (the kind of database in use, from the adapter); `dependencies.previousVectorStore` while a store switch is under way
   - `dependencies.chat.ok` / `dependencies.chat.configured`
-  - `config.chatModel` (`null` if there is no chat LLM), `config.chatServiceId`, `config.chatSource` (`tenant` or `none`)
+  - `config.chatModel` (`null` if there is no chat LLM), `config.chatServiceId`, `config.chatSource` (`tenant` or `none`), `config.port`, `config.vectorStoreUrl`
   - `diagnostics`
+  - `operations`, `operationalAlerts`
 - When `details=true` is given, the detailed payload is opened and these fields also appear:
   - `checks`
-  - `blockers`
-  - `warnings`
   - `capabilities.retrieve`, `capabilities.query` (with an `enabled` field), `capabilities.index`
-  - `dependencies` (`dependencies.chat`: `configured`, `baseUrl`, `model`, `reachable`, `authOk`, `modelListed`, `ok`, `latencyMs`, `httpStatus?`, `availableModels?`, `error?`; the API key is never returned)
+  - `vectorStoreUrl`, `vectorStoreLatencyMs` (the summary reports them under `config` / not at all)
+  - `dependencies` in full (`dependencies.vectorStore.url`, `dependencies.previousVectorStore`, `dependencies.chat`: `configured`, `baseUrl`, `model`, `reachable`, `authOk`, `modelListed`, `ok`, `latencyMs`, `httpStatus?`, `availableModels?`, `error?`; the API key is never returned)
 
 What it mainly checks:
 
@@ -306,13 +309,15 @@ Purpose:
 
 Output:
 
+- `id`
 - `activeJob`
 - `activeVersion`
 - `vectorStoreReadable`
 - `vectorStoreChunkCount`
 - `modelAvailability.embeddingProvider` / `modelAvailability.embeddingModel` (the pair with which the active index was built; reads use this)
 - `modelAvailability.embeddingModelAvailable`
-- `modelAvailability.desiredEmbeddingProvider` / `modelAvailability.desiredEmbeddingModel` (only if the saved pair differs from the active pair; takes effect after a reindex)
+- `modelAvailability.embeddingServiceId` (an `openai-compatible` collection: the service the active index was built with)
+- `modelAvailability.desiredEmbeddingProvider` / `modelAvailability.desiredEmbeddingModel` (only if the saved pair differs from the active pair; takes effect after a reindex), `modelAvailability.desiredEmbeddingServiceId`
 - `modelAvailability.chatModel` / `chatServiceId` (the tenant's chat LLM: the tenant's choice; `null` if there is no choice)
 - `modelAvailability.chatModelAvailable` (the result of the chat provider check)
 - `status`
@@ -320,6 +325,7 @@ Output:
 - `capabilities.query`
 - `capabilities.retrieve`
 - `capabilities.reindex`
+- `blockers`, `warnings`, `recommendedActions` (the check codes this section names below, each an issue of `code`, `message`, `recommendedAction?`)
 
 Before a query, this endpoint tells the user whether the collection is indexed or is in the "indexing" status. If the active physical collection is readable, `capabilities.query=true` and `capabilities.retrieve=true` can stay even when the collection status is `indexing`; so during a rebuild, queries keep being served from the old active version. But if the active embedding provider/model pair that the collection uses for reading is not usable (the built-in model is not in the catalog, the `openai-compatible` service is not configured/unreachable/the key is rejected, or the model is not in the list), this shows in the `modelAvailability` field, the matching `EMBEDDING_*` code goes into `blockers`, and the `query`/`retrieve` capability flags drop. `EMBEDDING_MODEL_NOT_DOWNLOADED` and `EMBEDDING_MODEL_UNVERIFIED` show only in `warnings` and do not drop the capabilities. The chat model does not belong to the collection; the tenant's optional chat LLM affects only `capabilities.query` (`capabilities.query = retrieve && chat configured && provider ok`). `CHAT_NOT_CONFIGURED` and `CHAT_MODEL_UNVERIFIED` show in `warnings`, and `CHAT_PROVIDER_UNREACHABLE` / `CHAT_PROVIDER_AUTH_FAILED` / `CHAT_MODEL_MISSING` show in `blockers`; these do not affect retrieve.
 
@@ -352,6 +358,8 @@ Successful output:
 - `thresholdLeftOut: number` (passages the distance threshold removed; 0 = none)
 - `nearestLeftOutDistance?: number` (only when `thresholdLeftOut` > 0)
 - `sources: Array<{ documentId?, sourcePath?, sourceType?, chunkIndex?, distanceScore?, content }>`
+- `mmr?` (only when the collection has MMR diversity on), `rerank?` (only when it has a reranker), `keyword?` (only when it has hybrid search), `neighbours?` (only when it has neighbouring passages on), `context?` (only when neighbouring passages were applied: exactly the passages the chat model read) — all from `RetrievalResult`, [src/rag.ts](../src/rag.ts)
+- `files: string[]` (only when the request named documents to search), `embeddingServiceId` (only for an `openai-compatible` collection)
 - `collectionId: string`
 - `collectionDisplayName: string`
 - `activeVersion: string`
@@ -416,6 +424,9 @@ Successful output:
 - `nearestLeftOutDistance?: number` (only when `thresholdLeftOut` > 0)
 - `sourceCount: number`
 - `sources: Array<{ documentId?, sourcePath?, sourceType?, chunkIndex?, distanceScore?, content }>`
+- `mmr?` (only when the collection has MMR diversity on), `rerank?` (only when it has a reranker), `keyword?` (only when it has hybrid search), `neighbours?` (only when it has neighbouring passages on), `context?` (only when neighbouring passages were applied)
+- `timings` (see below)
+- `files: string[]` (only when the request named documents to search), `embeddingServiceId` (only for an `openai-compatible` collection)
 - `collectionId: string`
 - `collectionDisplayName: string`
 - `activeVersion: string`
@@ -458,7 +469,7 @@ By the Multi-Collection concept, the API routes below are used for collection ma
 - `PATCH /v1/admin/collections/:collectionId`: Updates the configuration of an existing collection (embedding provider/model, metrics, etc.). `embeddingProvider` and `embeddingModel` are fields tied to reindex: a change produces `reindex_required` in the index snapshot (`embeddingProvider` is now part of the snapshot). Collections have no chat model; if `chatModel` is sent in the body, `400 INVALID_REQUEST_BODY` is returned.
 - The create and reindex preflight checks only the embedding and never downloads a model or runs an embedding: for `builtin` only a catalog check is done (a model not yet downloaded is not a problem, it is downloaded at the start of indexing); for `openai-compatible`, the existence of the service is checked (if no service is given, the tenant's only service is chosen) and a free `GET {baseUrl}/models` request is made. Error codes: `422 UNAVAILABLE_MODEL` (no model, a model outside the built-in catalog or a model the service does not offer; `details.availableModels`), `422 EMBEDDING_PROVIDER_NOT_CONFIGURED`, `503 EMBEDDING_PROVIDER_UNREACHABLE` (`details.embeddingBaseUrl`). The old `OLLAMA_UNREACHABLE` code has been removed.
 - `GET /v1/admin/config/defaults`: Returns the defaults for the create form (`modelDefaults.embeddingProvider`, `modelDefaults.embeddingModel`; only for new collections) and the new collection settings (`collectionDefaults`); there is no chat block (tenants choose the chat LLM with `/v1/admin/chat-settings`). All server settings go through `GET/PUT /v1/admin/settings` (reading needs only a session, changing needs `manageSettings`); `GET /v1/admin/server-info` returns `generation.note` and `builtinThreads`.
-- `GET /v1/admin/models`: Embedding model suggestions per provider: `{ default, providers: { builtin: { models, cacheDir } }, embeddingServices: [{ id, name, reachable, models }], defaultEmbeddingServiceId, chatServices }`. The built-in models come from a fixed catalog, and the models of each embedding service come from its own `GET /models` list.
+- `GET /v1/admin/models`: Embedding model suggestions per provider: `{ default, providers: { builtin: { models, addedModels, cacheDir } }, embeddingServices: [{ id, name, reachable, authOk, models, error? }], defaultEmbeddingServiceId, chatServices, rerankModels: [{ id, approxDownloadMb, source }] }` ([src/embeddings/index.ts](../src/embeddings/index.ts) `EmbeddingModelCatalog`, plus the `rerankModels` the router adds). `addedModels` are those of the built-in `models` an admin added under Retrieval models, the rest come with RAGStation; `rerankModels` are the rerankers a collection can choose, each marked `catalog` or `added`. The built-in models come from a fixed catalog, and the models of each embedding service come from its own `GET /models` list.
 - `POST /v1/admin/collections/:collectionId/reindex`: Triggers the `Index Job` that will run asynchronously in the background for that collection and write data to a new physical table (`rag_tenant_..._version`) without interrupting the old data. The job builds with the collection's saved embedding pair (`targetEmbeddingProvider` / `targetEmbeddingModel`); a successful swap records this pair as `activeEmbeddingProvider` / `activeEmbeddingModel`.
 - `GET /v1/admin/jobs/:jobId`: Returns the state of the given job.
 
@@ -798,7 +809,7 @@ When a client calls `POST /v1/rag/collections/:collectionId/query`, this chain o
 15. The chunks are joined in the prompt (if the `maxContextTokens` setting is filled, as many as fit this budget).
 16. The question + system prompt are given to the tenant's chat LLM through `ChatOpenAICompletions`; if the chat service's `maxParallelRequests` limit is exceeded, the request waits in RAGStation's queue.
 17. The model answer is received and an empty answer / the no-answer signal is validated by the backend.
-18. If successful, the JSON answer `{ answer, distanceScoreThreshold, thresholdLeftOut, nearestLeftOutDistance?, sources, context?, neighbours?, collectionId, collectionDisplayName, activeVersion, chatModel, chatServiceId, embeddingProvider, embeddingModel, timings }` is returned; if not, a typed error is produced (chat API errors `CHAT_PROVIDER_UNREACHABLE` / `CHAT_PROVIDER_ERROR`).
+18. If successful, the JSON answer `{ answer, distanceScoreThreshold, thresholdLeftOut, nearestLeftOutDistance?, sources, context?, neighbours?, mmr?, rerank?, keyword?, files?, embeddingServiceId?, collectionId, collectionDisplayName, activeVersion, chatModel, chatServiceId, embeddingProvider, embeddingModel, timings }` is returned; if not, a typed error is produced (chat API errors `CHAT_PROVIDER_UNREACHABLE` / `CHAT_PROVIDER_ERROR`).
 
 In this flow the job of the backend is to set up a context contract between retrieval and the LLM.
 
