@@ -315,7 +315,13 @@ export function renderCollectionFiles() {
     const body = createEl("tbody", "divide-y divide-slate-100");
     data.files.forEach((file) => {
         const row = createEl("tr", "hover:bg-slate-50");
-        const nameCell = createEl("td", "px-3 py-2 text-slate-800 break-all");
+        // A document taken out of search keeps its place in the listing: the dimming sits on the
+        // row's text cells and not on the row, because opacity on the row would dim the row's own
+        // buttons (Open, Back in search, Delete) as well, and those stay fully readable in both
+        // screens. Deliberate state, not a failure, so slate rather than the amber of "not
+        // searchable yet"; the switch never hides a document from the people who manage it.
+        const dimmed = file.includeInSearch === false ? " opacity-60" : "";
+        const nameCell = createEl("td", `px-3 py-2 text-slate-800 break-all${dimmed}`);
         appendText(nameCell, file.name);
         if (!file.supported) nameCell.appendChild(createEl("span", "ml-2 text-xs text-amber-600", "(not indexed)"));
         if (unreadable.includes(file)) {
@@ -328,16 +334,13 @@ export function renderCollectionFiles() {
         if (pendingAdded.has(file.name)) nameCell.appendChild(createBadge("Not indexed yet", "ml-2 bg-amber-100 text-amber-700"));
         else if (pendingChanged.has(file.name)) nameCell.appendChild(createBadge("Changed since indexing", "ml-2 bg-sky-100 text-sky-700"));
         if (file.includeInSearch === false) {
-            // Taken out of search by an admin: deliberate, so slate rather than the amber of "not searchable yet" —
-            // but the row stays fully visible, because the switch never hides a document from the people who manage it.
-            row.classList.add("opacity-60");
             const outOfSearch = createBadge("Out of search", "ml-2 bg-slate-200 text-slate-600");
             outOfSearch.title = "Its passages are out of the index and index jobs skip it. Use Back in search to read it back in.";
             nameCell.appendChild(outOfSearch);
         }
         row.appendChild(nameCell);
-        row.appendChild(createEl("td", "px-3 py-2 text-slate-500 whitespace-nowrap", formatBytes(file.sizeBytes)));
-        row.appendChild(createEl("td", "px-3 py-2 text-slate-500 whitespace-nowrap", formatDateTime(file.modifiedAt)));
+        row.appendChild(createEl("td", `px-3 py-2 text-slate-500 whitespace-nowrap${dimmed}`, formatBytes(file.sizeBytes)));
+        row.appendChild(createEl("td", `px-3 py-2 text-slate-500 whitespace-nowrap${dimmed}`, formatDateTime(file.modifiedAt)));
         const actionCell = createEl("td", "px-3 py-2 text-right whitespace-nowrap");
         // Open: the document itself in a new browser tab (the route streams the file with its own security
         // headers — inline for PDF/PNG/JPEG/TXT/MD, a download for everything else). Every role that may

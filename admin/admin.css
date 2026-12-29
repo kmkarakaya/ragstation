@@ -744,6 +744,14 @@ body.has-unsaved-bar #inspectorScroll {
     outline-color: #818cf8;
 }
 
+/* --- Dimmed states: an out-of-search document's text cells (admin/js/views/documents.js) and the
+   disabled rows of the playground and the MCP test. The light screen dims at 0.6 as it always has;
+   on a dark surface 0.6 would sink the text below the readable line (the contrast script measures
+   it: 3.3:1 at 0.6, 4.9:1 at 0.8), so the dark screen dims a step less. --- */
+[data-theme="dark"] .opacity-60 {
+    opacity: 0.8;
+}
+
 /* --- Scrollbars (the webkit ones; Firefox follows color-scheme) --- */
 [data-theme="dark"] ::-webkit-scrollbar-thumb {
     background: #475569;

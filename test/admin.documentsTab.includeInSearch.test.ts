@@ -28,7 +28,6 @@ function stubElement(id = ""): StubNode {
     children: [] as StubNode[],
     firstChild: null as StubNode | null,
     textContent: "",
-    className: "",
     style: {},
     dataset: {},
     value: "",
@@ -46,6 +45,15 @@ function stubElement(id = ""): StubNode {
       },
     },
   } as StubNode;
+  // Like the real DOM, className and classList are one list seen two ways: createEl writes the
+  // class list through className, the panel's own code toggles it through classList.
+  Object.defineProperty(node, "className", {
+    get: () => [...classes].join(" "),
+    set: (value: string) => {
+      classes.clear();
+      String(value).split(/\s+/).filter(Boolean).forEach((name) => classes.add(name));
+    },
+  });
   const extra = node as unknown as Record<string, unknown>;
   extra.appendChild = (child: StubNode) => {
     node.children.push(child);
@@ -219,18 +227,28 @@ describe("the includeInSearch switch in the Documents tab", () => {
     const drawn = text(list());
     assert.match(drawn, /superseded\.pdf/, "the hidden document is listed like every other file");
     assert.match(drawn, /Out of search/, "and marked as out of search");
-    // The dimmed row is the hidden one's and only that one (deliberate state, not a failure).
+    // The dimmed cells are the hidden row's text cells and only those (deliberate state, not a
+    // failure): the dimming sits on the text and not on the row, so the row's own buttons — the
+    // ones a person acts with — are never dimmed and stay readable in both screens.
     const dimmed: StubNode[] = [];
     const collectDimmed = (node: StubNode) => {
       if (node?.classList?.contains("opacity-60")) dimmed.push(node);
       (node?.children ?? []).forEach(collectDimmed);
     };
     collectDimmed(list());
-    assert.equal(dimmed.length, 1, "exactly one row is dimmed");
-    assert.match(text(dimmed[0]), /superseded\.pdf/, "and it is the hidden document's");
-    assert.ok(!text(dimmed[0]).includes("current.pdf"));
-    // And the rows offer the opposite turns of the switch.
-    assert.ok(buttonLabelled(dimmed[0], "Back in search"), "the hidden one can be read back in");
+    assert.equal(dimmed.length, 3, "the hidden row's three text cells are dimmed");
+    const parentOf = (node: StubNode) => (node as unknown as { parent?: StubNode }).parent;
+    const hiddenRow = parentOf(dimmed[0]);
+    assert.ok(hiddenRow, "the dimmed cells hang on a row");
+    for (const cell of dimmed) {
+      assert.equal(parentOf(cell), hiddenRow, "all three sit on one row");
+      assert.ok(!buttonLabelled(cell, "Back in search") && !buttonLabelled(cell, "Open"), "no button is inside a dimmed cell");
+    }
+    assert.ok(!hiddenRow.classList.contains("opacity-60"), "the row itself is not dimmed");
+    assert.match(text(hiddenRow), /superseded\.pdf/, "and it is the hidden document's");
+    assert.ok(!text(hiddenRow).includes("current.pdf"));
+    // And the rows offer the opposite turns of the switch, undimmed.
+    assert.ok(buttonLabelled(hiddenRow, "Back in search"), "the hidden one can be read back in");
     const visibleRow = (list().children ?? []).map(function find(node: StubNode): StubNode | undefined {
       if (!node?.children) return undefined;
       if (text(node).includes("current.pdf") && buttonLabelled(node, "Open")) return node;
