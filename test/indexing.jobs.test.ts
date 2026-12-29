@@ -7,6 +7,8 @@ import { startReindexJob, runIndexJob } from "../src/indexing/jobs.js";
 import { addMetadataToChunks, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import type { ResolvedConfig } from "../src/config.js";
 import type { CollectionRegistry } from "../src/collections/types.js";
+import type { KeywordIndex } from "../src/keywordIndex/index.js";
+import type { VectorStoreAdapter } from "../src/vectorStores/types.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
 import type { OperationalLogEvent } from "../src/observability/logger.js";
 import { Document } from "@langchain/core/documents";
@@ -698,6 +700,49 @@ describe("indexing jobs", () => {
     assert.equal(built, false, "the build never ran");
     assert.equal(result.status, "failed");
     assert.match(result.error ?? "", /hidden documents unreadable/);
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the switch survived");
+  });
+
+  it("a document taken out of search while the job runs is not in the index the job swaps in", async () => {
+    const context = { tenantId: "tenant-hidden-race", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Race");
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+    const folder = path.join(runtimeConfig.uploadsDir, collection.id);
+
+    // The interleaving the documents API's 409 check cannot close: the hide's check found no job, the job started,
+    // read the hidden list (secret.txt was still visible) and is now building. The hide lands before the swap.
+    const deleted: Array<{ collectionName: string; sourcePath: string }> = [];
+    const keywordDeleted: string[] = [];
+    const result = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      vectorStoreAdapter: {
+        deleteSourceChunks: async (input: { collectionName: string; sourcePath: string }) => {
+          deleted.push(input);
+          return { chunkCount: 4, documentCount: 1 };
+        },
+      } as unknown as VectorStoreAdapter,
+      keywordIndex: {
+        deleteBySourcePath: (name: string, sourcePath: string) => { keywordDeleted.push(`${name}:${sourcePath}`); return 4; },
+      } as unknown as KeywordIndex,
+      deps: {
+        buildPhysicalCollection: async () => {
+          await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+          return { sourceDocumentCount: 2, parsedSourceDocumentCount: 2, indexedFileCount: 2, chunkCount: 6 };
+        },
+      },
+    });
+
+    assert.equal(result.status, "succeeded");
+    // Out of the new index before the swap, on the same path string a delete uses, and out of the keyword index.
+    assert.deepEqual(deleted, [{ collectionName: job.targetPhysicalCollection, sourcePath: path.join(folder, "secret.txt") }]);
+    assert.deepEqual(keywordDeleted, [`${job.targetPhysicalCollection}:${path.join(folder, "secret.txt")}`]);
+    // The counts of the finished job do not carry the hidden document.
+    assert.equal(result.chunkCount, 2);
+    assert.equal(result.documentCount, 1);
+    assert.equal(result.indexedFileCount, 1);
     assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the switch survived");
   });
 

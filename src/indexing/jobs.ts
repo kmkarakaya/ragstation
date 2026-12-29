@@ -18,6 +18,7 @@ import type { OcrNeed } from "../ingestion/ocrNeed.js";
 import { diffSourceFiles } from "./sourceChanges.js";
 import type { EmbeddingTarget } from "../embeddings/index.js";
 import type { KeywordIndex } from "../keywordIndex/index.js";
+import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
 import { resolveEmbeddingTarget, targetApiKey } from "../embeddings/services.js";
 import { redactSecret } from "../providers/openaiCompatible.js";
@@ -301,10 +302,43 @@ export async function runIndexJob(input: {
         ...(input.keywordIndex ? { deps: { keywordIndex: input.keywordIndex } } : {}),
       });
 
+      // A document taken out of search *while* this job ran. The documents API refuses the switch only while a job
+      // is queued or running and checks before it acts, so a hide that lands between that check and this job's
+      // read above is not in the list the build skipped: its chunks are in the new index and the swap would put
+      // them back in front of searchers. They are removed here, before the swap, from the new index alone — the
+      // old one is untouched, so a failure leaves the last index as it was and the hide can be repeated.
+      const hiddenAfterBuild = await registry.listHiddenDocuments({ tenantId: collection.tenantId }, collection.id);
+      const hiddenDuringTheBuild = sourceFolderOf
+        ? hiddenAfterBuild.filter((name) => !hiddenSourceFiles?.has(name))
+        : [];
+      let indexedFileCount = result.indexedFileCount;
+      let documentCount = result.parsedSourceDocumentCount;
+      let chunkCount = result.chunkCount;
+      for (const name of hiddenDuringTheBuild) {
+        const sourcePath = path.join(sourceFolderOf!, ...name.split("/"));
+        const removed = await (input.vectorStoreAdapter ?? vectorStoreAdapterFor(runtimeConfig)).deleteSourceChunks({
+          collectionName: job.targetPhysicalCollection,
+          sourcePath,
+        });
+        if (input.keywordIndex) {
+          try {
+            input.keywordIndex.deleteBySourcePath(job.targetPhysicalCollection, sourcePath);
+          } catch (error) {
+            // The vector chunks are gone; a keyword row whose chunk is missing is skipped and the next build
+            // drops it, so the keyword index goes on being out of date rather than the job failing.
+            console.warn(`Removing ${name} from the keyword index of ${job.targetPhysicalCollection} failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        indexedFileCount = Math.max(0, indexedFileCount - 1);
+        documentCount = Math.max(0, documentCount - removed.documentCount);
+        chunkCount = Math.max(0, chunkCount - removed.chunkCount);
+        log(`Document ${name} was taken out of search while job ${jobId} ran; it is not in the new index.`);
+      }
+
       job = await registry.completeIndexJob(jobId, {
-        indexedFileCount: result.indexedFileCount,
-        documentCount: result.parsedSourceDocumentCount,
-        chunkCount: result.chunkCount,
+        indexedFileCount,
+        documentCount,
+        chunkCount,
         activePhysicalCollection: job.targetPhysicalCollection,
         activeVersion: targetVersion,
         retentionMs: runtimeConfig.cleanupRetentionMs,
