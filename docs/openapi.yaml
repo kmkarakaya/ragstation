@@ -1814,7 +1814,7 @@ paths:
       operationId: patchCollectionFile
       summary: Take one document out of search, or put it back
       description: >-
-        `{"searchable": false}` takes the document out of search without deleting it: its chunks leave the
+        `{"includeInSearch": false}` takes the document out of search without deleting it: its chunks leave the
         active index at once (the same removal a delete does, with the same failure contract — 503
         COLLECTION_STORAGE_INCONSISTENT hides nothing), the file itself stays in the collection and in the
         documents listing marked as hidden, and index jobs skip it while it is hidden, so no re-index brings
@@ -1822,7 +1822,7 @@ paths:
         reads the switch again just before it swaps the new index in, and a hide whose row is written before that
         second read is left out of the new index (a hide whose row is written after the read — the 409 check is a
         check, not a lock — stays in the new index until the next re-index reads the list again and skips it).
-        `{"searchable": true}` puts it back and starts
+        `{"includeInSearch": true}` puts it back and starts
         an incremental re-index that reads it again (the answer carries the job as reindexJob; reindexJob is null
         when the collection was never indexed or the file is gone — then there is nothing to restore into, and
         the answer names no reason). If that job fails or is cancelled the document is out of the index until
@@ -1833,7 +1833,7 @@ paths:
         stays hidden — unhiding is explicit; and a server folder file that leaves the folder outside the API
         keeps its row, so a file added back under the same name is still out of search until it is set again.
         Needs the manageDocuments capability (operator, admin) and an action token, and is recorded in the audit
-        log as document_searchable_update on the collection (the row names the collection, not the document).
+        log as document_search_update on the collection (the row names the collection, not the document).
       security:
         - AdminSessionCookie: []
       parameters:
@@ -1855,9 +1855,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [searchable]
+              required: [includeInSearch]
               properties:
-                searchable:
+                includeInSearch:
                   type: boolean
       responses:
         "200":
@@ -1866,11 +1866,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [fileName, searchable]
+                required: [fileName, includeInSearch]
                 properties:
                   fileName:
                     type: string
-                  searchable:
+                  includeInSearch:
                     type: boolean
                   reindexJob:
                     type: object
@@ -7042,7 +7042,7 @@ components:
             type: string
     CollectionFile:
       type: object
-      required: [name, sizeBytes, modifiedAt, supported, ocrNeed, searchable]
+      required: [name, sizeBytes, modifiedAt, supported, ocrNeed, includeInSearch]
       properties:
         name:
           type: string
@@ -7055,12 +7055,14 @@ components:
         supported:
           type: boolean
           description: Whether the indexer reads this file type
-        searchable:
+        includeInSearch:
           type: boolean
           description: >-
             Whether the document is in search. false = taken out of search (PATCH .../files/{fileName}): its
             chunks are not in the index and index jobs skip it, but the file stays in the collection and in this
-            listing, marked.
+            listing, marked. true promises only that nothing hides the document, not that it can be found now: a
+            file that is not indexed yet is read in and becomes searchable only after a successful re-index, or
+            the first index of a collection that was never indexed.
         ocrNeed:
           type: [string, "null"]
           nullable: true

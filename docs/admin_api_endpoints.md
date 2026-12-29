@@ -851,7 +851,7 @@ Notes:
 
 - `collectionId`, `operation`, `accessKeyId`, `status` and `channel` are optional filters; each can be supplied multiple times for an OR filter over exact matches. An `accessKeyId` of another tenant matches nothing (no error).
 - `answered=false` lists the questions the documents could not answer (`answered=true` the answered ones); rows that are not queries match neither.
-- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `document_searchable_update`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
+- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `document_search_update`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
 - When `collectionId` is provided, the route applies the same tenant visibility checks as other collection-scoped admin endpoints, one collection at a time.
 - Another tenant's collection returns `403 COLLECTION_FORBIDDEN`; an unknown collection returns `404 COLLECTION_NOT_FOUND`.
 - `limit` is capped by the backend, and `nextCursor` is opaque.
@@ -1249,15 +1249,15 @@ Upload, list, open, replace and delete the documents of a collection. Every coll
 
 - After an upload (new or replaced document), the collection's `indexState` becomes `reindex_required` with `documentsChanged: true` until the next successful reindex (`POST /v1/admin/collections/:collectionId/reindex`). Until then, searches use the previous content.
 - A delete takes effect in search right away: the document's chunks are removed from the active index (vector and keyword index), so no reindex is needed (and the last document of a collection can be removed too).
-- A document can also be taken **out of search without deleting it** (`PATCH .../files/:fileName` with `{"searchable": false}`): its chunks leave the active index at once, the file stays in the collection and in the listing marked as hidden, and index jobs skip it while it is hidden — for a document that must not be found for a while but must not be lost either, such as a superseded policy kept for the record.
+- A document can also be taken **out of search without deleting it** (`PATCH .../files/:fileName` with `{"includeInSearch": false}`): its chunks leave the active index at once, the file stays in the collection and in the listing marked as hidden, and index jobs skip it while it is hidden — for a document that must not be found for a while but must not be lost either, such as a superseded policy kept for the record.
 
-Rules for every upload, delete and searchable switch:
+Rules for every upload, delete and includeInSearch switch:
 
-- While a reindex job of the collection is queued or running, uploads, deletes and the searchable switch return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
-- A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself. The searchable switch is the one exception: it writes nothing to the folder — the registry alone remembers it — so it works for folder collections too.
+- While a reindex job of the collection is queued or running, uploads, deletes and the includeInSearch switch return `409 COLLECTION_INDEX_ALREADY_RUNNING` (`details.jobId`, `details.status`).
+- A collection that reads a [server folder](#server-folders) is read-only here: uploads and deletes return `409 COLLECTION_FILES_READ_ONLY` (`details.sourceFolder`) and nothing is written or deleted. The files change in the folder itself. The includeInSearch switch is the one exception: it writes nothing to the folder — the registry alone remembers it — so it works for folder collections too.
 - Supported types: `.txt`, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.doc`, `.docx`, `.pptx`, `.html`, `.htm`, `.epub`, `.csv`, `.xlsx`, `.json`, `.jsonl` (the list is `uploads.extensions` in `GET /v1/admin/server-info`). An image is only indexed when the collection has [OCR](#ocr) on. File names are plain names (no paths), may not start with a dot, and may not contain `< > : " | ? *` or control characters. UTF-8 names (for example Turkish characters) are kept.
 - Each file may be at most `maxUploadFileSizeMb` (Settings > Uploads; default 50 MB; larger files return `413 FILE_TOO_LARGE`), at most 20 files per request (`400 TOO_MANY_FILES`).
-- Uploads, deletes and the searchable switch need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
+- Uploads, deletes and the includeInSearch switch need the `manageDocuments` capability (operator, admin) and an action token for the exact path, like other mutations.
 - Files are written next to a temporary name and then renamed, so an interrupted upload never replaces an existing document.
 
 ### `GET /v1/admin/collections/:collectionId/files`
@@ -1272,9 +1272,9 @@ Example response:
   "sourceFolder": null,
   "writable": true,
   "files": [
-    { "name": "handbook.pdf", "sizeBytes": 248331, "modifiedAt": "2026-11-18T10:12:03.000Z", "supported": true, "searchable": true, "ocrNeed": "scanned_pages" },
-    { "name": "photo.png", "sizeBytes": 184320, "modifiedAt": "2026-11-18T10:14:00.000Z", "supported": true, "searchable": true, "ocrNeed": "image_file" },
-    { "name": "notes.txt", "sizeBytes": 1520, "modifiedAt": "2026-11-18T10:15:00.000Z", "supported": true, "searchable": false, "ocrNeed": null }
+    { "name": "handbook.pdf", "sizeBytes": 248331, "modifiedAt": "2026-11-18T10:12:03.000Z", "supported": true, "includeInSearch": true, "ocrNeed": "scanned_pages" },
+    { "name": "photo.png", "sizeBytes": 184320, "modifiedAt": "2026-11-18T10:14:00.000Z", "supported": true, "includeInSearch": true, "ocrNeed": "image_file" },
+    { "name": "notes.txt", "sizeBytes": 1520, "modifiedAt": "2026-11-18T10:15:00.000Z", "supported": true, "includeInSearch": false, "ocrNeed": null }
   ],
   "fileCount": 3,
   "totalBytes": 434171,
@@ -1282,7 +1282,7 @@ Example response:
 }
 ```
 
-`indexState` is abbreviated here; it has the same shape as in `GET /v1/admin/collections/:collectionId`. `name` is the file name; `supported: false` marks files the indexer skips. `searchable: false` marks a document taken out of search (see the PATCH below): it is listed like every other file — the switch hides it from searchers, never from the admins who manage the collection. `sourceFolder` is the [server folder](#server-folders) the collection reads, or `null` for uploaded documents; `writable` is `false` for a folder collection (its files cannot be uploaded or deleted here). For a folder collection `name` is relative to the folder, with `/` separators, and may include subfolders (`2026/leave.pdf`).
+`indexState` is abbreviated here; it has the same shape as in `GET /v1/admin/collections/:collectionId`. `name` is the file name; `supported: false` marks files the indexer skips. `includeInSearch: false` marks a document taken out of search (see the PATCH below): it is listed like every other file — the switch hides it from searchers, never from the admins who manage the collection. `includeInSearch: true` promises only that nothing hides the document, not that it can be found now: a file that is not indexed yet is read in and becomes searchable only after a successful re-index, or the first index of a collection that was never indexed. `sourceFolder` is the [server folder](#server-folders) the collection reads, or `null` for uploaded documents; `writable` is `false` for a folder collection (its files cannot be uploaded or deleted here). For a folder collection `name` is relative to the folder, with `/` separators, and may include subfolders (`2026/leave.pdf`).
 
 `ocrNeed` says whether the file needs [OCR](#ocr) to be searchable at all, and why:
 
@@ -1349,27 +1349,27 @@ If the collection has an active index, the document's chunks are removed from it
 
 ### `PATCH /v1/admin/collections/:collectionId/files/:fileName`
 
-Takes one document out of search (`{"searchable": false}`) or puts it back (`true`) — without touching the file itself. URL-encode the name; a document in a subfolder of a server folder collection encodes its slashes too (`policies%2F2024%2Fleave.pdf`).
+Takes one document out of search (`{"includeInSearch": false}`) or puts it back (`true`) — without touching the file itself. URL-encode the name; a document in a subfolder of a server folder collection encodes its slashes too (`policies%2F2024%2Fleave.pdf`).
 
 ```json
-{ "searchable": false }
+{ "includeInSearch": false }
 ```
 
 **Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. A job that was already running when this request passed its `409` check does not undo it either: the job reads the switch again just before it swaps the new index in, and a hide whose row is written before that second read is left out of the new index, counts included — the one window this leaves is under the second edge below. Needs no re-index and no re-reading of anything; the answer is immediate:
 
 ```json
-{ "fileName": "old-policy.pdf", "searchable": false }
+{ "fileName": "old-policy.pdf", "includeInSearch": false }
 ```
 
 **Showing again** starts an incremental re-index that reads the document back in, and the answer carries the job:
 
 ```json
-{ "fileName": "old-policy.pdf", "searchable": true, "reindexJob": { "id": "job_01J…", "status": "queued" } }
+{ "fileName": "old-policy.pdf", "includeInSearch": true, "reindexJob": { "id": "job_01J…", "status": "queued" } }
 ```
 
 The document is searchable again when the job finishes (an incremental job copies the unchanged files, so only the returning one is read and embedded). No job is started — `reindexJob` is `null` — when there is nothing to restore into: the collection was never indexed, or the file is gone from its folder (then the switch is simply forgotten). The answer names no reason; these are the two cases. If the re-index cannot start because the embedding model cannot be reached, the document stays hidden and the error says why, so the request can be retried.
 
-A started job can still fail or be cancelled: the switch is off, the document's chunks are not in the index until the next successful re-index, and the collection says so — the listing answers `searchable: true` for the file while `indexState` is `reindex_required` with `documentsChanged: true`, exactly as after an upload. The next re-index (manual, or the folder check for a server folder collection whose fingerprint changed) reads it back in; no document is skipped, because none is hidden any more.
+A started job can still fail or be cancelled: the switch is off, the document's chunks are not in the index until the next successful re-index, and the collection says so — the listing answers `includeInSearch: true` for the file while `indexState` is `reindex_required` with `documentsChanged: true`, exactly as after an upload. The next re-index (manual, or the folder check for a server folder collection whose fingerprint changed) reads it back in; no document is skipped, because none is hidden any more.
 
 Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
 
@@ -1378,9 +1378,9 @@ Four edges, honestly:
 - A document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. The rule holds when the delete completes in the middle of a hide too: the hide re-checks the file after its write, answers `404 DOCUMENT_NOT_FOUND` and leaves no row behind.
 - A **hide and a re-index can overlap by one window**: the `409` check is a check, not a lock. A hide whose check ran before the job record existed and whose row is written after the job's second read — its own index removal took longer than the whole build up to that point — leaves the document in the new index while it is hidden; it leaves search at the next re-index, which reads the list again and skips the document (a hidden document is neither read nor copied). Closing the window would mean serialising document switches against jobs, which this API deliberately does not do.
 - A hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit.
-- A **server folder** collection's file that leaves the folder outside the API (deleted or renamed there) keeps its switch: only the delete route, an unhide and the collection's deletion remove a row, and nothing sweeps a row whose file is gone. A file added back later **under the same name is still out of search** — the listing marks it `searchable: false`, every re-index skips it, and the folder check does not undo it — until someone sends `{"searchable": true}`, which then starts the re-index that reads it back in.
+- A **server folder** collection's file that leaves the folder outside the API (deleted or renamed there) keeps its switch: only the delete route, an unhide and the collection's deletion remove a row, and nothing sweeps a row whose file is gone. A file added back later **under the same name is still out of search** — the listing marks it `includeInSearch: false`, every re-index skips it, and the folder check does not undo it — until someone sends `{"includeInSearch": true}`, which then starts the re-index that reads it back in.
 
-The switch changes what every searcher finds, so it is recorded in the [audit log](#get-v1adminaudit-log) as `document_searchable_update` on the collection, like an upload or a delete. The row names the collection, not the document.
+The switch changes what every searcher finds, so it is recorded in the [audit log](#get-v1adminaudit-log) as `document_search_update` on the collection, like an upload or a delete. The row names the collection, not the document.
 
 ### `GET /v1/admin/collections/:collectionId/file-content`
 
