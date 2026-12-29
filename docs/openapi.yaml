@@ -638,8 +638,10 @@ paths:
               properties:
                 method:
                   type: string
+                  minLength: 1
                 path:
                   type: string
+                  minLength: 1
       responses:
         "200":
           description: Signed action token and expiry timestamp
@@ -5414,8 +5416,9 @@ components:
             server. null or omitted = the default list (server-info ocr.defaultLanguages). It only affects the index
             while ocr is true; changing it then is reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
         jsonMapping:
-          allOf:
+          oneOf:
             - $ref: "#/components/schemas/JsonMappingInput"
+            - type: "null"
           description: >-
             How records of .json and .jsonl files become documents. Omitted = the default in server-info
             jsonMapping.defaultMapping. Reindex-bound; changing it re-reads only JSON/JSON Lines files at the next
@@ -5560,8 +5563,9 @@ components:
             (server-info ocr.defaultLanguages). They only affect the index while ocr is true; changing them then is
             reindex-bound. Unknown codes are 400 INVALID_REQUEST_BODY.
         jsonMapping:
-          allOf:
+          oneOf:
             - $ref: "#/components/schemas/JsonMappingInput"
+            - type: "null"
           description: >-
             How records of .json and .jsonl files become documents. Omitted leaves it unchanged; null resets it to
             the default. The object is replaced as a whole, not merged. Reindex-bound; changing it re-reads only
@@ -6658,6 +6662,8 @@ components:
           description: The one-time code the server prints while it has no user.
         username:
           type: string
+          minLength: 1
+          maxLength: 64
           description: 1-64 characters, letters, digits, dot, dash or underscore (stored in lower case).
         password:
           type: string
@@ -6726,6 +6732,8 @@ components:
       properties:
         username:
           type: string
+          minLength: 1
+          maxLength: 64
         password:
           type: string
           minLength: 12
@@ -6872,6 +6880,7 @@ components:
           properties:
             serviceId:
               type: string
+              minLength: 1
         - type: object
           additionalProperties: false
           required: [baseUrl]
@@ -6954,6 +6963,7 @@ components:
       properties:
         serviceId:
           type: string
+          minLength: 1
           description: The id of one of the tenant's chat services.
         model:
           type: string
