@@ -801,7 +801,7 @@ describe("indexing jobs", () => {
     assert.match(result.error ?? "", /hidden documents unreadable on the second read/);
     const after = await registry.getVisibleCollection(context, collection.id);
     assert.equal(after?.activePhysicalCollection, oldIndex, "the old index still serves");
-    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hide can be repeated: its row stayed");
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hidden row stayed: a re-index is the retry");
 
     const retry = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
     const retried = await runIndexJob({
@@ -844,7 +844,7 @@ describe("indexing jobs", () => {
     assert.match(result.error ?? "", /chromadb unreachable during the removal/);
     const after = await registry.getVisibleCollection(context, collection.id);
     assert.equal(after?.activePhysicalCollection, oldIndex, "the old index still serves");
-    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hide can be repeated: its row stayed");
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hidden row stayed: a re-index is the retry");
   });
 
   it("a document hidden during the build that never reached the new index does not lower indexedFileCount", async () => {

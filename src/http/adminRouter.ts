@@ -1746,7 +1746,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         // went, and its own unhide found no row to remove. The rule is that a file uploaded under a deleted name
         // starts visible, so a switch row for a file that is now gone is removed again, and the request answers
         // what hiding a missing file answers. A delete that lands after this check removes the row itself (its
-        // unhide runs after the file is gone), so no window is left; the counts stay right either way — the
+        // unhide runs after the file is gone), so only a delete and a new upload of the same name, both within this request, leave the row; the counts stay right either way — the
         // removal that ran first carries the chunks, the second one returns 0 and changes nothing.
         if (!await findOpenableDocument(source.folder, fileName)) {
           await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });

@@ -308,7 +308,7 @@ export async function runIndexJob(input: {
       // them back in front of searchers. They are removed here, before the swap, from the new index alone. If this
       // second read or a removal fails, the job fails with the reason: the swap never happened, the old active
       // index serves as it was, the abandoned target is cleaned up with the retired indexes, the hidden row stays
-      // and the hide can be repeated — a re-index is the retry.
+      // and a re-index is the retry (repeating the hide does nothing: the row is already there).
       const hiddenAfterBuild = await registry.listHiddenDocuments({ tenantId: collection.tenantId }, collection.id);
       const hiddenDuringTheBuild = sourceFolderOf
         ? hiddenAfterBuild.filter((name) => !hiddenSourceFiles?.has(name))
