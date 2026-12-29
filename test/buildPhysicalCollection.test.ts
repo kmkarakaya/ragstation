@@ -7,7 +7,7 @@ import path from "node:path";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { NO_FOLDER_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
-import { buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
+import { ALL_DOCUMENTS_HIDDEN_MESSAGE, buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { summarizeJobProgress } from "../src/indexing/jobProgress.js";
 import { config } from "../src/config.js";
 import { collectionFolder } from "../src/documents/collectionFiles.js";
@@ -572,6 +572,58 @@ describe("buildPhysicalCollection", () => {
       (error: Error) => error.message === NO_DOCUMENTS_MESSAGE,
     );
     assert.equal(scanned, path.join(config.uploadsDir, "col-no-folder"));
+
+    // Every document taken out of search: the job stops with the reason, not with "upload documents" — the files
+    // are in the folder, they are all hidden. (An auto and a full re-index reach this the same way: the skip is in
+    // the scan, before any mode decision.)
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v1",
+        targetVersion: "v1",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md", "nested/b.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 2,
+            skippedFileCount: 2,
+            unsupportedFiles: [],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === ALL_DOCUMENTS_HIDDEN_MESSAGE,
+    );
+
+    // Files that are unsupported rather than hidden keep the old message.
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v2",
+        targetVersion: "v2",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 2,
+            skippedFileCount: 1,
+            unsupportedFiles: [{ path: "b.exe", extension: ".exe", reason: "Unsupported file extension." }],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === NO_DOCUMENTS_MESSAGE,
+    );
 
     // Another missing path (a file removed during the scan, a missing loader file) stays the real error.
     const elsewhere = path.join(config.uploadsDir, "col-no-folder", "gone.pdf");

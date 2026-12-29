@@ -29,6 +29,8 @@ export type IndexingSourceAnalysis = {
   sourcePath: string;
   sourceFiles: SourceFileSummary[];
   fileCount: number;
+  /** How many listed files were skipped because they are taken out of search (a subset of `fileCount`). */
+  skippedFileCount: number;
   loadedDocumentCount: number;
   documents: Document[];
   unsupportedFiles: UnsupportedSourceFile[];
@@ -87,6 +89,7 @@ export async function analyzeIndexingSource(
   const unsupportedFiles: UnsupportedSourceFile[] = [];
   const fileWarnings: SourceFileWarning[] = [];
   const loadedDocuments: Document[] = [];
+  let skippedFileCount = 0;
   const loadFile: (file: SourceFileToLoad, loadOptions?: { signal?: AbortSignal }) => Promise<LoadedFile> = options.loadFile
     ?? ((file, loadOptions) => loadFileDocuments(file, loadOptions?.signal));
 
@@ -94,7 +97,10 @@ export async function analyzeIndexingSource(
     if (options.signal?.aborted) throw new Error("Build aborted");
     if (options.skipSourceFiles?.size) {
       const relativeName = path.relative(sourcePath, filePath).split(path.sep).join("/");
-      if (options.skipSourceFiles.has(relativeName)) continue;
+      if (options.skipSourceFiles.has(relativeName)) {
+        skippedFileCount += 1;
+        continue;
+      }
     }
     const extension = path.extname(filePath).toLowerCase();
 
@@ -152,6 +158,7 @@ export async function analyzeIndexingSource(
     sourcePath,
     sourceFiles,
     fileCount: sourceFilePaths.length,
+    skippedFileCount,
     loadedDocumentCount: loadedDocuments.length,
     documents: loadedDocuments,
     unsupportedFiles,

@@ -43,6 +43,11 @@ const JOB_PHASE_COUNT = 6;
 /** A build of a collection without documents (none uploaded yet, or none of a supported type) stops with this. */
 export const NO_DOCUMENTS_MESSAGE = `This collection has no indexable documents. Upload documents (${SUPPORTED_EXTENSIONS.join(", ")}), then re-index.`;
 export const NO_FOLDER_DOCUMENTS_MESSAGE = `The server folder of this collection has no indexable documents (${SUPPORTED_EXTENSIONS.join(", ")}).`;
+/**
+ * Every document of the collection is taken out of search (the documents API's `searchable: false`), so a re-index
+ * has nothing to read. Said apart from "no documents": the files are there, they are simply all hidden.
+ */
+export const ALL_DOCUMENTS_HIDDEN_MESSAGE = `Every document of this collection is taken out of search, so there is nothing to index. Make a document searchable again, then re-index.`;
 /** Chunks embedded and then written together in step 5 (a slice is written only once it is fully embedded). */
 
 export const WRITE_SLICE_SIZE = 64;
@@ -501,6 +506,11 @@ export async function buildPhysicalCollection(input: {
     const documents = analysis.documents;
 
     if (documents.length === 0) {
+      // Every file was skipped because it is taken out of search: say that, not "upload documents" — the files are
+      // in the folder, they are all hidden.
+      if (analysis.fileCount > 0 && analysis.skippedFileCount === analysis.fileCount) {
+        throw new Error(ALL_DOCUMENTS_HIDDEN_MESSAGE);
+      }
       throw new Error(source.kind === "folder" ? NO_FOLDER_DOCUMENTS_MESSAGE : NO_DOCUMENTS_MESSAGE);
     }
 
