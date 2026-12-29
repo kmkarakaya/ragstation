@@ -638,7 +638,7 @@ documents from a search of the whole collection.
   (a wrong path, or a folder that is empty) is unknown, like a wrong file name — an empty scope must never become
   "every document". The root (`/`) is not a folder you can name: the whole collection is what leaving `files`
   out already means, so it is `400 INVALID_REQUEST_BODY`.
-- **`k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do over
+- **`k`, the distance threshold, the neighbouring passages, MMR diversity, the reranker and hybrid search behave as they do over
   the whole collection.** The limit is applied inside the vector database before the closest passages are taken
   (and in the keyword index of hybrid search), so `k` passages of the named documents come back, not `k` of the
   collection of which a few happen to be from the named documents.
@@ -854,7 +854,7 @@ records if it should be filterable.
   a numeric range over a text field, a multi-word text value on Weaviate, and one key held as numbers in some
   records and text in others — and a key no chunk carries, where Weaviate fails the search (see above). A refused value is refused wherever it can sit: as the
   shorthand, in an `in` or `nin` list and as a range bound alike.
-- **`k`, the distance threshold, the reranker and hybrid search behave as they do over the whole collection.** The
+- **`k`, the distance threshold, MMR diversity, the reranker and hybrid search behave as they do over the whole collection.** The
   conditions narrow the candidates inside the vector database before the closest passages are taken — exactly like
   `files` — so the result is the best `k` of the chunks that satisfy them, not the best `k` of the collection
   filtered afterwards. One honest edge: the keyword half of a hybrid search keeps no metadata in its own index, so
@@ -866,7 +866,7 @@ records if it should be filterable.
 
 ### MMR diversity
 
-An admin can turn on MMR diversity per collection ([MMR diversity](./admin_api_endpoints.md#mmr-diversity)). The vector search often finds the best passage several times in near-identical chunks (overlapping neighbours, repeated paragraphs), and then the first `k` passages say little more than the first one. Maximal Marginal Relevance re-picks the candidates the search already fetched, so the first `k` are not near-copies of one passage. Both `retrieve` and `query` do it. It applies at once, with no re-index; a collection without it is unchanged and has none of these fields. A client that reads the response strictly should accept `mmr`.
+An operator or an admin can turn on MMR diversity per collection ([MMR diversity](./admin_api_endpoints.md#mmr-diversity)). The vector search often finds the best passage several times in near-identical chunks (overlapping neighbours, repeated paragraphs), and then the first `k` passages say little more than the first one. Maximal Marginal Relevance re-picks the candidates the search already fetched, so the first `k` are not near-copies of one passage. Both `retrieve` and `query` do it. It applies at once, with no re-index; a collection without it is unchanged and has none of these fields. A client that reads the response strictly should accept `mmr`.
 
 - How a search runs, for example with `k` 5:
   1. The search fetches the 15 closest chunks (three times `k`, or three times `rerankCandidates` with a reranker, at most 150) and leaves out repeated texts and chunks beyond the distance threshold, as it always did.
@@ -1006,7 +1006,7 @@ AI assistants that speak the [Model Context Protocol](https://modelcontextprotoc
 | `ragstation_list_collections` | none | `collections`: the key's collection with `id`, `displayName`, `description`, `status`, `searchable` (it has an index) and `documentsChanged` (documents added since the last index, not searchable yet) |
 | `ragstation_list_documents` | none | `collectionId`, `fileCount` and `documents` sorted by file name — each with `file` (as the search results cite it), `sizeBytes`, `modifiedAt` and `ocrNeed` (`image_file`, `scanned_pages`, `has_text` or `null`) — at most 200, with `omittedDocuments` and a `note` when documents were left out or the collection holds none |
 
-`ragstation_search` runs the search of [`retrieve`](#post-v1ragcollectionscollectionidretrieve) with the collection's own settings (threshold, reranker, hybrid search, neighbouring passages). Each passage has:
+`ragstation_search` runs the search of [`retrieve`](#post-v1ragcollectionscollectionidretrieve) with the collection's own settings (threshold, MMR diversity, reranker, hybrid search, neighbouring passages). Each passage has:
 
 - `file`: the file as the collection's Documents tab names it (`policies/leave.pdf`), without the collection's folder;
 - `location`: where it is, ready to cite (`page 3`, `pages 2-3`, `slide 7`, `sheet Offices, rows 2-21`, `section Leave`), when the format has one;

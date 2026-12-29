@@ -4505,7 +4505,7 @@ components:
         and only when the index holds no chunk of them under any path is the request 409 SEARCH_FILES_ROOT_MISMATCH,
         whose message says a re-index writes those paths again. The
         limit is applied inside the vector database before the top-k (and in the keyword index of hybrid search),
-        so `k`, the distance threshold, the neighbouring passages, the reranker and hybrid search behave as they do
+        so `k`, the distance threshold, the neighbouring passages, MMR diversity, the reranker and hybrid search behave as they do
         over the whole collection.
       items:
         type: string
@@ -4546,7 +4546,7 @@ components:
         text (Weaviate fails the query; OpenSearch compares the values as text and can admit chunks it should not),
         and the missing field above on Weaviate. The conditions narrow the candidates inside the vector database
         before the top-k — exactly like `files` — so `k`, the distance
-        threshold, the reranker and hybrid search behave as they do over the whole collection; the keyword half of
+        threshold, MMR diversity, the reranker and hybrid search behave as they do over the whole collection; the keyword half of
         a hybrid search checks them when its hits are loaded (the keyword index stores no metadata), so a narrow
         filter can fuse fewer keyword hits than the limit, never wrong ones. A collection indexed before this
         feature existed holds nothing the database could match, so a filtered search of one is 409

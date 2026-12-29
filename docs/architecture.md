@@ -1189,7 +1189,7 @@ The remaining gaps are more about system maturity than about the core architectu
 
 - answer quality, and an evaluation of your own documents (retrieval quality on the built-in corpus is measured: `npm run eval`, see 11.1)
 - measuring test coverage (tests exist; coverage measurement does not)
-- richer retrieval (metadata filters, reranking and hybrid search exist) and more file formats
+- richer retrieval (metadata filters, reranking, hybrid search, MMR diversity and neighbouring passages exist) and more file formats
 - richer observability (metrics)
 
 The planned features are listed in [roadmap.md](roadmap.md).
