@@ -1701,7 +1701,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
 
       if (!wantSearchable) {
         // Hiding. The file must be there to hide; a hidden row of a file that is gone is cleaned up by unhiding
-        // or by the collection's deletion, never created here.
+        // or by the collection's deletion, never left behind here (see the re-check after the write below).
         if (!document) {
           throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${fileName} was not found in this collection.`);
         }
@@ -1741,6 +1741,16 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
               ? { indexedFileCount: Math.max(0, collection.indexedFileCount - 1) }
               : {}),
           });
+        }
+        // A delete may have completed between the file check at the top and this write: its removal ran, the file
+        // went, and its own unhide found no row to remove. The rule is that a file uploaded under a deleted name
+        // starts visible, so a switch row for a file that is now gone is removed again, and the request answers
+        // what hiding a missing file answers. A delete that lands after this check removes the row itself (its
+        // unhide runs after the file is gone), so no window is left; the counts stay right either way — the
+        // removal that ran first carries the chunks, the second one returns 0 and changes nothing.
+        if (!await findOpenableDocument(source.folder, fileName)) {
+          await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
+          throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${fileName} was not found in this collection.`);
         }
         res.json({ fileName, searchable: false });
         return;

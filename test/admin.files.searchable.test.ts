@@ -413,6 +413,41 @@ describe("taking a document out of search (the searchable switch)", () => {
     assert.equal((await listFiles(id)).files[0]?.searchable, true);
   });
 
+  it("a delete that completes while a hide is in flight leaves no switch row: the name comes back visible", async () => {
+    // The hide's file check found the file; then a delete completes inside the hide's window (between that check
+    // and the hide's registry write): its removal, the file's deletion and its own unhide. The documented rule is
+    // that a file uploaded under a deleted name starts visible, so the hide must not leave a row for a file that
+    // is gone — and it answers what hiding a missing file answers.
+    let collectionId: string | undefined;
+    let deleteCompleted = false;
+    await start({}, undefined, {
+      documentIndex: {
+        deleteSourceChunks: async () => {
+          if (!deleteCompleted) {
+            deleteCompleted = true;
+            const response = await fetch(`${baseUrl}/v1/admin/collections/${collectionId}/files/a.md`, { method: "DELETE" });
+            assert.equal(response.status, 204, "the delete completes inside the hide's window");
+          }
+          // Both removals ask for the same sourcePath; the second one finds nothing left.
+          return { chunkCount: 0, documentCount: 0 };
+        },
+      },
+    });
+    const context = { tenantId: "default", userId: "local-dev", requestId: "r" };
+    const id = await createCollection();
+    collectionId = id;
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
+    await indexTheCollection(id, { indexedFileCount: 1, documentCount: 1, chunkCount: 1 });
+
+    const hidden = await patchFile(id, "a.md", false);
+    assert.equal(hidden.status, 404, "the document is gone by the time the switch would land");
+    assert.equal((await hidden.json() as any).code, "DOCUMENT_NOT_FOUND");
+    assert.deepEqual(await registry.listHiddenDocuments(context, id), [], "no switch row for a deleted file");
+
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A again" }])).status, 201);
+    assert.equal((await listFiles(id)).files[0]?.searchable, true, "the name starts visible again");
+  });
+
   it("a replaced upload stays hidden: the switch is a decision, not a property of the bytes", async () => {
     await start({}, undefined, {
       documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 1, documentCount: 1 }) },
