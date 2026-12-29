@@ -492,9 +492,9 @@ Reindex-bound fields:
 
 If any reindex-bound field changes, the backend persists the configuration but expects a reindex before the indexed snapshot fully matches the desired settings.
 
-`systemPrompt` belongs to neither group: validation does not classify it. On create and on update it never appears in `impact.immediateFields` or `impact.reindexFields`, and changing it never asks for a re-index — answers read the stored prompt on the next `/query` (see [The system prompt of answers](#the-system-prompt-of-answers)).
-
 This classification applies to `PATCH` (update). On **create**, only `displayName`, `description`, the rerank fields (`rerankModel`, `rerankCandidates`, `rerankMinScore`), the hybrid search fields (`hybridSearch`, `keywordWeight`), the neighbouring passages fields (`neighbourPassages`, `neighbourWindow`) and the MMR fields (`mmr`, `mmrLambda`) are treated as immediate; every other field (including `retrievalK`, `retrievalDistanceThreshold`, and `distanceMetric`) is reported under `impact.reindexFields`, because a new collection must be indexed before any indexed setting takes effect.
+
+`systemPrompt` belongs to neither group: validation does not classify it. On create and on update it never appears in `impact.immediateFields` or `impact.reindexFields`, and changing it never asks for a re-index — answers read the stored prompt on the next `/query` (see [The system prompt of answers](#the-system-prompt-of-answers)).
 
 ## MMR diversity
 
