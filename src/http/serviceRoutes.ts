@@ -63,7 +63,7 @@ export type ServiceKind = {
   label: string;
   /** The label with its article: "an embedding service", "a chat service". */
   labelWithArticle: string;
-  codes: { notFound: ApiErrorCode; readOnly: ApiErrorCode; inUse: ApiErrorCode };
+  codes: { notFound: ApiErrorCode; inUse: ApiErrorCode };
   /** Names no stored service may take (the read-only entries). */
   reservedNames: string[];
   store: {
@@ -80,8 +80,12 @@ export type ServiceKind = {
   serialize: (context: RequestContext) => Promise<Array<{ id: string }>>;
   /** Throws (409 inUse) when the service is in use and must not be deleted. */
   assertDeletable: (context: RequestContext, serviceId: string) => Promise<void>;
-  /** Other read-only ids (embedding: "builtin"): the error to raise for a change or a connection test. */
-  specialEntry?: (serviceId: string) => { readOnlyMessage: string; testMessage: string } | undefined;
+  /**
+   * Other read-only ids (embedding: "builtin"), with what they answer: a stored service is refused with `code`
+   * (409) on a change or a delete, and with `testMessage` (400) on a connection test. A kind with no read-only
+   * entry leaves this out and never answers a read-only error.
+   */
+  specialEntry?: (serviceId: string) => { code: ApiErrorCode; readOnlyMessage: string; testMessage: string } | undefined;
   /** A stored service was created or edited: apply its maxParallelRequests at once (queued requests start). */
   onLimitChanged?: (serviceId: string, maxParallelRequests: number) => void;
   /** A stored service was deleted: forget its queues and limits. */
@@ -140,7 +144,7 @@ export function createServiceKindHelpers(kind: ServiceKind) {
   /** A stored service that may be changed or deleted; read-only entries are refused with 409. */
   async function requireWritable(context: RequestContext, serviceId: string): Promise<ServiceConnection> {
     const special = kind.specialEntry?.(serviceId);
-    if (special) throw new HttpError(409, kind.codes.readOnly, special.readOnlyMessage);
+    if (special) throw new HttpError(409, special.code, special.readOnlyMessage);
     const service = await kind.store.get(context, serviceId);
     if (!service) throw notFound(serviceId);
     return service;

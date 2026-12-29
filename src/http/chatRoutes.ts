@@ -65,7 +65,7 @@ export function registerChatRoutes(
   const kind: ServiceKind = {
     label: "chat service",
     labelWithArticle: "a chat service",
-    codes: { notFound: "CHAT_SERVICE_NOT_FOUND", readOnly: "CHAT_SERVICE_READ_ONLY", inUse: "CHAT_SERVICE_IN_USE" },
+    codes: { notFound: "CHAT_SERVICE_NOT_FOUND", inUse: "CHAT_SERVICE_IN_USE" },
     reservedNames: [],
     onLimitChanged: (serviceId, maxParallelRequests) => setGenerationLimit(serviceId, maxParallelRequests),
     onDeleted: (serviceId) => forgetGenerationLimit(serviceId),

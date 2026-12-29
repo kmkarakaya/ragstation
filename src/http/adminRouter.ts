@@ -677,7 +677,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   const embeddingServiceKind: ServiceKind = {
     label: "embedding service",
     labelWithArticle: "an embedding service",
-    codes: { notFound: "EMBEDDING_SERVICE_NOT_FOUND", readOnly: "EMBEDDING_SERVICE_READ_ONLY", inUse: "EMBEDDING_SERVICE_IN_USE" },
+    codes: { notFound: "EMBEDDING_SERVICE_NOT_FOUND", inUse: "EMBEDDING_SERVICE_IN_USE" },
     reservedNames: [BUILTIN_EMBEDDING_SERVICE_NAME],
     onLimitChanged: (serviceId, maxParallelRequests) => setServiceDocumentLimit(serviceId, maxParallelRequests),
     onDeleted: (serviceId) => forgetEmbeddingService(serviceId),
@@ -709,6 +709,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     },
     specialEntry: (serviceId) => serviceId === BUILTIN_EMBEDDING_SERVICE_ID
       ? {
+        code: "EMBEDDING_SERVICE_READ_ONLY" as const,
         readOnlyMessage: "The built-in model is part of the backend; it cannot be changed or deleted.",
         testMessage: "The built-in model runs inside the backend; there is no connection to test.",
       }

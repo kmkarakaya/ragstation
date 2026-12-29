@@ -3301,7 +3301,6 @@ components:
             - EMBEDDING_SERVICE_READ_ONLY
             - CHAT_SERVICE_NOT_FOUND
             - CHAT_SERVICE_IN_USE
-            - CHAT_SERVICE_READ_ONLY
             - CHAT_MODEL_MISSING
             - ACCESS_KEY_INVALID
             - ACCESS_KEY_REQUIRED
