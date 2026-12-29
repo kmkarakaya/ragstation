@@ -16,7 +16,7 @@ Session flow:
 4. Mutating admin requests fetch a short-lived token from `POST /v1/admin/auth/action-token` and send it as `x-admin-action-token`.
 5. `POST /v1/admin/auth/logout` clears the cookie and invalidates the session.
 
-Roles are `viewer`, `operator` and `admin`; their capabilities are in [admin_auth.md](./admin_auth.md#roles-and-capabilities). A viewer reads every `GET /v1/admin/**` (settings included) except users and access keys (admins only; code samples with a key need an admin too), plus the auth session endpoints and the own password. A request without the needed capability gets `403 FORBIDDEN`; a mutating route with a missing, expired, replayed or mismatched action token is rejected the same way.
+Roles are `viewer`, `operator` and `admin`; their capabilities are in [admin_auth.md](./admin_auth.md#roles-and-capabilities). A viewer reads every `GET /v1/admin/**` (settings included) except users, access keys, retrieval models and server folders (admins only; code samples with a key need an admin too), plus the auth session endpoints and the own password. A request without the needed capability gets `403 FORBIDDEN`; a mutating route with a missing, expired, replayed or mismatched action token is rejected the same way.
 
 ## Request Headers
 
