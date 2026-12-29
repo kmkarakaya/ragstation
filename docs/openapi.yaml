@@ -36,6 +36,8 @@ tags:
     description: Collection access keys and the generated code that uses a collection from apps and websites.
   - name: Admin Jobs
   - name: Admin Audit
+  - name: Admin Evaluation
+    description: A collection's evaluation questions and the runs that measure retrieval with them.
 paths:
   /:
     get:
@@ -1531,6 +1533,209 @@ paths:
         "403":
           $ref: "#/components/responses/ApiError"
         "404":
+          $ref: "#/components/responses/ApiError"
+  /v1/admin/collections/{collectionId}/evaluation/questions:
+    get:
+      tags: [Admin Evaluation]
+      operationId: listEvaluationQuestions
+      summary: List the collection's evaluation questions
+      description: >-
+        The owner's own question set measuring retrieval: what a user would ask, the document the answer is in
+        (expectFile, null for a no-answer question) and a phrase the answering passage must contain
+        (expectContains, null when the right file is enough). Runs search every question through the real
+        retrieval path and measure hit@1/hit@5/MRR — the number a retrieval-settings change is judged by.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+      responses:
+        "200":
+          description: The questions, in their order
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationQuestionsResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+    put:
+      tags: [Admin Evaluation]
+      operationId: replaceEvaluationQuestions
+      summary: Replace the collection's evaluation questions as one set (evaluateCollection, action token)
+      description: >-
+        The whole set at once (positions are the array order, ids are generated). A run keeps its own snapshot of
+        the questions it searched, so replacing the set never rewrites a past or running run.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+        - $ref: "#/components/parameters/CollectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvaluationQuestionsReplaceRequest"
+      responses:
+        "200":
+          description: The set as stored, with the generated ids
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationQuestionsResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+  /v1/admin/collections/{collectionId}/evaluation/runs:
+    post:
+      tags: [Admin Evaluation]
+      operationId: startEvaluationRun
+      summary: Start an evaluation run (evaluateCollection, action token)
+      description: >-
+        Searches every evaluation question through the real retrieval path — the same retrieveSources a live
+        /retrieve uses — against the collection's active index, and measures how often the right passage would
+        have been found. Asynchronous: the run answers in status running; poll GET .../runs/{runId} for progress
+        and the finished summary. `overrides` lays retrieval settings over the collection's own for this run only
+        (absent keys keep the collection's; an explicit null means the default or the feature off), so two runs of
+        one question set answer which settings suit the collection best. What a run never changes: the embedding —
+        queries must use the model the active index was built with. Runs of one server execute one after another.
+        A collection has at most one unfinished run, and at most 50 runs are kept (starting one more drops the
+        oldest finished one). A run fails when the collection is re-indexed while it goes, when a search fails or
+        times out, and when the reranker, keyword search or MMR it asks for could not run.
+        409 EVALUATION_RUN_REFUSED when the collection has no questions (details.reason no_questions), was never
+        indexed (never_indexed) or has an unfinished run (run_active).
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+        - $ref: "#/components/parameters/CollectionId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvaluationRunStartRequest"
+      responses:
+        "201":
+          description: The run, status running
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationRunResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "409":
+          $ref: "#/components/responses/ApiError"
+    get:
+      tags: [Admin Evaluation]
+      operationId: listEvaluationRuns
+      summary: List the collection's evaluation runs, newest first
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+      responses:
+        "200":
+          description: The runs, without their per-question results (the detail has them)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationRunListResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+  /v1/admin/collections/{collectionId}/evaluation/runs/{runId}:
+    get:
+      tags: [Admin Evaluation]
+      operationId: getEvaluationRun
+      summary: One evaluation run, with its per-question results when finished
+      description: >-
+        Poll this while the run is running: progress.done/progress.total, then status done with the summary and
+        the per-question results, failed with the error, or interrupted (the process stopped mid-run).
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The run
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationRunResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+    delete:
+      tags: [Admin Evaluation]
+      operationId: deleteEvaluationRun
+      summary: Delete a finished evaluation run (evaluateCollection, action token)
+      description: A running run cannot be deleted (409 EVALUATION_RUN_ACTIVE); it finishes on its own.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+        - $ref: "#/components/parameters/CollectionId"
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "409":
           $ref: "#/components/responses/ApiError"
   /v1/admin/collections/{collectionId}/validate:
     post:
@@ -3313,6 +3518,9 @@ components:
             - USER_NOT_FOUND
             - LAST_ADMIN
             - PASSWORD_INVALID
+            - EVALUATION_RUN_REFUSED
+            - EVALUATION_RUN_NOT_FOUND
+            - EVALUATION_RUN_ACTIVE
             - INTERNAL_ERROR
         message:
           type: string
@@ -3326,7 +3534,7 @@ components:
       description: What the session may do. For display; the server checks each request.
       items:
         type: string
-        enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
+        enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, evaluateCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
     AdminServerInfoResponse:
       type: object
       required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders, ocr, jsonMapping]
@@ -6542,6 +6750,215 @@ components:
           description: The server's warnings (ACCESS_KEY_NOT_REQUIRED) and NO_ACCESS_KEYS.
           items:
             $ref: "#/components/schemas/Notice"
+    EvaluationQuestion:
+      type: object
+      required: [id, question, expectFile, expectContains]
+      properties:
+        id:
+          type: string
+        question:
+          type: string
+          maxLength: 1000
+        expectFile:
+          type: [string, "null"]
+          description: "The document the answer is expected in (as GET .../files names it). Null: a no-answer question — the documents hold no answer and the run measures whether the search correctly keeps everything beyond the distance threshold."
+        expectContains:
+          type: [string, "null"]
+          maxLength: 500
+          description: "A phrase the answering passage must contain (matched case-insensitive, whitespace-normalised — the retrieval evaluation's own rule). Null: being in the right file is enough. Must be null for a no-answer question."
+    EvaluationQuestionsReplaceRequest:
+      type: object
+      required: [questions]
+      additionalProperties: false
+      properties:
+        questions:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [question, expectFile, expectContains]
+            additionalProperties: false
+            properties:
+              question:
+                type: string
+                minLength: 1
+                maxLength: 1000
+              expectFile:
+                type: [string, "null"]
+                minLength: 1
+                maxLength: 1000
+              expectContains:
+                type: [string, "null"]
+                minLength: 1
+                maxLength: 500
+    EvaluationQuestionsResponse:
+      type: object
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvaluationQuestion"
+    EvaluationOverrides:
+      type: object
+      additionalProperties: false
+      description: The query-time retrieval settings a run may override; absent keys keep the collection's own values, an explicit null means the default or the feature off. Never the embedding.
+      properties:
+        hybridSearch:
+          type: boolean
+        keywordWeight:
+          type: [number, "null"]
+          minimum: 0.1
+          maximum: 10
+        rerankModel:
+          type: [string, "null"]
+          description: A reranker model the server has (as a collection's rerankModel), or null — the reranker off for this run.
+        rerankCandidates:
+          type: [integer, "null"]
+          minimum: 5
+          maximum: 50
+        rerankMinScore:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        mmr:
+          type: boolean
+        mmrLambda:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        retrievalK:
+          type: integer
+          minimum: 1
+          maximum: 50
+        retrievalDistanceThreshold:
+          type: number
+          minimum: 0
+    EvaluationRunStartRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        overrides:
+          $ref: "#/components/schemas/EvaluationOverrides"
+    EvaluationSummary:
+      type: object
+      required: [questionCount, answerableCount, hitAt1, hitAt5, mrr, hitWithinThreshold, noAnswerCount, correctlyRejected, meanSearchMs]
+      properties:
+        questionCount:
+          type: integer
+        answerableCount:
+          type: integer
+        hitAt1:
+          type: [number, "null"]
+          description: Share of answerable questions whose first hit is rank 1.
+        hitAt5:
+          type: [number, "null"]
+          description: Share of answerable questions whose first hit is within the first 5 (with a k under 5, within the first k).
+        mrr:
+          type: [number, "null"]
+          description: Mean reciprocal rank over the answerable questions, within the k passages searched for.
+        hitWithinThreshold:
+          type: [number, "null"]
+          description: Share of answerable questions with a hit inside the distance threshold (what a real query would pass on). The search already leaves out what lies beyond it, so this is the share with any hit.
+        noAnswerCount:
+          type: integer
+        correctlyRejected:
+          type: [number, "null"]
+          description: Share of no-answer questions correctly rejected (everything stayed beyond the threshold).
+        meanSearchMs:
+          type: number
+    EvaluationQuestionResult:
+      type: object
+      required: [id, question, expectFile, expectContains, firstHitRank, bestDistance, hitWithinThreshold, correctlyRejected, passages, searchMs]
+      properties:
+        id:
+          type: string
+        question:
+          type: string
+        expectFile:
+          type: [string, "null"]
+        expectContains:
+          type: [string, "null"]
+        firstHitRank:
+          type: [integer, "null"]
+          description: 1-based rank of the first hit among the passages; null when none hit.
+        bestDistance:
+          type: [number, "null"]
+          description: The smallest distance the search saw, hit or not, also when the threshold left that passage out; null when it found nothing.
+        hitWithinThreshold:
+          type: boolean
+        correctlyRejected:
+          type: [boolean, "null"]
+        passages:
+          type: array
+          items:
+            type: object
+            required: [sourcePath, distance, hit]
+            properties:
+              sourcePath:
+                type: string
+              distance:
+                type: number
+              hit:
+                type: boolean
+        searchMs:
+          type: number
+    EvaluationRun:
+      type: object
+      required: [id, collectionId, status, overrides, progress, summary, error, startedAt, finishedAt]
+      properties:
+        id:
+          type: string
+        collectionId:
+          type: string
+        status:
+          type: string
+          enum: [running, done, failed, interrupted]
+        overrides:
+          description: Null when the run searched with the collection's own settings.
+          oneOf:
+            - $ref: "#/components/schemas/EvaluationOverrides"
+            - type: "null"
+        progress:
+          type: object
+          required: [done, total]
+          properties:
+            done:
+              type: integer
+            total:
+              type: integer
+        summary:
+          description: Set when the run is done.
+          oneOf:
+            - $ref: "#/components/schemas/EvaluationSummary"
+            - type: "null"
+        results:
+          type: array
+          description: The per-question results of a finished run (the detail response only).
+          items:
+            $ref: "#/components/schemas/EvaluationQuestionResult"
+        error:
+          type: [string, "null"]
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+    EvaluationRunResponse:
+      type: object
+      required: [run]
+      properties:
+        run:
+          $ref: "#/components/schemas/EvaluationRun"
+    EvaluationRunListResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvaluationRun"
     CollectionSnippetsResponse:
       type: object
       required: [baseUrl, baseUrlSource, collection, mode, defaultMode, queryAvailable, accessKey, requireAccessKey, warnings, snippets]

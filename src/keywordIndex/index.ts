@@ -1,5 +1,5 @@
 export { KEYWORD_WEIGHT_DEFAULT, KEYWORD_WEIGHT_MAX, KEYWORD_WEIGHT_MIN, RRF_CONSTANT } from "./limits.js";
-export { buildKeywordQuery, normalizeForKeywords } from "./normalize.js";
+export { buildKeywordQuery, normalizeAndStemForKeywords, normalizeForKeywords } from "./normalize.js";
 export {
   PrecomputedRetriever,
   SqliteKeywordRetriever,

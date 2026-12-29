@@ -381,16 +381,10 @@ body.has-unsaved-bar #inspectorScroll {
    the same roles as the light ones: a surface stays a surface, muted text stays muted, and the
    two grays the preflight draws bare borders and placeholders with follow via the variables.
 
-   Deliberately NOT restyled, because they are dark in both screens: the side bar
-   (bg-slate-900, text-slate-300, border-slate-800, hover:bg-slate-800, hover:text-white), the
-   dark buttons (bg-slate-900 hover:bg-slate-800 text-white), the coloured buttons
-   (bg-indigo-600/700, bg-rose-600/700, bg-emerald-600, bg-amber-400 text-amber-950), the toasts
-   (bg-emerald-600 / bg-rose-600 / bg-slate-800 + text-white, actions bg-white/20), the code
-   blocks (bg-slate-900 text-slate-100), the overlays (bg-slate-900/40, bg-slate-900/50) and the
-   progress fills (bg-indigo-600, bg-emerald-500, bg-rose-500, bg-sky-500, bg-slate-300/400,
-   bg-amber-500). text-slate-400 also stays: it is 7:1 on the dark surface and on the side bar
-   alike. text-slate-500 and the focus/hover indigo-500/600 follow the same reasoning where the
-   contrast script (task 2026-12-30-dark-theme) lets them. */
+   Deliberately NOT restyled, because they are dark or coloured in both screens: the side bar, the
+   coloured buttons, the toasts, the overlays and the progress fills; text-slate-400 also stays, it
+   reads well on both. test/admin.static.test.ts keeps the list and fails when the panel uses a
+   colour that is neither on it nor given a dark value here. */
 
 [data-theme="dark"] {
     /* The browser draws its own controls (selects, checkboxes, scrollbars) dark. */
@@ -491,7 +485,7 @@ body.has-unsaved-bar #inspectorScroll {
 
 [data-theme="dark"] .disabled\:text-slate-500:disabled,
 [data-theme="dark"] .disabled\:text-slate-600:disabled {
-    color: #64748b;
+    color: #94a3b8;
 }
 
 /* --- Links and accent: indigo-600 text on white is too dark on a dark surface --- */
@@ -759,4 +753,29 @@ body.has-unsaved-bar #inspectorScroll {
 
 [data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
     background: #64748b;
+}
+
+/* --- Seen in a browser, not in the numbers: slate-900 on a slate-900 surface loses its edge. The side bar
+   keeps it; the dark buttons go lighter and the code blocks darker. --- */
+[data-theme="dark"] button.bg-slate-900 {
+    background-color: #334155;
+}
+
+[data-theme="dark"] button.bg-slate-900:hover {
+    background-color: #475569;
+}
+
+[data-theme="dark"] pre.bg-slate-900 {
+    background-color: #020617;
+}
+
+/* Fields without a background class take the browser's own dark grey; they get the surface like the others. */
+[data-theme="dark"] :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    background-color: #0f172a;
+}
+
+/* --- Focused fields and the drop zone while a file is over it: after the slate borders, which they replace --- */
+[data-theme="dark"] .border-indigo-500,
+[data-theme="dark"] .focus\:border-indigo-500:focus {
+    border-color: #818cf8;
 }

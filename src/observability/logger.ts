@@ -252,6 +252,14 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
       };
     }
 
+    const evalRunStartMatch = /^\/v1\/admin\/collections\/([^/]+)\/evaluation\/runs$/.exec(req.path);
+    if (evalRunStartMatch) {
+      return {
+        collectionId: decodeURIComponent(evalRunStartMatch[1] ?? ""),
+        operation: "evaluation_run_start",
+      };
+    }
+
     if (/^\/v1\/admin\/collections$/.test(req.path)) {
       return { operation: "collection_create" };
     }
@@ -340,11 +348,27 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
     return { operation: "password_change" };
   }
 
+  const evalQuestionsMatch = /^\/v1\/admin\/collections\/([^/]+)\/evaluation\/questions$/.exec(req.path);
+  if (req.method === "PUT" && evalQuestionsMatch) {
+    return {
+      collectionId: decodeURIComponent(evalQuestionsMatch[1] ?? ""),
+      operation: "evaluation_questions_replace",
+    };
+  }
+
   if (req.method === "PUT" && /^\/v1\/admin\/settings$/.test(req.path)) {
     return { operation: "settings_update" };
   }
 
   if (req.method === "DELETE") {
+    const evalRunDeleteMatch = /^\/v1\/admin\/collections\/([^/]+)\/evaluation\/runs\/[^/]+$/.exec(req.path);
+    if (evalRunDeleteMatch) {
+      return {
+        collectionId: decodeURIComponent(evalRunDeleteMatch[1] ?? ""),
+        operation: "evaluation_run_delete",
+      };
+    }
+
     if (/^\/v1\/admin\/embedding-services\/[^/]+$/.test(req.path)) {
       return { operation: "embedding_service_delete" };
     }

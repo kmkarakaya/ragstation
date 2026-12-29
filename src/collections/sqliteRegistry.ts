@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { assertDatabaseWritable } from "../db/writableCheck.js";
+import { MAX_EVAL_RUNS_KEPT, type EvalQuestion, type EvalQuestionResult, type EvalRun, type EvalSummary } from "../evaluation/types.js";
 import type { DistanceMetric } from "../config.js";
 import type { SourceFileStamp } from "../documents/collectionFiles.js";
 import type { EmbeddingProvider } from "../embeddings/models.js";
@@ -293,6 +294,34 @@ type SqliteDatabase = Database.Database;
 /** The SQLite registry: collections, jobs, services, the admin users and the server settings. */
 export type SqliteRegistry = CollectionRegistry & AdminUserStore & ServerSettingsStore & LocalModelStore;
 
+
+/** The stored JSON of a run row read back into its typed shape (absent/invalid JSON degrades to nulls). */
+function evalRunFromRow(row: Record<string, unknown>): EvalRun {
+  const parse = <T>(key: string): T | null => {
+    const raw = row[key];
+    if (typeof raw !== "string") return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    id: row.id as string,
+    collectionId: row.collection_id as string,
+    status: row.status as EvalRun["status"],
+    overrides: parse<EvalRun["overrides"]>("overrides_json") ?? null,
+    questions: parse<EvalRun["questions"]>("questions_json") ?? [],
+    progressDone: (row.progress_done as number) ?? 0,
+    progressTotal: (row.progress_total as number) ?? 0,
+    summary: parse<EvalRun["summary"]>("summary_json"),
+    results: parse<EvalRun["results"]>("results_json"),
+    error: (row.error as string | null) ?? null,
+    startedAt: row.started_at as string,
+    finishedAt: (row.finished_at as string | null) ?? null,
+  };
+}
+
 export function createSqliteCollectionRegistry(options: SqliteRegistryOptions): SqliteRegistry {
   const db = openDatabase(options.dbPath);
   initializeSchema(db);
@@ -437,6 +466,37 @@ function initializeSchema(db: SqliteDatabase): void {
       hidden_by TEXT NOT NULL,
       PRIMARY KEY (collection_id, file_name)
     );
+
+    CREATE TABLE IF NOT EXISTS collection_eval_questions (
+      collection_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      question_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      question TEXT NOT NULL,
+      expect_file TEXT,
+      expect_contains TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (collection_id, question_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS collection_eval_runs (
+      id TEXT PRIMARY KEY,
+      collection_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      overrides_json TEXT,
+      questions_json TEXT NOT NULL,
+      progress_done INTEGER NOT NULL DEFAULT 0,
+      progress_total INTEGER NOT NULL DEFAULT 0,
+      summary_json TEXT,
+      results_json TEXT,
+      error TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_eval_runs_one_running
+      ON collection_eval_runs (collection_id) WHERE status = 'running';
 
     CREATE TABLE IF NOT EXISTS index_job_events (
       id TEXT PRIMARY KEY,
@@ -1040,6 +1100,112 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     this.db.prepare(
       "DELETE FROM collection_hidden_documents WHERE collection_id = ? AND tenant_id = ? AND file_name = ?",
     ).run(input.collectionId, input.tenantId, input.fileName);
+  }
+
+  async listEvalQuestions(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<EvalQuestion[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT question_id, question, expect_file, expect_contains FROM collection_eval_questions
+         WHERE collection_id = ? AND tenant_id = ? ORDER BY position`,
+      )
+      .all(collectionId, context.tenantId) as Array<{ question_id: string; question: string; expect_file: string | null; expect_contains: string | null }>;
+    return rows.map((row) => ({ id: row.question_id, question: row.question, expectFile: row.expect_file, expectContains: row.expect_contains }));
+  }
+
+  async replaceEvalQuestions(input: { tenantId: string; collectionId: string; questions: EvalQuestion[] }): Promise<void> {
+    const transaction = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM collection_eval_questions WHERE collection_id = ? AND tenant_id = ?").run(input.collectionId, input.tenantId);
+      const insert = this.db.prepare(
+        `INSERT INTO collection_eval_questions (collection_id, tenant_id, question_id, position, question, expect_file, expect_contains, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const now = new Date().toISOString();
+      input.questions.forEach((q, position) => {
+        insert.run(input.collectionId, input.tenantId, q.id, position, q.question, q.expectFile, q.expectContains, now);
+      });
+    });
+    transaction();
+  }
+
+  async createEvalRun(run: EvalRun & { tenantId: string }): Promise<void> {
+    const transaction = this.db.transaction(() => {
+      // The oldest finished runs make room: with the new one, MAX_EVAL_RUNS_KEPT stay.
+      this.db.prepare(
+        `DELETE FROM collection_eval_runs WHERE collection_id = ? AND status <> 'running' AND id NOT IN (
+           SELECT id FROM collection_eval_runs WHERE collection_id = ? AND status <> 'running'
+           ORDER BY started_at DESC, rowid DESC LIMIT ?)`,
+      ).run(run.collectionId, run.collectionId, MAX_EVAL_RUNS_KEPT - 1);
+      this.db.prepare(
+        `INSERT INTO collection_eval_runs
+           (id, collection_id, tenant_id, status, overrides_json, questions_json, progress_done, progress_total, summary_json, results_json, error, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        run.id, run.collectionId, run.tenantId, run.status,
+        run.overrides === null ? null : JSON.stringify(run.overrides),
+        JSON.stringify(run.questions),
+        run.progressDone, run.progressTotal,
+        run.summary === null ? null : JSON.stringify(run.summary),
+        run.results === null ? null : JSON.stringify(run.results),
+        run.error, run.startedAt, run.finishedAt,
+      );
+    });
+    transaction();
+  }
+
+  async updateEvalRunProgress(input: { id: string; progressDone: number }): Promise<void> {
+    this.db.prepare("UPDATE collection_eval_runs SET progress_done = ? WHERE id = ?").run(input.progressDone, input.id);
+  }
+
+  async finishEvalRun(input: {
+    id: string;
+    status: "done" | "failed" | "interrupted";
+    summary?: EvalSummary;
+    results?: EvalQuestionResult[];
+    error?: string;
+  }): Promise<void> {
+    // Only a running run is finished: one the shutdown marked interrupted stays that.
+    this.db.prepare(
+      `UPDATE collection_eval_runs SET status = ?, summary_json = ?, results_json = ?, error = ?, finished_at = ?
+       WHERE id = ? AND status = 'running'`,
+    ).run(
+      input.status,
+      input.summary === undefined ? null : JSON.stringify(input.summary),
+      input.results === undefined ? null : JSON.stringify(input.results),
+      input.error ?? null,
+      new Date().toISOString(),
+      input.id,
+    );
+  }
+
+  async getEvalRun(context: Pick<RequestContext, "tenantId">, collectionId: string, runId: string): Promise<EvalRun | null> {
+    const row = this.db
+      .prepare("SELECT * FROM collection_eval_runs WHERE id = ? AND collection_id = ? AND tenant_id = ?")
+      .get(runId, collectionId, context.tenantId) as Record<string, unknown> | undefined;
+    return row ? evalRunFromRow(row) : null;
+  }
+
+  async listEvalRuns(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<EvalRun[]> {
+    const rows = this.db
+      .prepare(
+        // Without the results and the questions: they can be large, and a list shows neither.
+        `SELECT id, collection_id, status, overrides_json, progress_done, progress_total, summary_json, error, started_at, finished_at
+         FROM collection_eval_runs WHERE collection_id = ? AND tenant_id = ? ORDER BY started_at DESC, rowid DESC`,
+      )
+      .all(collectionId, context.tenantId) as Array<Record<string, unknown>>;
+    return rows.map((row) => evalRunFromRow(row));
+  }
+
+  async deleteEvalRun(input: { tenantId: string; collectionId: string; runId: string }): Promise<void> {
+    this.db.prepare("DELETE FROM collection_eval_runs WHERE id = ? AND collection_id = ? AND tenant_id = ?").run(
+      input.runId, input.collectionId, input.tenantId,
+    );
+  }
+
+  async interruptRunningEvalRuns(): Promise<number> {
+    const result = this.db
+      .prepare("UPDATE collection_eval_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'")
+      .run(new Date().toISOString());
+    return result.changes;
   }
 
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null {
@@ -2964,6 +3130,9 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       // What it knew about the OCR of its documents goes with it: no file of an archived collection is listed.
       this.db.prepare("DELETE FROM collection_documents WHERE collection_id = ?").run(collectionId);
       this.db.prepare("DELETE FROM collection_hidden_documents WHERE collection_id = ?").run(collectionId);
+      // Its evaluation questions and runs go with it too — they mean nothing without the collection.
+      this.db.prepare("DELETE FROM collection_eval_questions WHERE collection_id = ?").run(collectionId);
+      this.db.prepare("DELETE FROM collection_eval_runs WHERE collection_id = ?").run(collectionId);
 
       // Soft delete the collection
       this.db.prepare(`

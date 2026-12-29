@@ -62,6 +62,7 @@ import { registerChatRoutes } from "./chatRoutes.js";
 import { registerAccessKeyRoutes } from "./accessKeyRoutes.js";
 import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
+import { registerEvaluationRoutes } from "./evaluationRoutes.js";
 import { assertEmbeddingAvailable } from "./modelAvailability.js";
 import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
@@ -780,6 +781,18 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   registerSnippetRoutes(router, {
     registry: deps.registry!,
     runtimeConfig,
+    requireVisibleCollection,
+  }, { middleware: [requireRegistry] });
+
+  // ---- Retrieval evaluation against the owner's own documents (/v1/admin/collections/:id/evaluation/...) ----
+
+  registerEvaluationRoutes(router, {
+    registry: deps.registry!,
+    runtimeConfig,
+    keywordIndex: deps.keywordIndex,
+    vectorStoreAdapter,
+    retrieve: deps.evaluation?.retrieve,
+    enqueue: deps.evaluation?.enqueue,
     requireVisibleCollection,
   }, { middleware: [requireRegistry] });
 

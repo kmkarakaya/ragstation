@@ -11,9 +11,9 @@ import { describe, it } from "node:test";
  * admin.useInAppTab.test.ts and admin.documentsTab.includeInSearch.test.ts).
  */
 
-const { createThemeController, THEME_STORAGE_KEY } = await import(
+const { createThemeController, initTheme, THEME_STORAGE_KEY } = await import(
     new URL("../admin/js/theme.js", import.meta.url).href
-) as { createThemeController: (deps: unknown) => { theme: string; toggle(): void }, THEME_STORAGE_KEY: string };
+) as { createThemeController: (deps: unknown) => { theme: string; toggle(): void }, initTheme: () => { theme: string; toggle(): void }, THEME_STORAGE_KEY: string };
 
 function stubStorage(initial: Record<string, string> = {}, options: { throwOnRead?: boolean; throwOnWrite?: boolean } = {}) {
     const data = { ...initial };
@@ -118,6 +118,43 @@ describe("the theme controller (admin/js/theme.js)", () => {
         assert.equal(root.attributes["data-theme"], "light");
         media.setMatches(false);
         assert.equal(broken.theme, "light", "the failed write left no choice to follow");
+    });
+
+    /** Runs with a browser that blocks site data: reading window.localStorage itself throws. */
+    function withBlockedStorage<T>(systemDark: boolean, run: (root: ReturnType<typeof stubRoot>) => T): T {
+        const globals = globalThis as unknown as Record<string, unknown>;
+        const before = { window: globals.window, document: globals.document };
+        const root = stubRoot();
+        const blocked = { get localStorage(): never { throw new Error("SecurityError"); }, matchMedia: () => stubMedia(systemDark) };
+        globals.window = blocked;
+        globals.document = { getElementById: () => null, documentElement: root };
+        try {
+            return run(root);
+        } finally {
+            Object.assign(globals, before);
+        }
+    }
+
+    it("a browser that blocks site data still starts the panel, on the system's screen", () => {
+        withBlockedStorage(true, (root) => {
+            const controller = initTheme();
+            assert.equal(root.attributes["data-theme"], "dark");
+            controller.toggle();
+            assert.equal(root.attributes["data-theme"], "light");
+        });
+    });
+
+    it("the script in the page head follows the system too when storage is blocked", async () => {
+        const html = await fs.readFile(path.resolve(process.cwd(), "admin", "index.html"), "utf8");
+        const script = html.slice(html.indexOf("<script>") + "<script>".length, html.indexOf("</script>"));
+        for (const [systemDark, expected] of [[true, "dark"], [false, "light"]] as const) {
+            withBlockedStorage(systemDark, (root) => {
+                const { window, document } = globalThis as unknown as Record<string, any>;
+                const throwing = { getItem() { throw new Error("SecurityError"); } };
+                new Function("window", "document", "localStorage", script)(window, document, throwing);
+                assert.equal(root.attributes["data-theme"], expected);
+            });
+        }
     });
 });
 

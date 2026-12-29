@@ -62,6 +62,8 @@ export function allDocumentsHiddenWithUnsupportedMessage(unsupportedFileCount: n
 /** Chunks embedded and then written together in step 5 (a slice is written only once it is fully embedded). */
 
 export const WRITE_SLICE_SIZE = 64;
+/** Keyword writes (stemming included) run on the main thread; between groups of this many chunks other requests get a turn. */
+const KEYWORD_WRITE_GROUP_SIZE = 16;
 
 /**
  * Runs `run(start, signal)` for each slice start (0, size, 2 * size, ... below `total`), at most `limit()` at once. The
@@ -830,16 +832,20 @@ export async function buildPhysicalCollection(input: {
       if (sliceSignal.aborted) throw new Error("Build aborted");
       const ids = slice.map((chunk) => `${chunk.metadata.documentId}:${chunk.metadata.chunkIndex}`);
       await vectorStore.addVectors(vectors as number[][], slice, { ids });
-      // The same chunks, with the same title the embedding got, into the keyword index (synchronous, milliseconds).
-      deps.keywordIndex?.addChunks(
-        targetPhysicalCollection,
-        slice.map((chunk, index) => ({
+      // The same chunks, with the same title the embedding got, into the keyword index (synchronous, so in groups).
+      if (deps.keywordIndex) {
+        const keywordChunks = slice.map((chunk, index) => ({
           id: ids[index]!,
           sourcePath: String(chunk.metadata.sourcePath),
           title: chunkTitle(chunk.metadata) ?? "",
           text: chunk.pageContent,
-        })),
-      );
+        }));
+        for (let from = 0; from < keywordChunks.length; from += KEYWORD_WRITE_GROUP_SIZE) {
+          if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+          if (sliceSignal.aborted) throw new Error("Build aborted");
+          deps.keywordIndex.addChunks(targetPhysicalCollection, keywordChunks.slice(from, from + KEYWORD_WRITE_GROUP_SIZE));
+        }
+      }
       written += slice.length;
       // The bar follows the chunks done (copied or embedded), so the percent never goes back.
       await reportProgress("CHUNKS_WRITTEN", progressed);

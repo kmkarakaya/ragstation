@@ -98,6 +98,14 @@ export type AppDependencies = {
   documentIndex?: {
     deleteSourceChunks?: typeof deleteSourceChunks;
   };
+  /**
+   * Evaluation runs (/v1/admin/collections/:id/evaluation): the search they measure (tests replace it; the real
+   * one is retrieveSources) and the queue that serializes them (tests inject direct execution).
+   */
+  evaluation?: {
+    retrieve?: (question: string, options: Parameters<typeof retrieveSources>[1]) => Promise<RetrievalResult>;
+    enqueue?: (work: () => Promise<void>) => void;
+  };
 };
 
 type CheckStatus = "pass" | "fail" | "warn" | "skip";

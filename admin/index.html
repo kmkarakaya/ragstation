@@ -7,16 +7,16 @@
     <script>
         /* The theme before the first paint, so a dark page never flashes light: the choice this
            browser made (admin/js/theme.js remembers it under the same key), else the operating
-           system's. Duplicated from the module on purpose: a module script runs after the parse
-           and would let the light screen paint first. With storage blocked it stays light, as
-           always. */
+           system's (also when storage is blocked). Duplicated from the module on purpose: a module
+           script runs after the parse and would let the light screen paint first. */
         (function () {
-            var theme = "light";
+            var theme = null;
             try {
-                var saved = localStorage.getItem("ragstation-theme");
-                if (saved === "light" || saved === "dark") theme = saved;
-                else if (window.matchMedia("(prefers-color-scheme: dark)").matches) theme = "dark";
-            } catch (error) { /* blocked storage or no matchMedia: the light screen, as always */ }
+                theme = localStorage.getItem("ragstation-theme");
+            } catch (error) { /* blocked storage: no choice to read */ }
+            if (theme !== "light" && theme !== "dark") {
+                theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+            }
             document.documentElement.setAttribute("data-theme", theme);
         })();
     </script>

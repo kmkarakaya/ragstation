@@ -15,7 +15,7 @@ export const THEME_STORAGE_KEY = "ragstation-theme";
 
 /**
  * The theme controller, with its dependencies injected so the tests can drive it:
- * `storage` (localStorage; it may throw — blocked storage must not break the panel),
+ * `storage` (localStorage, or null; it may throw — blocked storage must not break the panel),
  * `mediaQuery` (a matchMedia list for the system setting), `root` (the element that carries
  * `data-theme`, i.e. documentElement) and `onApply` (what the buttons show for a theme).
  */
@@ -61,13 +61,22 @@ export function createThemeController({ storage, mediaQuery, root, onApply }) {
     };
 }
 
+/** This browser's storage, or null: with site data blocked, reading `window.localStorage` itself throws. */
+function browserStorage() {
+    try {
+        return window.localStorage;
+    } catch {
+        return null;
+    }
+}
+
 /** Wires the two theme buttons to the controller; called once from main.js. */
 export function initTheme() {
     const buttons = ["btnThemeToggle", "btnThemeToggleAuth"]
         .map((id) => document.getElementById(id))
         .filter(Boolean);
     const controller = createThemeController({
-        storage: window.localStorage,
+        storage: browserStorage(),
         mediaQuery: window.matchMedia("(prefers-color-scheme: dark)"),
         root: document.documentElement,
         onApply: (theme) => buttons.forEach((button) => syncThemeButton(button, theme)),

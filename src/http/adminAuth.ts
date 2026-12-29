@@ -25,6 +25,7 @@ export type AdminCapability =
   | "validateCollection"
   | "updateCollection"
   | "reindexCollection"
+  | "evaluateCollection"
   | "cancelJob"
   | "deleteCollection"
   | "deleteJob"
@@ -97,6 +98,7 @@ const OPERATOR_CAPABILITIES: AdminCapability[] = [
   "validateCollection",
   "updateCollection",
   "reindexCollection",
+  "evaluateCollection",
   "cancelJob",
   "manageDocuments",
 ];
@@ -151,6 +153,15 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "PATCH", pattern: /^\/v1\/admin\/access-keys\/[^/]+\/?$/, capability: "manageAccessKeys", actionTokenRequired: true },
   { method: "DELETE", pattern: /^\/v1\/admin\/access-keys\/[^/]+\/?$/, capability: "manageAccessKeys", actionTokenRequired: true },
   { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/snippets\/?$/, capability: "read", actionTokenRequired: false },
+  // Evaluation (the owner's own questions measuring retrieval): reads for every role that may read the
+  // collection; the question set and the runs change server state, so they take evaluateCollection and an action
+  // token — a run searches every question, a cost like a reindex's, which is why it is not a plain read.
+  { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/questions\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "PUT", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/questions\/?$/, capability: "evaluateCollection", actionTokenRequired: true },
+  { method: "POST", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/runs\/?$/, capability: "evaluateCollection", actionTokenRequired: true },
+  { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/runs\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/runs\/[^/]+\/?$/, capability: "read", actionTokenRequired: false },
+  { method: "DELETE", pattern: /^\/v1\/admin\/collections\/[^/]+\/evaluation\/runs\/[^/]+\/?$/, capability: "evaluateCollection", actionTokenRequired: true },
   { method: "GET", pattern: /^\/v1\/admin\/embedding-services\/?$/, capability: "read", actionTokenRequired: false },
   // A connection test only reads GET /models (like validate): no action token, but admins only.
   { method: "POST", pattern: /^\/v1\/admin\/embedding-services\/test\/?$/, capability: "manageEmbeddingServices", actionTokenRequired: false },

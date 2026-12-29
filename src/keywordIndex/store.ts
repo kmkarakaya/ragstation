@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { assertDatabaseWritable } from "../db/writableCheck.js";
-import { normalizeForKeywords } from "./normalize.js";
+import { normalizeAndStemForKeywords } from "./normalize.js";
 
 export type KeywordChunk = { id: string; sourcePath: string; title: string; text: string };
 /** `rank` 1 = best match. */
@@ -115,7 +115,7 @@ export class SqliteKeywordIndex implements KeywordIndex {
       const table = this.ensureTable(physicalCollection);
       const insert = this.db.prepare(`INSERT INTO ${table} (chunk_id, source_path, body) VALUES (?, ?, ?)`);
       for (const chunk of chunks) {
-        insert.run(chunk.id, chunk.sourcePath, normalizeForKeywords(`${chunk.title}\n${chunk.text}`));
+        insert.run(chunk.id, chunk.sourcePath, normalizeAndStemForKeywords(`${chunk.title}\n${chunk.text}`));
       }
     });
     write();

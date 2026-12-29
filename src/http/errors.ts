@@ -66,6 +66,9 @@ export type ApiErrorCode =
   | "USER_NOT_FOUND"
   | "LAST_ADMIN"
   | "PASSWORD_INVALID"
+  | "EVALUATION_RUN_REFUSED"
+  | "EVALUATION_RUN_NOT_FOUND"
+  | "EVALUATION_RUN_ACTIVE"
   | "INTERNAL_ERROR";
 
 export type ApiErrorResponse = {

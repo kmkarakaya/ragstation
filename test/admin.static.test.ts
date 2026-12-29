@@ -1050,9 +1050,9 @@ describe("admin panel static contract", () => {
       // text-slate-400 stays as it is: 7:1 on the dark surface and on the side bar alike.
       "text-slate-400",
       // Focus rings and outlines: indigo-500/600 stay visible on a dark surface, as on white.
-      "focus:border-indigo-500", "focus:ring-indigo-500", "focus-within:ring-indigo-500",
+      "focus:ring-indigo-500", "focus-within:ring-indigo-500",
       "focus-visible:outline-indigo-500", "focus-visible:outline-indigo-600",
-      "border-indigo-500", "border-indigo-600", "border-transparent",
+      "border-indigo-600", "border-transparent",
     ]);
 
     const missing = [...used].filter((token) => !covered.has(token) && !ALWAYS_DARK.has(token)).sort();

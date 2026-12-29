@@ -39,7 +39,7 @@ It prints a new random password once and signs that user out. Change it after si
 | Role | Capabilities |
 | ---- | ------------ |
 | `viewer` | `read` |
-| `operator` | `read`, `createCollection`, `validateCollection`, `updateCollection`, `reindexCollection`, `cancelJob`, `manageDocuments` |
+| `operator` | `read`, `createCollection`, `validateCollection`, `updateCollection`, `reindexCollection`, `evaluateCollection`, `cancelJob`, `manageDocuments` |
 | `admin` | everything of `operator`, plus `deleteCollection`, `deleteJob`, `bulkDeleteJobs`, `manageEmbeddingServices`, `manageChatServices` (also the chat choice and the default system prompt), `manageRetrievalModels`, `manageSourceFolders`, `manageAccessKeys`, `manageUsers`, `manageSettings` |
 
 `manageSourceFolders` is needed to choose or change the server folder a collection reads (`sourceFolder`) and to browse the folders (`GET /v1/admin/source-folders`). An operator can still re-index, validate and edit the other settings of a folder collection, but cannot choose or change its folder: a folder gives read access to documents on the server, and `sourcePath` was removed once because any operator could use it to index any folder (see [architecture.md](./architecture.md#55-indexing-layer)).

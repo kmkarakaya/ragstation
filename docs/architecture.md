@@ -646,9 +646,9 @@ Hybrid search is a switch per collection, **on for new collections** (the settin
 - **Why not LangChain's `BM25Retriever`.** It keeps every document in memory and builds its index on each call, with no persistence, which does not fit collections that are indexed once and searched many times. `SqliteKeywordRetriever` is a LangChain `BaseRetriever` over the FTS5 table instead.
 - **Fusion is LangChain's `EnsembleRetriever`** (`@langchain/classic`): weighted Reciprocal Rank Fusion, constant 60, over two retrievers (the already computed vector results and the keyword retriever). RRF needs no common scale for the two scores, which BM25 and a vector distance do not have.
 - **Passages found only by keyword get their real vector distance** from the vector store (the adapter's `distancesByIds`; passages the vector search already returned keep the distance it gave, so when the keyword search finds nothing new there is no extra query), so the distance threshold means the same for every passage and `distanceScore` is always a vector distance.
-- **Turkish.** FTS5 has no Turkish stemming; the text is normalized (`ı`/`i`, `ş`/`s`, ... and case) and words are matched by prefix from 3 characters; this partly makes up for the missing stemming.
+- **Turkish: the words are stemmed.** FTS5 has no Turkish stemming, so the index and the question stem their own words first, by a TypeScript port of the Snowball Turkish stemming algorithm ([src/keywordIndex/stemming.ts](../src/keywordIndex/stemming.ts)) — the same stemmer Lucene, Elasticsearch and OpenSearch use, rule-documented and reference-tested, where every alternative was a lexicon, a sidecar or an unmaintained package. The port follows the generated reference routine by routine so it can be audited against it, and is verified against the Snowball project's reference vocabulary: exact on 95,650 of 96,325 words. The other 675 are one deliberate deviation: the reference's last step rewrites a final consonant or adds a vowel even when no suffix was stripped ("password" would become "passwordu", splitting it from "passwords"); here it runs only after a real strip. Most of these words are foreign; for the Turkish ones that end in ğ the price is that "dağ" and "dağı" get different stems. Stemming runs before the diacritic folding, because its vowel-harmony checks read exactly the letters folding erases, so "sözleşmesinde" and "sözleşme" meet on one stem and consonant hardening joins "kitabı" to "kitap". **The word as written stays beside its stem.** The index stores each word as its stem and, when they differ, as written; the question carries both forms of each of its words (at most 32 words, so at most 64 terms). The word as written is what keeps a question typed without Turkish letters working (its stem cannot be worked out: "bardagi" would not meet the stored stem "bardak") and what lets an index written before stemming keep answering with no forced re-index; such an index gets the stored stems with its next build (until then a question's stems can only match the start of the words stored in it, which can change the order of the matches), and `INDEX_FORMAT_VERSION` is not bumped because no chunk changes. A stem under three letters is not used, because it is more often another word than a family of inflections ("deniz" stems to "de", "günü" to "g"); a word that keeps a combining mark after NFC (Hindi, Arabic with vowel marks) is not stemmed. The stemmer is slow beside the folding and index writes are synchronous, so stems are cached (`STEM_CACHE_LIMIT` words) and a build writes the keyword index in small groups of chunks, letting other requests in between. The price of stemming is that short stems can join unrelated words ("resim" also finds "resmi").
 - **An incremental re-index builds the keyword index without embedding again.** A collection indexed before hybrid search has no keyword index; the unchanged files are copied from the active index, and their keyword rows are written from the copied chunks. Until then the search falls back to the vector search with `keyword.applied: false`.
-- **Measured** with `npm run eval -- --hybrid` (the corpus then had 65 questions, 15 of them for exact terms): hit@1 92% to 97% on all questions and 80% to 87% on the exact-term ones, built-in model, weight 1; with the reranker both are about the same with and without hybrid search.
+- **Measured** with `npm run eval -- --hybrid` (the corpus then had 65 questions, 15 of them for exact terms): hit@1 92% to 97% on all questions and 80% to 87% on the exact-term ones, built-in model, weight 1; with the reranker both are about the same with and without hybrid search. The stemming is measured the same way (99 questions, 12 of them the Turkish base/inflected pairs): hit@1 96% to 98%, MRR 0.98 to 0.99, hit@5 unchanged at 100% — two questions moved from rank 2 to rank 1 (the inflected "sözleşmesinde" one among them), none got worse, and the keyword search found as many passages or more for every inflected question.
 - There is no query rewriting.
 
 #### Neighbouring passages
@@ -1019,11 +1019,11 @@ The retrieval half of it has an answer. `npm run eval` ([scripts/eval.ts](../scr
 
 What it does not do is the rest of the question:
 
-- it reads one corpus — a fictional handbook in every format — with the built-in model only, so it says nothing about a collection of your own documents or about another embedding model's ranking
+- it reads one corpus — a fictional handbook in every format — with the built-in model only, so it says nothing about a collection of your own documents (the evaluation endpoints below close that) or about another embedding model's ranking
 - it measures retrieval, never a generated answer: no answer is produced and no answer quality is judged
 - it is a script an operator runs, not part of `npm test` or of CI (it downloads the built-in model once), so no change is refused by it automatically
 
-Running an evaluation on a collection of your own documents is planned ([roadmap.md](./roadmap.md#next)).
+A collection of your own documents is evaluated over the API: it carries an evaluation question set and a run searches every question through the real retrieval path — with per-run overrides of the retrieval settings — and measures hit@1/hit@5/MRR, correct rejections and timings (`/v1/admin/collections/:id/evaluation/...`, [docs/admin_api_endpoints.md](./admin_api_endpoints.md#evaluation); the code: [src/evaluation/](../src/evaluation/)). The hit rule is deliberately the one of `npm run eval`; what the run adds is that it measures the collection as deployed, active index and settings included, rather than a corpus rebuilt in one process. Its panel half (writing the questions there, comparing runs side by side) is planned ([roadmap.md](./roadmap.md#next)). It still measures retrieval, not answers.
 
 Result:
 
@@ -1180,7 +1180,7 @@ In this definition these claims are true:
 
 But these claims are not yet true:
 
-- there is a measured quality assurance beyond the retrieval evaluation of `npm run eval` (see 11.1: answer quality is not measured, and nothing on your own documents is)
+- there is a measured quality assurance beyond the retrieval evaluations (see 11.1: retrieval on your own documents is measured over the API; answer quality is not measured)
 - production hardening is complete
 - test coverage has been measured and found sufficient (tests exist; coverage is not measured)
 - mature retrieval observability exists
@@ -1203,7 +1203,7 @@ So the goal of "defining and implementing Vanilla RAG as a backend" has largely 
 
 The remaining gaps are more about system maturity than about the core architecture:
 
-- answer quality, and an evaluation of your own documents (retrieval quality on the built-in corpus is measured: `npm run eval`, see 11.1)
+- answer quality (retrieval quality is measured: `npm run eval` on the built-in corpus, and the evaluation endpoints on your own documents — see 11.1)
 - measuring test coverage (tests exist; coverage measurement does not)
 - richer retrieval (metadata filters, reranking, hybrid search, MMR diversity and neighbouring passages exist) and more file formats
 - richer observability (metrics)

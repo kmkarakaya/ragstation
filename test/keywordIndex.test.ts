@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
+import { createHash } from "node:crypto";
 import { Document } from "@langchain/core/documents";
 import {
   SqliteKeywordIndex,
@@ -12,8 +14,10 @@ import {
   fuseWithKeywords,
   keywordIndexPath,
   normalizeForKeywords,
+  normalizeAndStemForKeywords,
   type KeywordChunk,
 } from "../src/keywordIndex/index.js";
+import { STEM_CACHE_LIMIT, stemCache } from "../src/keywordIndex/normalize.js";
 
 function chunk(id: string, text: string, overrides: Partial<KeywordChunk> = {}): KeywordChunk {
   return { id, sourcePath: "a.txt", title: "", text, ...overrides };
@@ -40,6 +44,16 @@ describe("normalizeForKeywords", () => {
   });
 });
 
+describe("stem cache", () => {
+  it("stems a repeated word once and stays bounded", () => {
+    stemCache.clear();
+    normalizeAndStemForKeywords("sözleşmesinde sözleşmesinde sözleşmesinde");
+    assert.deepEqual([...stemCache], [["sözleşmesinde", "sözleşme"]]);
+    normalizeAndStemForKeywords(Array.from({ length: STEM_CACHE_LIMIT + 5 }, (_, i) => `w${"abcdefghij"[i % 10]}${i.toString(26).replace(/\d/g, (d) => "klmnopqrst"[Number(d)]!)}`).join(" "));
+    assert.ok(stemCache.size <= STEM_CACHE_LIMIT);
+  });
+});
+
 describe("buildKeywordQuery", () => {
   it("quotes tokens and adds a prefix star only from 3 characters", () => {
     assert.equal(buildKeywordQuery("ab abc"), '"ab" OR "abc"*');
@@ -54,6 +68,55 @@ describe("buildKeywordQuery", () => {
 
   it("dedupes keeping the first occurrence", () => {
     assert.equal(buildKeywordQuery("Izin izin IZIN gunu izin"), '"izin"* OR "gunu"*');
+  });
+
+  it("carries an inflected word in two forms: its stem and the word as typed", () => {
+    // The stem is what the index stores; the word as typed bridges indexes written before stemming shipped
+    // (a hardened stem is not a prefix of the soft form stored there) and stems too short to use.
+    assert.equal(buildKeywordQuery("kitabı"), '"kitap"* OR "kitabi"*');
+    assert.equal(buildKeywordQuery("sözleşmesinde"), '"sozlesme"* OR "sozlesmesinde"*');
+  });
+
+  it("keeps the word as typed when the stem is too short to use", () => {
+    // "günü" stems to "g" and the English "line" to "l" through a chance harmony fit — both under the minimum
+    // token length, so the stem can never be asked for; the word as typed still matches itself.
+    assert.equal(buildKeywordQuery("günü"), '"gunu"*');
+    assert.equal(buildKeywordQuery("line"), '"line"*');
+    // Two letters are another word, not a family: "deniz" stems to "de", "müdür" to "mü", "line5" to "l5".
+    assert.equal(buildKeywordQuery("Deniz müdür line5"), '"deniz"* OR "mudur"* OR "line5"*');
+    assert.equal(normalizeAndStemForKeywords("Deniz müdür line5"), "deniz mudur line5");
+  });
+
+  it("counts words, not forms, against the 32-word limit", () => {
+    // Every inflected word takes two terms (stem and as typed); they must not halve the words a question may use.
+    const question = `${Array.from({ length: 20 }, (_, i) => `evlerinde${i}`).join(" ")} kod9912`;
+    assert.ok(buildKeywordQuery(question)!.includes('"kod9912"*'));
+  });
+
+  it("reads a decomposed (NFD) question like the composed one", () => {
+    for (const word of ["sözleşmesinde", "İzinlerinizi", "çalışanların"]) {
+      assert.equal(buildKeywordQuery(word.normalize("NFD")), buildKeywordQuery(word), word);
+      assert.equal(normalizeAndStemForKeywords(word.normalize("NFD")), normalizeAndStemForKeywords(word), word);
+    }
+  });
+
+  it("keeps words whole in scripts that write with combining marks", () => {
+    const cases: [string, string, string][] = [
+      ["Hindi", "हिन्दी भाषा की नीति", "भाषा नीति"],
+      ["Bengali", "বাংলা ভাষার নিয়ম", "বাংলা নিয়ম"],
+      ["Tamil", "தமிழ் மொழி விதி", "தமிழ் மொழி"],
+      ["Arabic with harakat, plain text", "محمد رسول", "مُحَمَّد"],
+      ["Hebrew with niqqud", "שָׁלוֹם עולם", "שָׁלוֹם"],
+      ["a mark that does not compose", "a q\u0307uote here", "q\u0307uote"],
+    ];
+    for (const [name, text, question] of cases) {
+      const index = new SqliteKeywordIndex(":memory:");
+      index.addChunks("p", [chunk("1", text)]);
+      const query = buildKeywordQuery(question);
+      assert.ok(query, name);
+      assert.deepEqual(index.search("p", query!, 5).map((hit) => hit.id), ["1"], name);
+      index.close();
+    }
   });
 
   it("keeps at most the first 32 tokens", () => {
@@ -125,6 +188,72 @@ describe("SqliteKeywordIndex", () => {
     assert.deepEqual(index.search("c1", '"alpha"', 10).map((h) => h.id), ["3"]);
     assert.equal(index.deleteBySourcePath("c1", "missing.txt"), 0);
     assert.equal(index.deleteBySourcePath("nope", "a.txt"), 0);
+    index.close();
+  });
+
+  it("reaches rows written before stemming shipped, through the word as typed", () => {
+    // A pre-stemming index holds the inflected forms, folded only ("kitabi"). The hardened stem of the question
+    // ("kitap") is no prefix of them, but the question also carries the word as typed, and that one is — so an
+    // index keeps answering until its next rebuild, no forced re-index.
+    const dir = mkdtempSync(path.join(os.tmpdir(), "kw-legacy-"));
+    try {
+      const dbFile = path.join(dir, "keyword-index.sqlite");
+      const table = `kw_${createHash("sha1").update("legacy").digest("hex").slice(0, 24)}`;
+      const legacy = new Database(dbFile);
+      legacy.exec(
+        `CREATE TABLE keyword_tables (physical_collection TEXT PRIMARY KEY, table_name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+         CREATE VIRTUAL TABLE ${table} USING fts5(chunk_id UNINDEXED, source_path UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2')`,
+      );
+      legacy.prepare("INSERT INTO keyword_tables (physical_collection, table_name, created_at) VALUES (?, ?, ?)").run(
+        "legacy",
+        table,
+        new Date().toISOString(),
+      );
+      legacy.prepare(`INSERT INTO ${table} (chunk_id, source_path, body) VALUES (?, ?, ?)`).run(
+        "c1",
+        "sozlesme.txt",
+        normalizeForKeywords("Kitabı rafa kaldırdım."),
+      );
+      legacy.close();
+
+      const index = new SqliteKeywordIndex(dbFile);
+      try {
+        const hits = index.search("legacy", buildKeywordQuery("kitabı nerede")!, 5);
+        assert.deepEqual(hits.map((h) => h.id), ["c1"]);
+      } finally {
+        index.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it("joins the inflected mention and the bare question in one index, and keeps degenerate stems findable", () => {
+    const index = new SqliteKeywordIndex(":memory:");
+    index.addChunks("p", [
+      chunk("infl", "Sözleşmesinde açıkça yazıyor."),
+      chunk("base", "Sözleşme imzalandı."),
+      chunk("line", "The line is open."),
+      chunk("gunu", "Günü gelince haber ver."),
+    ]);
+    // whichever form the question carries, both mentions answer — the stem they share is what the index stores
+    for (const q of ["sözleşme", "sözleşmesinde"]) {
+      assert.deepEqual(index.search("p", buildKeywordQuery(q)!, 5).map((h) => h.id).sort(), ["base", "infl"], q);
+    }
+    // words whose stem is under the minimum length are stored as written, so they still match themselves
+    assert.deepEqual(index.search("p", buildKeywordQuery("line")!, 5).map((h) => h.id), ["line"]);
+    assert.deepEqual(index.search("p", buildKeywordQuery("günü")!, 5).map((h) => h.id), ["gunu"]);
+    index.close();
+  });
+
+  it("still finds a word as written when the question is typed without Turkish letters", () => {
+    // The stem of the ASCII form cannot be worked out (no vowel harmony to read), so the index must hold the word
+    // as written beside its stem, as it did before stemming.
+    const index = new SqliteKeywordIndex(":memory:");
+    index.addChunks("p", [chunk("reg", "Yönetmeliğin maddesi"), chunk("glass", "Bardağı kaldırdım."), chunk("days", "Günlerimde")]);
+    for (const [question, id] of [["yonetmeligin", "reg"], ["bardagi", "glass"], ["gunlerimde", "days"]] as const) {
+      assert.deepEqual(index.search("p", buildKeywordQuery(question)!, 5).map((h) => h.id), [id], question);
+    }
     index.close();
   });
 

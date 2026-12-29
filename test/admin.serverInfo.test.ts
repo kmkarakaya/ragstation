@@ -201,7 +201,7 @@ describe("server facts for API clients", () => {
 
     const operator = await login("operator");
     assert.deepEqual(operator.body.capabilities, [
-      "read", "createCollection", "validateCollection", "updateCollection", "reindexCollection", "cancelJob", "manageDocuments",
+      "read", "createCollection", "validateCollection", "updateCollection", "reindexCollection", "evaluateCollection", "cancelJob", "manageDocuments",
     ]);
 
     const admin = await login("admin");

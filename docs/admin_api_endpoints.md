@@ -874,7 +874,7 @@ Notes:
 
 - `collectionId`, `operation`, `accessKeyId`, `status` and `channel` are optional filters; each can be supplied multiple times for an OR filter over exact matches. An `accessKeyId` of another tenant matches nothing (no error).
 - `answered=false` lists the questions the documents could not answer (`answered=true` the answered ones); rows that are not queries match neither.
-- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `document_search_update`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
+- Recorded operations include `collection_create`, `collection_update`, `delete` (collection), `document_upload`, `document_delete`, `document_search_update`, `reindex`, `job_cancel`, `job_delete`, `job_delete_batch`, `access_key_create`, `access_key_update`, `access_key_delete`, `user_create`, `user_update`, `user_delete`, `password_change`, `admin_setup`, `settings_update`, `embedding_service_create`, `embedding_service_update`, `embedding_service_delete`, `chat_service_create`, `chat_service_update`, `chat_service_delete`, `chat_settings_update`, `chat_settings_reset`, `chat_system_prompt_update`, `chat_system_prompt_reset`, `evaluation_questions_replace`, `evaluation_run_start`, `evaluation_run_delete`, `query` and `retrieve`, plus index job events (`index_job`) and the security events below. Reading a job (`GET /v1/admin/jobs/:jobId` and `/events`) is not recorded. `GET /v1/admin/audit-log/operations` lists the ones in the tenant's log.
 - When `collectionId` is provided, the route applies the same tenant visibility checks as other collection-scoped admin endpoints, one collection at a time.
 - Another tenant's collection returns `403 COLLECTION_FORBIDDEN`; an unknown collection returns `404 COLLECTION_NOT_FOUND`.
 - `limit` is capped by the backend, and `nextCursor` is opaque.
@@ -1450,6 +1450,43 @@ Opens one document in its own bytes, streamed — the route behind the **Open** 
 - **While the collection is busy:** reading is never refused while a reindex job runs or an upload goes on — the listing is not refused either, and opening changes nothing. The file is streamed, not read into memory; a file removed or replaced mid-stream ends the response cleanly (the connection stops after what was sent).
 - **Audit:** no row, like every read — the audit log records changes (an upload, a delete), not openings.
 
+## Evaluation
+
+`npm run eval` measures retrieval on the built-in test corpus; the question an operator actually has — does search find the right passage in **my** documents, and which settings suit **this** collection best — is what these routes answer. A collection carries an **evaluation question set**: what a user would ask, the document the answer is expected in, and a phrase the answering passage must contain. An **evaluation run** searches every question through the real retrieval path — the same `retrieveSources` a live `/retrieve` uses, embeddings, vector store, keyword index, reranker, MMR and all — against the collection's active index, and measures how often the right passage would have been found.
+
+- **The hit rule is the one of `npm run eval`.** A passage is a hit when it comes from the expected document and — when the question names a phrase — its text contains the phrase, matched case-insensitive and whitespace-normalised. The expected file matches by full name or folder-relative tail, either separator, so in a folder collection a bare name also matches a file of that name in a subfolder. Upper and lower case follow the general Unicode rule, not the Turkish one: write a phrase with `İ` or `ı` in the case the document has. The questions, phrases and results are kept in the registry whatever the audit settings say, and every signed-in role can read them. One difference when comparing numbers: a run searches as `/retrieve` does, so passages beyond the distance threshold are never among its results, while `npm run eval` without `--hybrid` ranks them too (its `hit<=thr` column is the comparable one).
+- **A no-answer question** (`expectFile: null`) measures the other half: the documents hold no answer, and the question is correctly rejected when every passage stays beyond the distance threshold — what `/query` relies on not to invent answers (a reranker's minimum score that leaves nothing also counts). It never hits, and `expectContains` must be null for it (`400 INVALID_REQUEST_BODY` otherwise).
+- **Runs measure the collection as deployed.** A run never reimplements the search and never overrides the embedding: queries must use the model the active index was built with (comparing embedding models is a second index, not a second search). What a run may override is the query-time retrieval settings — `overrides` in the start request lays them over the collection's own for that run only: absent keys keep the collection's values, an explicit `null` means the default or the feature off (a run can switch the reranker off even when the collection has one). Two runs of one question set answer which settings suit the collection best.
+- **Asynchronous, one at a time.** `POST` answers the run in status `running` (also while it waits for another collection's run); poll the detail for `progress.done`/`progress.total`, then `done` with the summary and per-question results, `failed` with the error, or `interrupted` (the server stopped mid-run). Runs of one server execute one after another, since their searches share the embedding scheduler with live traffic. A collection has at most one unfinished run; it cannot be cancelled, only ended by deleting the collection or restarting the server.
+- **When a run fails.** A search that fails or times out fails the whole run, as does a re-index that replaces the collection's index while it goes, and a reranker, keyword search or MMR that could not run (a live search would answer in plain vector order; a run would report numbers for settings it never measured). A reranker model that is not loaded yet starts loading, so a later run works. A document deleted or taken out of search during a run is simply no longer found by the questions searched after it.
+- **A run is a snapshot.** It keeps its own copy of the questions it searched and of the overrides, so replacing the question set never rewrites a past or running run. It does not record the collection's own settings or the documents of that moment: compare runs made with the same ones.
+- **At most 50 runs** are kept per collection; starting one more drops the oldest finished one.
+- **Who:** the write routes (replacing the questions, starting a run, deleting one) take the capability `evaluateCollection` (operators and admins — a run's cost is a reindex's smaller sibling) and an action token; the reads are a plain `read`. Everything is per tenant; deleting the collection sheds its questions and runs. The write operations are recorded in the collection's activity log (`evaluation_questions_replace`, `evaluation_run_start`, `evaluation_run_delete`).
+
+### `GET /v1/admin/collections/:collectionId/evaluation/questions`
+
+The collection's evaluation questions, in their order: `{ "questions": [{ id, question, expectFile, expectContains }] }`.
+
+### `PUT /v1/admin/collections/:collectionId/evaluation/questions`
+
+Replaces the whole set at once (action token). Body: `{ "questions": [{ "question", "expectFile", "expectContains" }] }` — positions are the array order, at most 200 questions of at most 1000 characters, `expectFile` at most 1000, phrases at most 500; ids are generated anew and returned (the request takes none). The answer is the set as stored.
+
+### `POST /v1/admin/collections/:collectionId/evaluation/runs`
+
+Starts a run (action token). Body: `{ "overrides": { ... } }` — optional; the keys are the collection's own retrieval-setting names (`hybridSearch`, `keywordWeight`, `rerankModel`, `rerankCandidates`, `rerankMinScore`, `mmr`, `mmrLambda`, `retrievalK` 1–50, `retrievalDistanceThreshold`), validated against the same ranges, an unknown key or reranker model a `400`. `201` answers `{ "run": { ..., "status": "running", "progress": { "done": 0, "total": N } } }`. `409 EVALUATION_RUN_REFUSED` when the collection has no questions (`details.reason` `no_questions`), was never indexed (`never_indexed`) or has an unfinished run (`run_active`).
+
+### `GET /v1/admin/collections/:collectionId/evaluation/runs`
+
+The collection's runs, newest first, without their per-question results (the detail has them).
+
+### `GET /v1/admin/collections/:collectionId/evaluation/runs/:runId`
+
+One run, with its per-question results when finished. The summary of a done run: `questionCount` / `answerableCount` / `noAnswerCount`, `hitAt1` / `hitAt5` / `mrr` over the answerable questions, `hitWithinThreshold` (how often the hit lay inside the distance threshold — what a real query would pass on), `correctlyRejected` over the no-answer questions, and `meanSearchMs`. The first hit is looked for among the run's k passages: with a k under 5, `hitAt5` is the share within the first k, and `mrr` counts nothing below rank k. Because the search already leaves out what lies beyond the threshold, `hitWithinThreshold` is the share of answerable questions with any hit. Each result carries the question, the first hit's rank (null when none hit), the best distance the search saw (hit or not, also when the threshold left that passage out — for the threshold question), and its passages in short form (file, distance, hit).
+
+### `DELETE /v1/admin/collections/:collectionId/evaluation/runs/:runId`
+
+Deletes a finished run (action token, `204`). A running run cannot be deleted — `409 EVALUATION_RUN_ACTIVE`; it finishes on its own.
+
 ## Server folders
 
 A collection can read its documents from a folder of the server instead of uploads (`sourceFolder`). The machine owner decides where such folders may be: the machine setting `RAG_SOURCE_FOLDERS_DIR` ([configuration](./configuration.md); with Docker the read-only mount `./source-folders`) is the **server folders root**, and a collection can only name a folder inside it. Without that setting the feature is off (`GET /v1/admin/server-info` → `sourceFolders.configured: false`).
@@ -1835,6 +1872,9 @@ Rules:
 | `USER_NOT_FOUND` | `404` | `PATCH` / `DELETE /users/:username`: no such user |
 | `LAST_ADMIN` | `409` | The last admin can be neither demoted nor removed |
 | `PASSWORD_INVALID` | `403` | `PUT /account/password`: the current password is wrong |
+| `EVALUATION_RUN_REFUSED` | `409` | Evaluation run start: the collection has no evaluation questions (`details.reason` `no_questions`), was never indexed (`never_indexed`) or has an unfinished run (`run_active`) |
+| `EVALUATION_RUN_NOT_FOUND` | `404` | The evaluation run does not exist for this tenant's collection |
+| `EVALUATION_RUN_ACTIVE` | `409` | A running evaluation cannot be deleted; it finishes on its own |
 | `INTERNAL_ERROR` | `500` | Required backend dependency is missing or another internal failure occurred |
 
 ## Structured Validation Errors

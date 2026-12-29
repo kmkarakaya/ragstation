@@ -692,3 +692,41 @@ describe("startup maintenance", () => {
     }
   });
 });
+
+describe("evaluation runs at startup", () => {
+  it("interrupts the runs a stopped process left, before the server takes requests", async () => {
+    const serverRegistry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
+    const collection = await serverRegistry.createCollection(context, {
+      displayName: "Docs",
+      embeddingModel: "onnx-community/embeddinggemma-2-ONNX",
+      distanceMetric: "l2",
+      chunkSize: 500,
+      chunkOverlap: 100,
+      retrievalK: 5,
+      retrievalDistanceThreshold: 1,
+    });
+    await serverRegistry.createEvalRun({
+      id: "left-over", collectionId: collection.id, tenantId: context.tenantId, status: "running", overrides: null,
+      questions: [], progressDone: 0, progressTotal: 0, summary: null, results: null, error: null,
+      startedAt: new Date().toISOString(), finishedAt: null,
+    });
+    const jobRunner: IndexJobRunner = { start: () => {}, drain: async () => {}, shutdown: async () => {}, abort: async () => {} };
+    const started = await startServer({
+      registry: serverRegistry,
+      jobRunner,
+      runtimeConfig: createRuntimeConfig({ port: 0 }),
+      log: createLogger().logger,
+      // Never finishes: the runs must be interrupted without it (it runs while the server already serves).
+      startupMaintenance: () => new Promise<void>(() => {}),
+      startupSampleCollection: async () => undefined,
+      staleJobCheckIntervalMs: 0,
+    });
+    try {
+      assert.equal((await serverRegistry.getEvalRun(context, collection.id, "left-over"))?.status, "interrupted");
+    } finally {
+      started.stopBackgroundChecks();
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      serverRegistry.close?.();
+    }
+  });
+});

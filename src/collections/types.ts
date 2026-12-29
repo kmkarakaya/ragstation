@@ -831,6 +831,31 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   hideDocument(input: { tenantId: string; collectionId: string; fileName: string; hiddenBy: string }): Promise<void>;
   /** Puts a document back into search (also how a delete forgets the switch). */
   unhideDocument(input: { tenantId: string; collectionId: string; fileName: string }): Promise<void>;
+
+  /** The collection's evaluation questions, in their position order. */
+  listEvalQuestions(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<import("../evaluation/types.js").EvalQuestion[]>;
+  /** Replaces the collection's evaluation questions as one set (positions are the array order). */
+  replaceEvalQuestions(input: { tenantId: string; collectionId: string; questions: import("../evaluation/types.js").EvalQuestion[] }): Promise<void>;
+  /** Creates an evaluation run in status running, with the snapshot of the questions it will search. */
+  createEvalRun(run: import("../evaluation/types.js").EvalRun & { tenantId: string }): Promise<void>;
+  /** Progress of a running evaluation: how many of its questions are searched. */
+  updateEvalRunProgress(input: { id: string; progressDone: number }): Promise<void>;
+  /** Finishes a run with its summary and per-question results, or fails/interrupts it with the reason. */
+  finishEvalRun(input: {
+    id: string;
+    status: "done" | "failed" | "interrupted";
+    summary?: import("../evaluation/types.js").EvalSummary;
+    results?: import("../evaluation/types.js").EvalQuestionResult[];
+    error?: string;
+  }): Promise<void>;
+  /** One evaluation run of the tenant's collection, null when unknown. */
+  getEvalRun(context: Pick<RequestContext, "tenantId">, collectionId: string, runId: string): Promise<import("../evaluation/types.js").EvalRun | null>;
+  /** The collection's evaluation runs, newest first, without their questions (empty) and results (null). */
+  listEvalRuns(context: Pick<RequestContext, "tenantId">, collectionId: string): Promise<import("../evaluation/types.js").EvalRun[]>;
+  /** Deletes one evaluation run. */
+  deleteEvalRun(input: { tenantId: string; collectionId: string; runId: string }): Promise<void>;
+  /** Marks every run left running interrupted (startup: the process that ran them is gone). */
+  interruptRunningEvalRuns(): Promise<number>;
   /** File list of the collection's newest succeeded job (other than `excludeJobId`) that recorded one, null if none. */
   getLastSucceededJobSourceFiles(collectionId: string, excludeJobId?: string): SourceFileStamp[] | null;
   /** source_fingerprint of the collection's most recent finished job (any finished status) that recorded one (a job cancelled before it ran did not), null if none. */

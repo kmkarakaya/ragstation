@@ -111,6 +111,9 @@ describe("a registry created by the last release", () => {
     // Nor did it know per document whether it needs OCR, or which documents are taken out of search.
     old.exec("DROP TABLE IF EXISTS collection_documents");
     old.exec("DROP TABLE IF EXISTS collection_hidden_documents");
+    // Nor evaluation questions and runs (the run table's unique index goes with it).
+    old.exec("DROP TABLE IF EXISTS collection_eval_questions");
+    old.exec("DROP TABLE IF EXISTS collection_eval_runs");
     addRemovedCollectionColumns(old);
     old.close();
     assert.equal(tableExists(dbPath, "collection_documents"), false);
@@ -143,6 +146,16 @@ describe("a registry created by the last release", () => {
       assert.deepEqual(await registry.listHiddenDocuments(context, serverCollection.id), ["old-policy.pdf"]);
       await registry.unhideDocument({ tenantId: context.tenantId, collectionId: serverCollection.id, fileName: "old-policy.pdf" });
       assert.deepEqual(await registry.listHiddenDocuments(context, serverCollection.id), []);
+
+      // Evaluation questions and runs, new in this version, work on the old registry at once.
+      await registry.replaceEvalQuestions({ tenantId: context.tenantId, collectionId: serverCollection.id, questions: [{ id: "q1", question: "Q?", expectFile: null, expectContains: null }] });
+      assert.equal((await registry.listEvalQuestions(context, serverCollection.id)).length, 1);
+      await registry.createEvalRun({
+        id: "r1", collectionId: serverCollection.id, tenantId: context.tenantId, status: "running", overrides: null,
+        questions: [], progressDone: 0, progressTotal: 0, summary: null, results: null, error: null,
+        startedAt: new Date().toISOString(), finishedAt: null,
+      });
+      assert.equal(await registry.interruptRunningEvalRuns(), 1);
 
       const migrated = await registry.getVisibleCollection(context, serverCollection.id);
       // No service is made up for it: it reports that its embedding service is missing until one is chosen.

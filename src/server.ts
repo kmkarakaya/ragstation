@@ -200,6 +200,16 @@ export function formatChatStatus(): string {
   return ["Models:", embeddingLine, chatLine].join("\n");
 }
 
+/** Marks every evaluation run still running interrupted. Never throws. */
+export async function interruptEvalRuns(registry: CollectionRegistry, log: StartupLogger): Promise<void> {
+  try {
+    const count = await registry.interruptRunningEvalRuns();
+    if (count > 0) log.log(`Marked ${count} interrupted evaluation run(s).`);
+  } catch (error) {
+    log.error("Failed to mark interrupted evaluation runs:", error);
+  }
+}
+
 export async function startServer(input: {
   runtimeConfig?: ResolvedConfig;
   registry?: CollectionRegistry;
@@ -259,6 +269,10 @@ export async function startServer(input: {
     })
     : undefined;
   await localModels?.resumeInterrupted();
+
+  // An evaluation run left running belongs to the process that is gone. Before the server listens, so a run
+  // started by a request of this process is never taken for one.
+  await interruptEvalRuns(registry, log);
 
   const adminAuth = createAdminAuthService({ users: isAdminUserStore(registry) ? registry : NO_ADMIN_USERS });
   const app = createApp({ registry, jobRunner, runtimeConfig, logEvent: rawLogEvent, adminAuth, localModels, keywordIndex, vectorStoreAdapter });
@@ -350,6 +364,8 @@ async function main(): Promise<void> {
       // 1. Stop the index jobs first: running ones are marked interrupted at once, so none stays "running"
       //    even if the process is killed before shutdown completes.
       const jobsStopped = jobRunner.shutdown();
+      // Evaluation runs too, before the models they search with are closed: they stop at their next question.
+      await interruptEvalRuns(registry, console);
 
       // 2. Close HTTP server
       await new Promise<void>((resolve, reject) => {
