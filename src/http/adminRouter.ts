@@ -1298,6 +1298,8 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         parsed.data.embeddingServiceId,
         "create",
       )) ?? undefined;
+      // The prompt is stored the way the create route stores it, so the impact names the change a create would make.
+      input.systemPrompt = (await storedCollectionSystemPrompt(context, parsed.data.systemPrompt)) ?? undefined;
       const validation = await validateCollectionDraft(
         buildCreateValidationDraft(input),
         runtimeConfig,
@@ -1325,7 +1327,11 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
 
       const validation = await validateCollectionDraft(
-        buildUpdateValidationDraft(collection, await withUpdateEmbeddingService(context, collection, parsed.data)),
+        buildUpdateValidationDraft(collection, await withUpdateEmbeddingService(context, collection, {
+          ...parsed.data,
+          // Stored the way the PATCH route stores it, so the impact names the change a PATCH would make.
+          systemPrompt: await storedCollectionSystemPrompt(context, parsed.data.systemPrompt),
+        })),
         runtimeConfig,
         deps.registry!,
         context,

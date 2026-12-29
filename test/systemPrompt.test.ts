@@ -251,6 +251,55 @@ describe("system prompt API", () => {
     assert.equal(cleared.body.collection.systemPromptSource, "builtin");
   });
 
+  it("the validation impact names a changed prompt as immediate, on create and on update, never as a re-index", async () => {
+    const { registry, operator } = await start();
+    const validate = async (path: string, body: unknown) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { cookie: operator, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      return { status: response.status, body: text ? JSON.parse(text) : null };
+    };
+
+    const onCreate = await validate("/v1/admin/collections/validate", {
+      displayName: "Docs", embeddingModel: "m", systemPrompt: "You are a pirate.",
+    });
+    assert.equal(onCreate.status, 200);
+    assert.ok(onCreate.body.impact.immediateFields.includes("systemPrompt"), "a new collection's prompt needs no re-index of its own");
+    assert.equal(onCreate.body.impact.reindexFields.includes("systemPrompt"), false);
+
+    const id = await collectionWithIndex(registry);
+
+    const alone = await validate(`/v1/admin/collections/${id}/validate`, { systemPrompt: "Be a poet." });
+    assert.deepEqual(alone.body.impact, {
+      reindexRequired: false,
+      immediateFields: ["systemPrompt"],
+      reindexFields: [],
+      note: "These settings are saved and take effect immediately without re-index.",
+    });
+
+    const withIndexedField = await validate(`/v1/admin/collections/${id}/validate`, { systemPrompt: "Be a poet.", chunkSize: 600 });
+    assert.equal(withIndexedField.body.impact.reindexRequired, true);
+    assert.deepEqual(withIndexedField.body.impact.immediateFields, ["systemPrompt"]);
+    assert.deepEqual(withIndexedField.body.impact.reindexFields, ["chunkSize"]);
+
+    assert.equal((await write(operator, "PATCH", `/v1/admin/collections/${id}`, { systemPrompt: "You are a pirate." })).status, 200);
+    const again = await validate(`/v1/admin/collections/${id}/validate`, { systemPrompt: "You are a pirate." });
+    assert.deepEqual(again.body.impact, {
+      reindexRequired: false,
+      immediateFields: [],
+      reindexFields: [],
+      note: "No indexed settings changed.",
+    }, "sending the stored prompt back changes nothing");
+
+    // A prompt equal to the default it follows is stored as none, so sending that text back is no change either.
+    assert.equal((await write(operator, "PATCH", `/v1/admin/collections/${id}`, { systemPrompt: null })).status, 200);
+    const followsDefault = await validate(`/v1/admin/collections/${id}/validate`, { systemPrompt: `${BUILTIN_SYSTEM_PROMPT}\n` });
+    assert.deepEqual(followsDefault.body.impact.immediateFields, []);
+  });
+
   it("audit rows say a system prompt changed, never what it says", async () => {
     const { operator, admin } = await start();
     const COLLECTION_TEXT = "Collection prompt: speak like a pirate, secret-phrase-one.";

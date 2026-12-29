@@ -101,6 +101,7 @@ const RERANK_FIELDS = ["rerankModel", "rerankCandidates", "rerankMinScore"];
 const IMMEDIATE_FIELDS = new Set([
   "displayName",
   "description",
+  "systemPrompt",
   "retrievalK",
   "retrievalDistanceThreshold",
   "rerankModel",
@@ -136,6 +137,7 @@ const EMBEDDING_FIELDS = new Set([
 const VALIDATION_FIELD_ORDER = [
   "displayName",
   "description",
+  "systemPrompt",
   "distanceMetric",
   "chunkSize",
   "chunkOverlap",
@@ -164,7 +166,7 @@ function buildImpact(draft: CollectionValidationDraft): CollectionValidationImpa
   const reindexFields = changedFields.filter((field) => REINDEX_FIELDS.has(field));
 
   if (draft.mode === "create") {
-    const createImmediate = ["displayName", "description", ...RERANK_FIELDS, "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda"];
+    const createImmediate = ["displayName", "description", "systemPrompt", ...RERANK_FIELDS, "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda"];
     const createImmediateFields = changedFields.filter((field) => createImmediate.includes(field));
     const createReindexFields = changedFields.filter((field) => !createImmediate.includes(field));
     return {
@@ -259,6 +261,8 @@ export function buildCreateValidationDraft(
 ): CollectionValidationDraft {
   const changedFields = VALIDATION_FIELD_ORDER.filter((field) => {
     if (field === "description") return input.description !== undefined;
+    // A prompt equal to the default it would follow is stored as none, so an unchanged one is not a change.
+    if (field === "systemPrompt") return input.systemPrompt != null;
     if (RERANK_FIELDS.includes(field)) return input[field as keyof CreateCollectionInput] != null;
     if (field === "hybridSearch") return input.hybridSearch === true;
     if (field === "keywordWeight") return input.keywordWeight != null;
@@ -309,6 +313,9 @@ function buildChangedFields(collection: RagCollection, patch: UpdateCollectionPa
 
   pushIfChanged("displayName", collection.displayName);
   if (patch.description !== undefined && patch.description !== collection.description) changed.push("description");
+  if (patch.systemPrompt !== undefined && (patch.systemPrompt ?? null) !== (collection.systemPrompt ?? null)) {
+    changed.push("systemPrompt");
+  }
   pushIfChanged("distanceMetric", collection.distanceMetric);
   pushIfChanged("sourceFolder", collection.sourceFolder ?? undefined);
   pushIfChanged("chunkSize", collection.chunkSize);
