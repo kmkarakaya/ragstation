@@ -297,6 +297,7 @@ Readiness semantics:
 HTTP status semantics:
 
 - The default `/ready` call always returns `200` and reports the real state in the `ready`, `retrieveReady`, `queryReady`, `indexReady` fields of the JSON.
+- When the public API is set to need an access key (the `requireAccessKey` setting, on by default; admin panel → Settings → Apps & websites), a call without an admin session gets a body of only `status`, `ready` and a `message` pointing at the panel ([src/app.ts](../src/app.ts), the `/ready` handler): the tenant part of the report (the chat model, the service ids, the addresses) is not answered to an anonymous caller. It is still `200`, and `strict=true` still turns a not-ready state into `503`.
 - When `strict=true` is given and the system is not ready, it returns `503`.
 
 Note: The old architecture checked a default collection. After multi-collection, this general `/ready` route measures *independently of any collection* only the system dependencies (the vector store, the registry, the chat LLM). For the health of a specific collection, `GET /v1/rag/collections/:collectionId/ready` is used.
