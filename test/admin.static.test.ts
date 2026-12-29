@@ -803,12 +803,14 @@ describe("admin panel static contract", () => {
     assert.ok(html.includes("@layer admin"), "the panel's inline <style> joins the same layer");
 
     // Everything the utilities may override is in the layer. Only the overrides that have to win over
-    // a utility on the same element stay outside it, and those are id or body overrides: an id
-    // already outranked every utility on v3, so leaving it unlayered changes nothing.
+    // a utility on the same element stay outside it: the id and body overrides (an id already
+    // outranked every utility on v3, so leaving it unlayered changes nothing), and the dark screen's
+    // `[data-theme="dark"]` rules, which exist precisely to restyle a utility (keyed on its class
+    // name) and would lose to it in the `admin` layer whatever their specificity.
     const rules = rulesOutsideLayer(css);
     assert.ok(rules.length > 0, "there are overrides outside the layer");
     for (const selector of rules) {
-      assert.match(selector, /#[\w-]+|\bbody\b/, `"${selector}" must be in @layer admin: a utility it competes with has to win, as on v3`);
+      assert.match(selector, /\[data-theme="dark"\]|#[\w-]+|\bbody\b/, `"${selector}" must be in @layer admin: a utility it competes with has to win, as on v3`);
     }
     // The case that broke: `.auth-shell` sets display, and admin/js/auth.js hides the sign-in screen
     // by adding `hidden`. Outside the layer that display beat `.hidden` and the screen stayed up.
@@ -1013,5 +1015,42 @@ describe("admin panel static contract", () => {
     // The old read-only card with env variable names is gone; the load hints and the key form read the settings.
     assert.ok(!js.includes("serverInfo?.limits") && !js.includes("publicApi"));
     assert.ok(js.includes("loadHints(runtime, settingValues()"));
+  });
+
+  it("gives every colour utility the panel uses a dark-screen rule or an always-dark exemption", async () => {
+    const [html, js, css] = await Promise.all([
+      readAdminFile("index.html"),
+      readAdminScripts(),
+      readAdminFile("admin.css"),
+    ]);
+
+    // Every colour utility token the panel writes, with its variant prefix and its /opacity modifier.
+    const COLOR_UTILITY = /\b(?:[a-z-]+:)*(?:bg|text|border|ring|divide|stroke|fill|placeholder|decoration|shadow|accent|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black|transparent)(?:-\d{2,3})?(?:\/\d{1,3})?\b/g;
+    const used = new Set([...(html + "\n" + js).matchAll(COLOR_UTILITY)].map((match) => match[0]));
+
+    // The selectors of the dark block in admin.css (outside every layer, keyed on the attribute),
+    // with the CSS escapes undone, so `.hover\:bg-slate-50:hover` reads as the utility it names.
+    const darkSelectors = [...css.matchAll(/\[data-theme="dark"\][^\{\}]*/g)].map((match) => match[0].replace(/\\(.)/g, "$1"));
+    const covered = new Set(darkSelectors.flatMap((selector) => [...selector.matchAll(COLOR_UTILITY)].map((match) => match[0])));
+
+    // Areas that are dark in both screens and no rule may touch: the side bar, the dark buttons,
+    // the coloured buttons, the toasts, the code blocks, the overlays, the progress fills.
+    const ALWAYS_DARK = new Set([
+      "bg-slate-900", "bg-slate-900/40", "bg-slate-900/50", "bg-slate-800", "hover:bg-slate-800",
+      "text-slate-300", "text-slate-100", "border-slate-800", "hover:text-white",
+      "text-white", "text-white/80", "bg-white/20", "hover:bg-white/30",
+      "bg-indigo-600", "hover:bg-indigo-700", "hover:bg-indigo-500", "bg-rose-600", "hover:bg-rose-700",
+      "bg-emerald-600", "bg-emerald-500", "bg-rose-500", "bg-sky-500", "bg-sky-500/80",
+      "bg-slate-300", "bg-slate-400", "bg-amber-500", "bg-amber-400", "text-amber-950", "hover:bg-amber-300",
+      // text-slate-400 stays as it is: 7:1 on the dark surface and on the side bar alike.
+      "text-slate-400",
+      // Focus rings and outlines: indigo-500/600 stay visible on a dark surface, as on white.
+      "focus:border-indigo-500", "focus:ring-indigo-500", "focus-within:ring-indigo-500",
+      "focus-visible:outline-indigo-500", "focus-visible:outline-indigo-600",
+      "border-indigo-500", "border-indigo-600", "border-transparent",
+    ]);
+
+    const missing = [...used].filter((token) => !covered.has(token) && !ALWAYS_DARK.has(token)).sort();
+    assert.deepEqual(missing, [], "every colour utility has a dark rule or an exemption (admin.css, dark block)");
   });
 });
