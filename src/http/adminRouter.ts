@@ -1425,13 +1425,13 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       // Documents taken out of search are listed like every other file, marked — the switch hides them from
       // searchers, never from the admins who manage the collection.
       const hiddenNames = new Set(await deps.registry!.listHiddenDocuments(context, collectionId));
-      const filesWithSearchable = files.map((file) => ({ ...file, searchable: !hiddenNames.has(file.name) }));
+      const filesWithIncludeInSearch = files.map((file) => ({ ...file, includeInSearch: !hiddenNames.has(file.name) }));
       res.json({
         collectionId,
         // A server-folder collection is read-only here: its files are changed in the folder itself.
         sourceFolder: source.kind === "folder" ? source.sourceFolder : null,
         writable: source.writable,
-        files: filesWithSearchable,
+        files: filesWithIncludeInSearch,
         fileCount: files.length,
         totalBytes: files.reduce((sum, file) => sum + file.sizeBytes, 0),
         indexState: collection.indexState,
@@ -1654,14 +1654,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   });
 
   /**
-   * Takes one document out of search (`{"searchable": false}`) or puts it back (`true`) — without touching the
+   * Takes one document out of search (`{"includeInSearch": false}`) or puts it back (`true`) — without touching the
    * file itself. Hiding removes the file's chunks from the active index right away, the same way a delete does;
    * index jobs skip the file while it is hidden, so no re-index brings it back. Showing it again starts an
    * incremental re-index that reads it back in. The switch lives in the registry only, so it works for server
    * folder collections too — the folder is never written to.
    */
   const patchFileBodySchema = z.strictObject({
-    searchable: z.boolean(),
+    includeInSearch: z.boolean(),
   });
 
   router.patch("/collections/:collectionId/files/:fileName", requireRegistry, async (req, res, next) => {
@@ -1687,19 +1687,19 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       }
 
       const hidden = (await deps.registry!.listHiddenDocuments(context, collectionId)).includes(fileName);
-      const wantSearchable = parsedBody.data.searchable;
+      const wantIncludedInSearch = parsedBody.data.includeInSearch;
       res.locals.collectionId = collectionId;
 
       // Setting the state the document already has changes nothing — and starts no re-index.
-      if (wantSearchable !== hidden) {
-        res.json({ fileName, searchable: wantSearchable });
+      if (wantIncludedInSearch !== hidden) {
+        res.json({ fileName, includeInSearch: wantIncludedInSearch });
         return;
       }
 
       const source = await resolveCollectionSource(runtimeConfig, collection);
       const document = await findOpenableDocument(source.folder, fileName);
 
-      if (!wantSearchable) {
+      if (!wantIncludedInSearch) {
         // Hiding. The file must be there to hide; a hidden row of a file that is gone is cleaned up by unhiding
         // or by the collection's deletion, never left behind here (see the re-check after the write below).
         if (!document) {
@@ -1752,7 +1752,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
           await deps.registry!.unhideDocument({ tenantId: context.tenantId, collectionId, fileName });
           throw new HttpError(404, "DOCUMENT_NOT_FOUND", `Document ${fileName} was not found in this collection.`);
         }
-        res.json({ fileName, searchable: false });
+        res.json({ fileName, includeInSearch: false });
         return;
       }
 
@@ -1801,7 +1801,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         res.locals.physicalCollection = job.targetPhysicalCollection;
         reindexJob = { id: job.id, status: job.status };
       }
-      res.json({ fileName, searchable: true, reindexJob });
+      res.json({ fileName, includeInSearch: true, reindexJob });
     } catch (error) {
       next(error);
     }

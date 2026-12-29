@@ -306,7 +306,7 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
     if (fileMatch) {
       return {
         collectionId: decodeURIComponent(fileMatch[1] ?? ""),
-        operation: "document_searchable_update",
+        operation: "document_search_update",
       };
     }
   }

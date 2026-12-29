@@ -44,7 +44,7 @@ const JOB_PHASE_COUNT = 6;
 export const NO_DOCUMENTS_MESSAGE = `This collection has no indexable documents. Upload documents (${SUPPORTED_EXTENSIONS.join(", ")}), then re-index.`;
 export const NO_FOLDER_DOCUMENTS_MESSAGE = `The server folder of this collection has no indexable documents (${SUPPORTED_EXTENSIONS.join(", ")}).`;
 /**
- * Every document of the collection is taken out of search (the documents API's `searchable: false`), so a re-index
+ * Every document of the collection is taken out of search (the documents API's `includeInSearch: false`), so a re-index
  * has nothing to read. Said apart from "no documents": the files are there, they are simply all hidden.
  */
 export const ALL_DOCUMENTS_HIDDEN_MESSAGE = `Every document of this collection is taken out of search, so there is nothing to index. Make a document searchable again, then re-index.`;

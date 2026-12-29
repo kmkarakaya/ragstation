@@ -396,6 +396,19 @@ describe("taking a document out of search (the searchable switch)", () => {
     }
   });
 
+  it("refuses the old field name: the switch is includeInSearch, and searchable is not an alias", async () => {
+    await start();
+    const id = await createCollection();
+    assert.equal((await upload(id, [{ name: "a.md", content: "# A" }])).status, 201);
+    const response = await fetch(`${baseUrl}/v1/admin/collections/${id}/files/a.md`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ searchable: false }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as any).code, "INVALID_REQUEST_BODY");
+  });
+
   it("a delete forgets the switch: the same name uploaded again is visible", async () => {
     await start({}, undefined, {
       documentIndex: { deleteSourceChunks: async () => ({ chunkCount: 1, documentCount: 1 }) },
