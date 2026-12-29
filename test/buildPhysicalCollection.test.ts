@@ -7,7 +7,7 @@ import path from "node:path";
 import { inProcessParser } from "../src/ingestion/parsingWorkerHost.js";
 import { NO_FOLDER_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { makeTestRuntimeConfig } from "./helpers/collections.js";
-import { ALL_DOCUMENTS_HIDDEN_MESSAGE, buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
+import { ALL_DOCUMENTS_HIDDEN_MESSAGE, allDocumentsHiddenWithUnsupportedMessage, buildPhysicalCollection, NO_DOCUMENTS_MESSAGE } from "../src/indexing/buildPhysicalCollection.js";
 import { summarizeJobProgress } from "../src/indexing/jobProgress.js";
 import { config } from "../src/config.js";
 import { collectionFolder } from "../src/documents/collectionFiles.js";
@@ -605,7 +605,8 @@ describe("buildPhysicalCollection", () => {
       (error: Error) => error.message === ALL_DOCUMENTS_HIDDEN_MESSAGE,
     );
 
-    // Files that are unsupported rather than hidden keep the old message.
+    // Every document the indexer can read is hidden, and the folder holds files it does not read: the message
+    // says both — "every document is taken out of search" alone would not be true.
     await assert.rejects(
       () => buildPhysicalCollection({
         collection: { ...collection, id: "col-all-hidden" },
@@ -627,7 +628,33 @@ describe("buildPhysicalCollection", () => {
           } as any),
         },
       }),
-      (error: Error) => error.message === NO_DOCUMENTS_MESSAGE,
+      (error: Error) => error.message === allDocumentsHiddenWithUnsupportedMessage(1),
+    );
+    await assert.rejects(
+      () => buildPhysicalCollection({
+        collection: { ...collection, id: "col-all-hidden" },
+        targetPhysicalCollection: "rag_t1_col-all-hidden_v3",
+        targetVersion: "v3",
+        runtimeConfig: config,
+        hiddenSourceFiles: new Set(["a.md", "nested/b.md"]),
+        deps: {
+          createCollection: async () => {},
+          deleteCollection: async () => {},
+          analyzeIndexingSource: async () => ({
+            documents: [],
+            loadedDocumentCount: 0,
+            sourceFiles: [],
+            fileCount: 4,
+            skippedFileCount: 2,
+            unsupportedFiles: [
+              { path: "c.exe", extension: ".exe", reason: "Unsupported file extension." },
+              { path: "d.bin", extension: ".bin", reason: "Unsupported file extension." },
+            ],
+            fileWarnings: [],
+          } as any),
+        },
+      }),
+      (error: Error) => error.message === allDocumentsHiddenWithUnsupportedMessage(2),
     );
 
     // Another missing path (a file removed during the scan, a missing loader file) stays the real error.
