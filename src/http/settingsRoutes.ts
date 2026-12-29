@@ -1,4 +1,5 @@
 import type { Response, Router } from "express";
+import { z } from "zod";
 import type { ResolvedConfig } from "../config.js";
 import type { IndexJobRunner } from "../indexing/jobRunner.js";
 import {
@@ -12,6 +13,13 @@ import {
 import type { AdminSessionRecord } from "./adminAuth.js";
 import { auditChange } from "../observability/auditChanges.js";
 import { HttpError } from "./errors.js";
+
+/**
+ * The shape of the PUT body: `{ values: {...} }` and nothing else. The values themselves are checked by
+ * `validateSettingsChange`, which answers with `{ key, message }` issues naming the settings as the panel labels
+ * them; this schema only refuses a top-level field that is not `values`.
+ */
+const settingsUpdateBodySchema = z.strictObject({ values: z.unknown() });
 
 /**
  * GET/PUT /v1/admin/settings: the server's settings (admin panel: Settings). Everyone signed in reads them, admins
@@ -56,6 +64,10 @@ export function registerSettingsRoutes(router: Router, deps: {
     const body = requestBody as { values?: unknown } | undefined;
     if (!body || typeof body.values !== "object" || body.values === null || Array.isArray(body.values)) {
       throw new HttpError(400, "INVALID_REQUEST_BODY", "Send { values: { <setting>: <value or null> } }.");
+    }
+    const parsedBody = settingsUpdateBodySchema.safeParse(requestBody);
+    if (!parsedBody.success) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid settings payload", { issues: parsedBody.error.issues });
     }
     const current = effectiveSettings(await store.listServerSettings());
     let changes;

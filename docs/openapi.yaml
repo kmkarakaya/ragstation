@@ -919,10 +919,11 @@ paths:
       operationId: updateAdminSettings
       summary: Change settings (manageSettings; action token); applies at once, no restart
       description: >-
-        Send only what changed. null sets a setting back to its default (an optional setting: empty). The
-        values are validated as a whole (every key known, every value in range, chunkOverlap smaller than
-        chunkSize); either every change is saved or none. The audit log records settings_update with
-        details.changedSettings and details.changes (from and to; secrets are never written).
+        Send only what changed. `values` is the only accepted top-level field. null sets a setting back to its
+        default (an optional setting: empty). The values are validated as a whole (every key known, every value
+        in range, chunkOverlap smaller than chunkSize); either every change is saved or none. The audit log
+        records settings_update with details.changedSettings and details.changes (from and to; secrets are never
+        written).
       security:
         - AdminSessionCookie: []
       parameters:
@@ -941,7 +942,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/SettingsUpdateResponse"
         "400":
-          description: INVALID_REQUEST_BODY with details.issues [{ key, message }]
+          description: >-
+            INVALID_REQUEST_BODY with details.issues [{ key, message }]; a top-level field other than values is
+            listed there like every other request body. Nothing is saved either way.
           content:
             application/json:
               schema:

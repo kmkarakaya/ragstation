@@ -109,10 +109,11 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     });
     return (response.headers.get("set-cookie") ?? "").split(";")[0];
   };
-  const put = async (cookie: string, values: Record<string, unknown>) => {
+  const putBody = async (cookie: string, body: unknown) => {
     const token = (await call("POST", "/v1/admin/auth/action-token", { method: "PUT", path: "/v1/admin/settings" }, { cookie })).body.actionToken;
-    return call("PUT", "/v1/admin/settings", { values }, { cookie, "x-admin-action-token": token ?? "" });
+    return call("PUT", "/v1/admin/settings", body, { cookie, "x-admin-action-token": token ?? "" });
   };
+  const put = (cookie: string, values: Record<string, unknown>) => putBody(cookie, { values });
   const setting = (body: any, key: string) => body.groups.flatMap((group: any) => group.settings).find((entry: any) => entry.key === key);
 
   it("lets everyone read, only admins change; a change applies at once without a restart", async () => {
@@ -167,6 +168,21 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     assert.ok(audit, "the change is in the audit log");
     assert.deepEqual(audit!.details?.changedSettings, ["rateLimitPerMinute", "maxConcurrentIndexJobs", "maxUploadFileSizeMb", "publicBaseUrl", "temperature"]);
     assert.equal(getHttpOperationTarget({ method: "PUT", path: "/v1/admin/settings" } as Request)?.operation, "settings_update");
+  });
+
+  it("refuses a body with a field other than values and saves nothing", async () => {
+    await start();
+    const admin = await login("admin");
+
+    const refused = await putBody(admin, { values: { rateLimitPerMinute: 5 }, dryRun: true });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.code, "INVALID_REQUEST_BODY");
+    assert.ok(Array.isArray(refused.body.details.issues), "the issue list names the field");
+    assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 60, "a refused change changes nothing");
+    assert.deepEqual(await registry!.listServerSettings(), [], "nothing was saved");
+
+    assert.equal((await put(admin, { rateLimitPerMinute: 5 })).status, 200, "the same change goes with only values");
+    assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 5);
   });
 
   it("audit rows carry the old and new effective value of every changed setting; null records the default", async () => {

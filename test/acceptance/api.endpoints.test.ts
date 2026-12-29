@@ -3118,6 +3118,56 @@ describe("v1 admin and rag api endpoints", () => {
     assert.equal(queuedCheck.status, 200);
   });
 
+  it("POST /v1/admin/jobs/bulk-delete refuses a body with a field other than jobIds and deletes nothing", async () => {
+    const ctx = { tenantId: "default", userId: "local-dev", requestId: "job-bulk-delete-unknown-field" };
+    const collection = await registry.createCollection(ctx, {
+      displayName: "Job Bulk Delete Unknown Field",
+      embeddingModel: "embed",
+      distanceMetric: "l2",
+      chunkSize: 500,
+      chunkOverlap: 50,
+      retrievalK: 5,
+      retrievalDistanceThreshold: 1,
+    });
+    const job = await registry.beginIndexJob(ctx, collection.id);
+    await registry.markIndexJobRunning(job.id);
+    const running = await registry.getJob(job.id);
+    assert.ok(running);
+    await registry.createPhysicalCollectionRecord({
+      name: running.targetPhysicalCollection,
+      tenantId: ctx.tenantId,
+      collectionId: collection.id,
+      version: running.targetVersion,
+      storeConfiguration: running.targetStoreConfiguration,
+    });
+    await registry.completeIndexJob(job.id, {
+      activePhysicalCollection: running.targetPhysicalCollection,
+      activeVersion: running.targetVersion,
+      documentCount: 2,
+      chunkCount: 4,
+      retentionMs: 0,
+    });
+
+    const refused = await request("/v1/admin/jobs/bulk-delete", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant-id": "default" },
+      body: JSON.stringify({ jobIds: [job.id], dryRun: true }),
+    });
+    const refusedBody = await refused.json() as any;
+    assert.equal(refused.status, 400);
+    assert.equal(refusedBody.code, "INVALID_REQUEST_BODY");
+    assert.ok(Array.isArray(refusedBody.details.issues), "the issue list names the field");
+    assert.equal((await request(`/v1/admin/jobs/${job.id}`, { headers: { "x-tenant-id": "default" } })).status, 200, "nothing was deleted");
+
+    const deleted = await request("/v1/admin/jobs/bulk-delete", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant-id": "default" },
+      body: JSON.stringify({ jobIds: [job.id] }),
+    });
+    assert.equal(deleted.status, 204, "the same jobs go with a body that holds only jobIds");
+    assert.equal((await request(`/v1/admin/jobs/${job.id}`, { headers: { "x-tenant-id": "default" } })).status, 404);
+  });
+
   it("maps RAG MODEL_BACKPRESSURE errors to HTTP 503", async () => {
     const ctx = { tenantId: "default", userId: "local-dev", requestId: "backpressure" };
     const activePhysicalCollection = "api-test-backpressure";

@@ -112,6 +112,11 @@ import { isActiveJob, summarizeJobProgress, type IndexJobProgressSummary } from 
 
 type UploadRequest = Request & { uploadFolder?: string; rejectedUploads?: RejectedUpload[] };
 
+/** `POST /jobs/bulk-delete`: `{ jobIds: [...] }` and nothing else; a blank id or an empty list is refused too. */
+const jobDeleteBodySchema = z.strictObject({
+  jobIds: z.array(z.string().trim().min(1)).min(1),
+});
+
 /**
  * The route that opens one document (`GET /collections/:collectionId/file-content?name=...`, router-relative),
  * matched to give its security headers before the sign-in check. The route itself is registered with the same
@@ -441,33 +446,12 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   }
 
   function parseJobDeleteBody(body: unknown): string[] {
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.");
+    const parsed = jobDeleteBodySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.", { issues: parsed.error.issues });
     }
 
-    const rawJobIds = (body as { jobIds?: unknown }).jobIds;
-    if (!Array.isArray(rawJobIds)) {
-      throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.");
-    }
-
-    const jobIds = rawJobIds.map((value) => {
-      if (typeof value !== "string") {
-        throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.");
-      }
-
-      const trimmed = value.trim();
-      if (!trimmed) {
-        throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.");
-      }
-      return trimmed;
-    });
-
-    const uniqueJobIds = [...new Set(jobIds)];
-    if (uniqueJobIds.length === 0) {
-      throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid job delete payload.");
-    }
-
-    return uniqueJobIds;
+    return [...new Set(parsed.data.jobIds)];
   }
 
   // Failed and refused sign-ins of one name from one address: at most one audit row a minute (a guessing loop).

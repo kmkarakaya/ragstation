@@ -408,7 +408,9 @@ Capability: `manageSettings` (admins), action token. Send only what changed: `{ 
 
 Response `200`: the same body as `GET`, plus `changed: ["rateLimitPerMinute", "maxTokens"]`. A saved value applies at once; waiting index jobs start when *Index jobs at once* was raised. The audit log records `settings_update` with `details.changedSettings` (the keys) and `details.changes` (from and to).
 
-Errors: `400 INVALID_REQUEST_BODY` with `details.issues: [{ key, message }]` (the message names the settings as the panel labels them); `403 FORBIDDEN` for other roles.
+`values` is the only accepted top-level field: anything else is refused with the same code before any setting is read, and nothing is saved.
+
+Errors: `400 INVALID_REQUEST_BODY` with `details.issues: [{ key, message }]` (the message names the settings as the panel labels them; an unknown top-level field is listed there like every other zod-validated route lists its fields); `403 FORBIDDEN` for other roles.
 
 ### Create request
 
@@ -1769,7 +1771,7 @@ Request body:
 
 Rules:
 
-- `jobIds` must not be empty (`400 INVALID_REQUEST_BODY`).
+- `jobIds` is the only accepted top-level field; it must be a non-empty list of non-blank ids (trimmed). Any other body, and every violation of this one, fails with `400 INVALID_REQUEST_BODY` (`details.issues` names the field) and deletes nothing.
 - Every provided job must exist for the current tenant; one unknown id fails the whole request with `404 ROUTE_NOT_FOUND`.
 - Every provided job must already be terminal.
 - If any job is queued or running, the whole request fails with `400 INVALID_JOB_STATUS`.
