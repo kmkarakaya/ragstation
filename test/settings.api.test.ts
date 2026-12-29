@@ -178,7 +178,23 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     assert.equal(refused.status, 400);
     assert.equal(refused.body.code, "INVALID_REQUEST_BODY");
     assert.ok(Array.isArray(refused.body.details.issues), "the issue list names the field");
+    // A key this route does not know is an `unrecognized_keys` issue: it names the key, not a path.
+    assert.ok(
+      refused.body.details.issues.some((issue: any) => JSON.stringify(issue).includes("dryRun")),
+      "the issue names the field that is not allowed",
+    );
     assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 60, "a refused change changes nothing");
+    assert.deepEqual(await registry!.listServerSettings(), [], "nothing was saved");
+
+    // A body with nothing but the unknown field, and a body with no values at all, are refused the same way.
+    const onlyUnknown = await putBody(admin, { dryRun: true });
+    assert.equal(onlyUnknown.status, 400);
+    assert.equal(onlyUnknown.body.code, "INVALID_REQUEST_BODY");
+    assert.ok(Array.isArray(onlyUnknown.body.details.issues), "the issue list names the field");
+    const noValues = await putBody(admin, {});
+    assert.equal(noValues.status, 400);
+    assert.equal(noValues.body.code, "INVALID_REQUEST_BODY");
+    assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 60, "nothing of the three is saved");
     assert.deepEqual(await registry!.listServerSettings(), [], "nothing was saved");
 
     assert.equal((await put(admin, { rateLimitPerMinute: 5 })).status, 200, "the same change goes with only values");

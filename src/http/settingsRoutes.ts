@@ -61,13 +61,14 @@ export function registerSettingsRoutes(router: Router, deps: {
 
   async function saveSettings(requestBody: unknown, res: Response) {
     const store = requireStore();
-    const body = requestBody as { values?: unknown } | undefined;
-    if (!body || typeof body.values !== "object" || body.values === null || Array.isArray(body.values)) {
-      throw new HttpError(400, "INVALID_REQUEST_BODY", "Send { values: { <setting>: <value or null> } }.");
-    }
+    // The shape first, so a body that holds nothing but a field this route does not know names that field.
     const parsedBody = settingsUpdateBodySchema.safeParse(requestBody);
     if (!parsedBody.success) {
       throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid settings payload", { issues: parsedBody.error.issues });
+    }
+    const body = requestBody as { values?: unknown } | undefined;
+    if (!body || typeof body.values !== "object" || body.values === null || Array.isArray(body.values)) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY", "Send { values: { <setting>: <value or null> } }.");
     }
     const current = effectiveSettings(await store.listServerSettings());
     let changes;
