@@ -36,6 +36,25 @@ describe("indexing jobs", () => {
     });
   }
 
+  /** The collection as a completed index job leaves it: an active index a later swap can retire by name. */
+  async function giveAnActiveIndex(context: { tenantId: string; userId: string; requestId: string }, collectionId: string) {
+    const queued = await registry.beginIndexJob(context, collectionId);
+    const running = await registry.markIndexJobRunning(queued.id);
+    await registry.createPhysicalCollectionRecord({
+      name: running.targetPhysicalCollection,
+      tenantId: context.tenantId,
+      collectionId,
+      version: running.targetVersion,
+      storeConfiguration: running.targetStoreConfiguration,
+    });
+    await registry.completeIndexJob(running.id, {
+      activePhysicalCollection: running.targetPhysicalCollection,
+      activeVersion: running.targetVersion,
+      retentionMs: 1000,
+    });
+    return running.targetPhysicalCollection;
+  }
+
   before(async () => {
     registry = createSqliteCollectionRegistry({ dbPath: ":memory:" });
     ({ runtimeConfig, cleanup: removeTempFolder } = await makeTestRuntimeConfig());
@@ -744,6 +763,117 @@ describe("indexing jobs", () => {
     assert.equal(result.documentCount, 1);
     assert.equal(result.indexedFileCount, 1);
     assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the switch survived");
+  });
+
+  it("a second read of the hidden documents that throws fails the job and leaves the old index serving", async () => {
+    const context = { tenantId: "tenant-hidden-reread", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Re-read Failure");
+    await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+    // An old index is serving; a failure here must leave it exactly as it is.
+    const oldIndex = await giveAnActiveIndex(context, collection.id);
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+
+    // The list the build skipped with was read before the build; the read just before the swap cannot be answered.
+    let reads = 0;
+    const flakyRegistry = new Proxy(registry, {
+      get(target, property, receiver) {
+        if (property === "listHiddenDocuments") return async (...args: Parameters<CollectionRegistry["listHiddenDocuments"]>) => {
+          reads += 1;
+          if (reads > 1) throw new Error("hidden documents unreadable on the second read");
+          return target.listHiddenDocuments(...args);
+        };
+        return Reflect.get(target, property, receiver);
+      },
+    }) as CollectionRegistry;
+
+    const result = await runIndexJob({
+      registry: flakyRegistry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async () => ({ sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 }),
+      },
+    });
+    // The job fails with the reason; the swap never happened: the old active index serves as it was, the
+    // abandoned target is cleaned up with the retired indexes, the hidden row stays, and re-indexing is the retry.
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /hidden documents unreadable on the second read/);
+    const after = await registry.getVisibleCollection(context, collection.id);
+    assert.equal(after?.activePhysicalCollection, oldIndex, "the old index still serves");
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hide can be repeated: its row stayed");
+
+    const retry = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+    const retried = await runIndexJob({
+      registry,
+      jobId: retry.id,
+      runtimeConfig,
+      log: () => {},
+      deps: {
+        buildPhysicalCollection: async () => ({ sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 1 }),
+      },
+    });
+    assert.equal(retried.status, "succeeded", `the admin's retry works: ${retried.error}`);
+    const afterRetry = await registry.getVisibleCollection(context, collection.id);
+    assert.equal(afterRetry?.activePhysicalCollection, retry.targetPhysicalCollection);
+  });
+
+  it("a removal of a document hidden during the build that throws fails the job before the swap", async () => {
+    const context = { tenantId: "tenant-hidden-remove-fail", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Removal Failure");
+    const oldIndex = await giveAnActiveIndex(context, collection.id);
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+
+    const result = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      // The hide landed while the build ran; the removal of its chunks from the new index cannot be done.
+      vectorStoreAdapter: {
+        deleteSourceChunks: async () => { throw new Error("chromadb unreachable during the removal"); },
+      } as unknown as VectorStoreAdapter,
+      deps: {
+        buildPhysicalCollection: async () => {
+          await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+          return { sourceDocumentCount: 2, parsedSourceDocumentCount: 2, indexedFileCount: 2, chunkCount: 6 };
+        },
+      },
+    });
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /chromadb unreachable during the removal/);
+    const after = await registry.getVisibleCollection(context, collection.id);
+    assert.equal(after?.activePhysicalCollection, oldIndex, "the old index still serves");
+    assert.deepEqual(await registry.listHiddenDocuments(context, collection.id), ["secret.txt"], "the hide can be repeated: its row stayed");
+  });
+
+  it("a document hidden during the build that never reached the new index does not lower indexedFileCount", async () => {
+    const context = { tenantId: "tenant-hidden-count", userId: "u", requestId: "r" };
+    const collection = await createCollection(context, "Hidden Count");
+    const job = await startReindexJob({ registry, collectionId: collection.id, context, runtimeConfig });
+
+    const result = await runIndexJob({
+      registry,
+      jobId: job.id,
+      runtimeConfig,
+      log: () => {},
+      vectorStoreAdapter: {
+        // The document has no chunk in the new index: its load failed while the build ran.
+        deleteSourceChunks: async () => ({ chunkCount: 0, documentCount: 0 }),
+      } as unknown as VectorStoreAdapter,
+      deps: {
+        buildPhysicalCollection: async () => {
+          await registry.hideDocument({ tenantId: context.tenantId, collectionId: collection.id, fileName: "secret.txt", hiddenBy: "u" });
+          // The build indexed one file; secret.txt never reached the new index, so it is not among them.
+          return {
+            sourceDocumentCount: 1, parsedSourceDocumentCount: 1, indexedFileCount: 1, chunkCount: 2,
+            indexedFileNames: ["notes.txt"],
+          };
+        },
+      },
+    });
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.indexedFileCount, 1, "the count goes down only for a file the build actually indexed");
   });
 
   it("runIndexJob returns cancelled status and does not emit failure log when aborted", async () => {

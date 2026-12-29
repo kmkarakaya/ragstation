@@ -184,6 +184,12 @@ export async function buildPhysicalCollection(input: {
   parsedSourceDocumentCount: number;
   /** Files with indexable content (parsedSourceDocumentCount counts loaded parts: a PDF gives one per page). */
   indexedFileCount: number;
+  /**
+   * The same files as `indexedFileCount`, by the relative name the documents API and the hidden-documents list
+   * use ("/" separators). A job subtracts the count for a document taken out of search while it ran only when
+   * its name is here: a file whose load failed, or that was not in the folder at the scan, was never counted.
+   */
+  indexedFileNames: string[];
   chunkCount: number;
   mode: IndexJobMode;
   fullReason: FullReindexReason | null;
@@ -882,6 +888,7 @@ export async function buildPhysicalCollection(input: {
       sourceDocumentCount: documents.length,
       parsedSourceDocumentCount: analysis.loadedDocumentCount,
       indexedFileCount: analysis.sourceFiles.length,
+      indexedFileNames: analysis.sourceFiles.map((file) => portableFilePath(file.path, sourceFolder)),
       chunkCount: indexedChunks.length,
       mode: decision.mode,
       fullReason: decision.fullReason,
