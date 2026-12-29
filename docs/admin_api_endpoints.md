@@ -410,7 +410,7 @@ Response `200`: the same body as `GET`, plus `changed: ["rateLimitPerMinute", "m
 
 `values` is the only accepted top-level field: anything else is refused with the same code before any setting is read, and nothing is saved.
 
-Errors: `400 INVALID_REQUEST_BODY` with `details.issues: [{ key, message }]` (the message names the settings as the panel labels them; an unknown top-level field is listed there like every other zod-validated route lists its fields); `403 FORBIDDEN` for other roles.
+Errors: `400 INVALID_REQUEST_BODY` with `details.issues: [{ key, message }]` (the message names the settings as the panel labels them); for an unknown top-level field the issue lists it in `keys` instead, as on every other route; `403 FORBIDDEN` for other roles.
 
 ### Create request
 

@@ -81,8 +81,8 @@ export type ServiceKind = {
   /** Throws (409 inUse) when the service is in use and must not be deleted. */
   assertDeletable: (context: RequestContext, serviceId: string) => Promise<void>;
   /**
-   * Other read-only ids (embedding: "builtin"), with what they answer: a stored service is refused with `code`
-   * (409) on a change or a delete, and with `testMessage` (400) on a connection test. A kind with no read-only
+   * Other read-only ids (embedding: "builtin"), with what they answer: `code` and `readOnlyMessage` (409)
+   * on a change or a delete, `testMessage` (400) on a connection test. A kind with no read-only
    * entry leaves this out and never answers a read-only error.
    */
   specialEntry?: (serviceId: string) => { code: ApiErrorCode; readOnlyMessage: string; testMessage: string } | undefined;

@@ -943,8 +943,8 @@ paths:
                 $ref: "#/components/schemas/SettingsUpdateResponse"
         "400":
           description: >-
-            INVALID_REQUEST_BODY with details.issues [{ key, message }]; a top-level field other than values is
-            listed there like every other request body. Nothing is saved either way.
+            INVALID_REQUEST_BODY with details.issues [{ key, message }]; for a top-level field other than values the
+            issue lists it in keys instead. Nothing is saved either way.
           content:
             application/json:
               schema:

@@ -194,6 +194,7 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     const noValues = await putBody(admin, {});
     assert.equal(noValues.status, 400);
     assert.equal(noValues.body.code, "INVALID_REQUEST_BODY");
+    assert.match(noValues.body.message, /Send \{ values:/, "a body without values is told what to send");
     assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 60, "nothing of the three is saved");
     assert.deepEqual(await registry!.listServerSettings(), [], "nothing was saved");
 

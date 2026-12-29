@@ -17,9 +17,10 @@ import { HttpError } from "./errors.js";
 /**
  * The shape of the PUT body: `{ values: {...} }` and nothing else. The values themselves are checked by
  * `validateSettingsChange`, which answers with `{ key, message }` issues naming the settings as the panel labels
- * them; this schema only refuses a top-level field that is not `values`.
+ * them; this schema only refuses a top-level field that is not `values` (a missing `values` gets the message that says
+ * what to send).
  */
-const settingsUpdateBodySchema = z.strictObject({ values: z.unknown() });
+const settingsUpdateBodySchema = z.strictObject({ values: z.unknown().optional() });
 
 /**
  * GET/PUT /v1/admin/settings: the server's settings (admin panel: Settings). Everyone signed in reads them, admins
@@ -62,7 +63,7 @@ export function registerSettingsRoutes(router: Router, deps: {
   async function saveSettings(requestBody: unknown, res: Response) {
     const store = requireStore();
     // The shape first, so a body that holds nothing but a field this route does not know names that field.
-    const parsedBody = settingsUpdateBodySchema.safeParse(requestBody);
+    const parsedBody = settingsUpdateBodySchema.safeParse(requestBody ?? {});
     if (!parsedBody.success) {
       throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid settings payload", { issues: parsedBody.error.issues });
     }
