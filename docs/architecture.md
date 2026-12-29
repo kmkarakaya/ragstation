@@ -174,7 +174,7 @@ Output:
 - `collections[]`
 - For each item `id`, `displayName`, `description`, `status`, `indexedFileCount`, `chunkCount`, `activeVersion`, `updatedAt`, `indexState` ([src/http/ragRouter.ts](../src/http/ragRouter.ts), `mapToPublicCollectionDTO`)
 - For each item `readyUrl`, `queryUrl`, `retrieveUrl`
-- If there is no active index yet, `activeVersion`, `chunkCount` and `indexedFileCount` are `null`; the fields are not dropped from the response shape.
+- If there is no active index yet, `activeVersion` and `chunkCount` are `null` (so is `indexedFileCount`); the fields are not dropped from the response shape.
 
 This endpoint does not return `capabilities.query` or `capabilities.retrieve`. The list is only a registry-level discovery contract; the real query/retrieve availability must be read from the `capabilities` field of the `GET /v1/rag/collections/:collectionId/ready` response.
 
