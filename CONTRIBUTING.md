@@ -50,6 +50,7 @@ Run these and fix what fails:
 - `npm run test:integration`, when Chroma is running (`docker compose up -d chroma`)
 - `npm run build:admin-css`, when you changed Tailwind classes in `admin/` (the built CSS is committed; CI fails when it is stale)
 - `npm run eval`, when you changed how files are read, chunked or retrieved. Run it before and after, and write both sets of numbers in the pull request.
+- `npm run eval:ocr`, when you changed OCR: it measures the character and word error rate of the scanned pages of [test/ocr-eval/](test/ocr-eval/) under each language setting, and takes no options.
 
 ## The CHANGELOG entry
 
