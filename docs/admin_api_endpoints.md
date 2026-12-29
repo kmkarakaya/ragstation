@@ -1355,7 +1355,7 @@ Takes one document out of search (`{"searchable": false}`) or puts it back (`tru
 { "searchable": false }
 ```
 
-**Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. A job that was already running when this request passed its `409` check does not undo it either: the job reads the switch again before it swaps the new index in and leaves the document out of it. Needs no re-index and no re-reading of anything; the answer is immediate:
+**Hiding** removes the document's chunks from the active index right away — the same removal a delete does, with the same failure contract: if the vector store cannot be reached, the response is `503 COLLECTION_STORAGE_INCONSISTENT` and nothing is hidden, so the request can be retried. The file itself stays in the collection and in the documents listing, marked as hidden, and index jobs skip it while it is hidden: no re-index — manual, scheduled or started by the folder check — brings it back. A job that was already running when this request passed its `409` check does not undo it either: the job reads the switch again just before it swaps the new index in, and a hide whose row is written before that second read is left out of the new index, counts included — the one window this leaves is under the last edge below. Needs no re-index and no re-reading of anything; the answer is immediate:
 
 ```json
 { "fileName": "old-policy.pdf", "searchable": false }
@@ -1373,9 +1373,10 @@ A started job can still fail or be cancelled: the switch is off, the document's 
 
 Setting the state the document already has changes nothing and starts no job. Hiding a name the collection does not hold returns `404 DOCUMENT_NOT_FOUND`.
 
-Three edges, honestly:
+Four edges, honestly:
 
-- A document **deleted through the API** takes its switch with it — the same name uploaded later starts visible.
+- A document **deleted through the API** takes its switch with it — the same name uploaded later starts visible. The rule holds when the delete completes in the middle of a hide too: the hide re-checks the file after its write, answers `404 DOCUMENT_NOT_FOUND` and leaves no row behind.
+- A **hide and a re-index can overlap by one window**: the `409` check is a check, not a lock. A hide whose check ran before the job record existed and whose row is written after the job's second read — its own index removal took longer than the whole build up to that point — leaves the document in the new index while it is hidden; it leaves search at the next re-index, which reads the list again and skips the document (a hidden document is neither read nor copied). Closing the window would mean serialising document switches against jobs, which this API deliberately does not do.
 - A hidden document **replaced by an upload stays hidden**: the switch is an admin's decision, not a property of the file's bytes, and unhiding is always explicit.
 - A **server folder** collection's file that leaves the folder outside the API (deleted or renamed there) keeps its switch: only the delete route, an unhide and the collection's deletion remove a row, and nothing sweeps a row whose file is gone. A file added back later **under the same name is still out of search** — the listing marks it `searchable: false`, every re-index skips it, and the folder check does not undo it — until someone sends `{"searchable": true}`, which then starts the re-index that reads it back in.
 

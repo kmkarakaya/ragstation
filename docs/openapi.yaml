@@ -1819,7 +1819,10 @@ paths:
         COLLECTION_STORAGE_INCONSISTENT hides nothing), the file itself stays in the collection and in the
         documents listing marked as hidden, and index jobs skip it while it is hidden, so no re-index brings
         it back. A job that was already running when this request passed its 409 check does not undo it: the job
-        reads the switch again before it swaps the new index in. `{"searchable": true}` puts it back and starts
+        reads the switch again just before it swaps the new index in, and a hide whose row is written before that
+        second read is left out of the new index (a hide whose row is written after the read — the 409 check is a
+        check, not a lock — stays in the new index until the next re-index reads the list again and skips it).
+        `{"searchable": true}` puts it back and starts
         an incremental re-index that reads it again (the answer carries the job as reindexJob; reindexJob is null
         when the collection was never indexed or the file is gone — then there is nothing to restore into, and
         the answer names no reason). If that job fails or is cancelled the document is out of the index until
