@@ -1517,6 +1517,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CollectionSnippetsResponse"
+        "400":
+          description: INVALID_REQUEST_BODY (the mode parameter is neither query nor retrieve; details.mode names the mode sent)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "401":
           $ref: "#/components/responses/ApiError"
         "403":
@@ -2772,6 +2778,8 @@ paths:
                       type: string
         "401":
           $ref: "#/components/responses/ApiError"
+        "500":
+          $ref: "#/components/responses/ApiError"
   /v1/admin/audit-log/access-keys:
     get:
       tags: [Admin Audit]
@@ -2810,6 +2818,8 @@ paths:
                         deleted:
                           type: boolean
         "401":
+          $ref: "#/components/responses/ApiError"
+        "500":
           $ref: "#/components/responses/ApiError"
   /v1/admin/audit-log:
     get:
