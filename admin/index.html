@@ -4,6 +4,22 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RAGStation Admin</title>
+    <script>
+        /* The theme before the first paint, so a dark page never flashes light: the choice this
+           browser made (admin/js/theme.js remembers it under the same key), else the operating
+           system's. Duplicated from the module on purpose: a module script runs after the parse
+           and would let the light screen paint first. With storage blocked it stays light, as
+           always. */
+        (function () {
+            var theme = "light";
+            try {
+                var saved = localStorage.getItem("ragstation-theme");
+                if (saved === "light" || saved === "dark") theme = saved;
+                else if (window.matchMedia("(prefers-color-scheme: dark)").matches) theme = "dark";
+            } catch (error) { /* blocked storage or no matchMedia: the light screen, as always */ }
+            document.documentElement.setAttribute("data-theme", theme);
+        })();
+    </script>
     <link rel="icon" type="image/png" sizes="32x32" href="/admin/brand/icon-app-32.png">
     <link rel="apple-touch-icon" href="/admin/brand/icon-app-128.png">
     <link rel="stylesheet" href="/admin/admin.css">
@@ -43,6 +59,10 @@
                         <h2 id="authTitle" class="text-xl font-semibold text-slate-900">Sign in</h2>
                         <p id="authStatus" class="mt-1 text-sm text-slate-500">Authentication required</p>
                     </div>
+                    <button id="btnThemeToggleAuth" type="button" class="shrink-0 p-2 text-slate-500 hover:text-indigo-600 transition-colors rounded-full hover:bg-slate-100" aria-label="Switch to dark theme" title="Switch to dark theme">
+                        <svg data-theme-icon="moon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"></path></svg>
+                        <svg data-theme-icon="sun" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z"></path></svg>
+                    </button>
                 </div>
                 <div id="authError" class="hidden mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"></div>
                 <form id="authLoginForm" class="mt-6 space-y-4">
@@ -180,6 +200,10 @@
                 </button>
             </div>
             <div class="flex items-center gap-4">
+                <button id="btnThemeToggle" type="button" class="p-2 text-slate-500 hover:text-indigo-600 transition-colors rounded-full hover:bg-slate-100" aria-label="Switch to dark theme" title="Switch to dark theme">
+                    <svg data-theme-icon="moon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"></path></svg>
+                    <svg data-theme-icon="sun" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z"></path></svg>
+                </button>
                 <button id="btnRefresh" type="button" class="p-2 text-slate-500 hover:text-indigo-600 transition-colors rounded-full hover:bg-slate-100" title="Refresh Data" aria-label="Refresh data">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11V5a8 8 0 00-16 0v12a8 8 0 008 8 8 8 0 008-8z"></path></svg>
                 </button>

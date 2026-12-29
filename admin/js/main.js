@@ -5,6 +5,7 @@ import { initializeDashboard, runHeaderAction, switchView } from "./dashboard.js
 import { onWatchedJobFinished } from "./jobWatch.js";
 import { bindRouter } from "./router.js";
 import { elements, state } from "./state.js";
+import { initTheme } from "./theme.js";
 import { guardNavigation } from "./unsavedUi.js";
 import { applyAuditLogFilters, auditAnswerOptions, auditChannelOptions, auditOperationOptions, auditStatusOptions, clearAuditLogFilters, closeAuditPickers, getAuditVisibleCollections, goToNextAuditLogPage, goToPreviousAuditLogPage, openAuditLogForCollection, refreshAuditLog, renderAuditAccessKeyPickerList, renderAuditCollectionPickerList, renderAuditFilterControls, renderAuditOperationPickerList, setAuditAccessKeyFilterValues, setAuditAnswerFilterValues, setAuditChannelFilterValues, setAuditCollectionFilterValues, setAuditOperationFilterValues, setAuditStatusFilterValues, toggleAuditPicker } from "./views/audit.js";
 import { chatSettingsModelOptions } from "./views/chatSettings.js";
@@ -400,6 +401,8 @@ export function bindEvents() {
 document.addEventListener("DOMContentLoaded", async () => {
     // Every module is loaded by now: a 401 from any API call returns to the sign-in screen.
     setUnauthorizedHandler(handleSessionExpired);
+    // The screen shows from the first paint (the inline script in index.html); this keeps it live.
+    initTheme();
     onWatchedJobFinished((job) => {
         void loadCollections({ quiet: true });
         if (state.inspectorOpen && state.selectedCollection?.id === job.collectionId) void updateReadinessTab();

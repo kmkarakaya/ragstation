@@ -921,7 +921,12 @@ describe("admin panel static contract", () => {
 
     assert.ok(html.includes('id="pgK"'), "Retrieve K input should exist");
     assert.ok(js.includes("No jobs yet. Re-indexing a collection creates one."));
-    assert.ok(!js.includes("localStorage"), "jobs come from the server only, never from a browser cache");
+    // Jobs come from the server only, never from a browser cache. The one browser-side storage is
+    // the display preference of the dark screen (admin/js/theme.js): a display choice of this
+    // browser, not a copy of the API's data, which the panel keeps none of.
+    const files = await readAdminScriptFiles();
+    const storageUsers = files.filter((entry) => entry.source.includes("localStorage"));
+    assert.deepEqual(storageUsers.map((entry) => entry.file), ["theme.js"], "the only browser-side storage is the display preference");
     assert.ok(html.includes('id="jobsBulkActionBar"'));
     assert.ok(html.includes('id="jobsBulkSelectionCount"'));
     assert.ok(html.includes('id="jobsBulkRemove"'));
