@@ -51,6 +51,12 @@ This repo builds Vanilla RAG as a backend on these principles:
 
 As a result of these decisions the project gets a minimal but readable backend skeleton.
 
+### Everything rests on the API
+
+The backend and its `/v1` API are the product; the admin panel, the MCP server, the chat widget and any later add-on are ways to reach them. An add-on offers only what the API already offers, through the same backend operation, and what the API lacks is added to the API first. The reason is one implementation per piece of work: an add-on with its own path to the data would need its own access checks, limits and fixes, and the copies would drift apart. The rule for changes is in [CONTRIBUTING.md](../CONTRIBUTING.md#design-principles).
+
+Not yet true everywhere: the MCP tools `ragstation_read_around` and `ragstation_read_document_part` have no endpoint of their own under `/v1/rag`, and the document list that `ragstation_list_documents` gives is only in the admin API. These endpoints are to be added; no further tool is added this way.
+
 ## 4. High-level architecture
 
 ```mermaid

@@ -71,7 +71,11 @@ These are decisions the project has made. They decide what fits RAGStation. A pu
 
 ### How it is built
 
-- **API first.** Every feature is in the API (`/v1`) first, documented in `docs/openapi.yaml`. The admin panel is only a client of that API: it reads capabilities, settings, limits and allowed values from it and keeps no copies of its own.
+- **API first.** Every feature is built in the backend and offered by the API (`/v1`) first, documented in `docs/openapi.yaml`. Everything else rests on that API: the admin panel, the MCP server, the chat widget and code samples, and any add-on that comes later.
+  - An add-on offers only what the API already offers, through the same backend operation. It has no feature and no logic of its own; otherwise the same work gets written several times and the copies drift apart.
+  - When the API lacks something an add-on needs, add it to the backend and the API first. There are no interim solutions inside the add-on, and a pull request that brings one is not merged.
+  - An MCP tool needs an endpoint under `/v1/rag` that does the same work. Describing the tool under `/v1/rag/mcp` is not enough.
+  - The admin panel reads capabilities, settings, limits and allowed values from the API and keeps no copies of its own.
 - **LangChain first.** RAGStation reaches external systems through LangChain's standard classes: vector store (`VectorStore`), embeddings (`Embeddings`), chat model, rerankers (`BaseDocumentCompressor`), retrievers (`BaseRetriever`) and document readers (`BaseDocumentLoader`). This is what lets one component be swapped for another later.
   - Use a package LangChain maintains. `@langchain/community` is sunset and is not installed: do not add it back.
   - When LangChain's ready-made class does not fit, write your own class on the same LangChain base class, and write the reason in `docs/architecture.md`.
