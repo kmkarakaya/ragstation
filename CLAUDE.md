@@ -2,6 +2,14 @@
 
 Agent brief for RAGStation (formerly Radar RAG, and before that Vanilla RAG Backend). Read this first, then see [AGENTS.md](AGENTS.md) for the graphify knowledge-graph workflow and [docs/README.md](docs/README.md) for the API contract.
 
+## The first rule: the backend is the product
+
+RAGStation is a backend and its `/v1` API. People build their own projects on it and may never open the admin panel. The panel, the MCP server, the chat widget and every later add-on are replaceable: any of them could be thrown away tomorrow, the backend stays.
+
+- **What is not in the API exists nowhere**: not in the panel, not in MCP, not in any other code. If MCP or the panel needs something, it goes into the backend and the API first.
+- **No interim solutions** in an add-on while the API lacks the feature. Stop and say so instead.
+- Before any task, ask: which `/v1` endpoint does this rest on? No endpoint means the endpoint is the task.
+
 ## What this is
 
 A TypeScript / Express 5 (ESM) **multi-collection, multi-tenant LangChain RAG** backend over local documents (TXT, MD, PDF, PNG/JPEG with OCR, DOC, DOCX, PPTX, HTML, EPUB, CSV, XLSX, JSON, JSONL; the list is `FILE_FORMATS` in src/ingestion/formats.ts). Local-first:

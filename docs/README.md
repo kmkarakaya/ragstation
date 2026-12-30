@@ -2,6 +2,8 @@
 
 This folder is the reference for running RAGStation and for building apps on its API. New here? Start with the step-by-step guide in the [project README](../README.md).
 
+RAGStation is a backend: this API is the product. The admin panel and the MCP server rest on it and may offer nothing the API lacks (three MCP tools still do; their endpoints are being added), so a project can use RAGStation without either ([the rule](./architecture.md#everything-rests-on-the-api)).
+
 ## What each document is for
 
 Running and configuring the server:

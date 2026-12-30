@@ -4,6 +4,8 @@ What we plan to build, in three parts: what comes next, what comes later, and wh
 
 An item here says what we want, not how it will be built. Before you write code for one, open an issue and agree on its design with the maintainer ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)); a pull request without that agreement may not be merged. A feature leaves this page when it ships; its release entry is its new home.
 
+Every feature here is built in the backend and its `/v1` API first; the admin panel, the MCP server and other add-ons get it only after that ([the rule](../CONTRIBUTING.md#design-principles)).
+
 ## Next
 
 ### Search quality

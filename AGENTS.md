@@ -1,3 +1,7 @@
+## The backend is the product
+
+RAGStation is a backend and its `/v1` API. The admin panel, the MCP server and every other add-on only sit in front of it and are replaceable. What is not in the API may not exist in any of them: build it in the backend and the API first, with no interim solution in the add-on. Details: [CLAUDE.md](CLAUDE.md#the-first-rule-the-backend-is-the-product).
+
 ## Contributing
 
 Read [CLAUDE.md](CLAUDE.md) (project rules and conventions) and [CONTRIBUTING.md](CONTRIBUTING.md) (pull request process) before changing anything. Work on a branch and open a pull request; never push to `main`.
