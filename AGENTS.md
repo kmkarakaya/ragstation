@@ -1,6 +1,6 @@
-## The backend is the product
+## We build a backend
 
-RAGStation is a backend and its `/v1` API. The admin panel, the MCP server and every other add-on only sit in front of it and are replaceable. What is not in the API may not exist in any of them: build it in the backend and the API first, with no interim solution in the add-on. Details: [CLAUDE.md](CLAUDE.md#the-first-rule-the-backend-is-the-product).
+Our main work is the backend and its `/v1` API, which people use in their own projects. The admin panel, the MCP server and the code samples are there to help them and are built on that same API, so anyone could write a better one with the API alone. What is not in the API may not exist in any of them: build it in the backend and the API first, with no interim solution in the add-on. Details: [CLAUDE.md](CLAUDE.md#the-first-rule-we-build-a-backend).
 
 ## Contributing
 

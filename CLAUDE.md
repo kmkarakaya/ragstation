@@ -2,9 +2,9 @@
 
 Agent brief for RAGStation (formerly Radar RAG, and before that Vanilla RAG Backend). Read this first, then see [AGENTS.md](AGENTS.md) for the graphify knowledge-graph workflow and [docs/README.md](docs/README.md) for the API contract.
 
-## The first rule: the backend is the product
+## The first rule: we build a backend
 
-RAGStation is a backend and its `/v1` API. People build their own projects on it and may never open the admin panel. The panel, the MCP server, the chat widget and every later add-on are replaceable: any of them could be thrown away tomorrow, the backend stays.
+Our main work is the backend and its `/v1` API, which people use in their own projects. We also make an admin panel, an MCP server, a chat widget and code samples because they are useful to those people, and we build them on the same API everyone else gets. The measure: anyone could write a better panel or a better MCP server than ours with the API alone, without touching the backend.
 
 - **What is not in the API exists nowhere**: not in the panel, not in MCP, not in any other code. If MCP or the panel needs something, it goes into the backend and the API first.
 - **No interim solutions** in an add-on while the API lacks the feature. Stop and say so instead.
