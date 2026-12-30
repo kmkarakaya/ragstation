@@ -55,6 +55,7 @@ async function codeRoutes(): Promise<{ routes: Set<string>; anyMethods: Set<stri
     "src/http/chatRoutes.ts",
     "src/http/localModelRoutes.ts",
     "src/http/evaluationRoutes.ts",
+    "src/http/rerankServiceRoutes.ts",
   ];
   for (const file of adminFiles) routes.push(...literalRoutes(await read(file), "/v1/admin"));
   routes.push(...literalRoutes(await read("src/http/ragRouter.ts"), "/v1/rag"));
@@ -64,7 +65,7 @@ async function codeRoutes(): Promise<{ routes: Set<string>; anyMethods: Set<stri
   // registerServiceConnectionRoutes(router, "<basePath>", ...) adds the same five routes for every kind of service.
   const serviceSources = (await Promise.all(adminFiles.map(read))).join("\n");
   const basePaths = [...serviceSources.matchAll(/registerServiceConnectionRoutes\(\s*router,\s*"([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(basePaths.sort(), ["/chat-services", "/embedding-services"], "service route registrations");
+  assert.deepEqual(basePaths.sort(), ["/chat-services", "/embedding-services", "/rerank-services"], "service route registrations");
   const serviceRoutes = await read("src/http/serviceRoutes.ts");
   assert.match(serviceRoutes, /router\.get\(basePath,/);
   assert.match(serviceRoutes, /router\.post\(basePath,/);

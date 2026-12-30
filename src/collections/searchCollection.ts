@@ -16,7 +16,8 @@ import type { MmrSettings } from "../mmr.js";
 import type { SearchFileScope } from "../documents/searchFiles.js";
 import type { NormalizedMetadataFilter } from "../metadataFilter.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
-import type { RagCollection } from "./types.js";
+import { resolveRerankRunner } from "../reranking/services.js";
+import type { CollectionRegistry, RagCollection } from "./types.js";
 
 /**
  * The search settings a collection carries, as retrieveSources / answerQuestion take them: its MMR diversity,
@@ -44,6 +45,21 @@ export function collectionSearchSettings(collection: RagCollection): {
  */
 export function questionAuditDetails(question: string, runtimeConfig: ResolvedConfig): RagAuditDetails {
   return runtimeConfig.auditQuestionText === true ? { question: auditSafeText(question, 500) } : {};
+}
+
+/**
+ * The rerank runner of a collection that reranks through an external service, once per search; undefined for the
+ * built-in reranker (retrieveSources' own default then applies). Shared by this module's search and the query
+ * route, which threads its settings into answerQuestion itself.
+ */
+export async function collectionRerankRunner(
+  collection: RagCollection,
+  registry: Pick<CollectionRegistry, "getRerankService"> | undefined,
+  context: RequestContext,
+) {
+  return collection.rerankModel && collection.rerankServiceId
+    ? resolveRerankRunner({ registry, context, serviceId: collection.rerankServiceId })
+    : undefined;
 }
 
 /**
@@ -78,10 +94,15 @@ export async function searchCollection(
     vectorStoreAdapter?: VectorStoreAdapter;
     /** The search itself (tests inject a fake); defaults to retrieveSources. */
     retrieve?: (question: string, options: Parameters<typeof retrieveSources>[1]) => Promise<RetrievalResult>;
+    /** Read of the collection's rerank service when it reranks through one (absent in tests: vector order). */
+    registry?: Pick<CollectionRegistry, "getRerankService">;
   },
 ): Promise<{ k: number; result: RetrievalResult }> {
   const { collection, embedding } = input;
   const k = input.k ?? collection.retrievalK;
+  // A collection that reranks through an external service gets its runner here, once, for every caller of
+  // this one search path; the built-in reranker needs nothing and keeps retrieveSources' default.
+  const rerankRunner = await collectionRerankRunner(collection, input.registry, input.context);
   const result = await (input.retrieve ?? retrieveSources)(question, {
     collectionId: collection.id,
     collectionName: collection.activePhysicalCollection!,
@@ -94,6 +115,7 @@ export async function searchCollection(
     embeddingTarget: embedding,
     retrievalDistanceThreshold: collection.retrievalDistanceThreshold,
     ...collectionSearchSettings(collection),
+    ...(rerankRunner ? { rerankRunner } : {}),
     keywordIndex: input.keywordIndex,
     vectorStoreAdapter: input.vectorStoreAdapter,
     context: input.context,

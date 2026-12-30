@@ -464,6 +464,7 @@ async function buildServer(deps: McpDependencies, runtimeConfig: ResolvedConfig,
         keywordIndex: deps.keywordIndex,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         retrieve: deps.ragHandlers?.retrieveSources,
+        registry: deps.registry,
       });
       writeAuditRow(call, { statusCode: 200 });
       return jsonResult(searchResultForModel({ collection, k, result, runtimeConfig, files: searched?.files }));

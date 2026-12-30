@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+
 import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -59,6 +60,7 @@ import {
   MIN_RERANK_CANDIDATES,
 } from "../reranking/models.js";
 import { registerChatRoutes } from "./chatRoutes.js";
+import { registerRerankServiceRoutes } from "./rerankServiceRoutes.js";
 import { registerAccessKeyRoutes } from "./accessKeyRoutes.js";
 import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
@@ -163,7 +165,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
   const fields: Array<keyof RagCollection> = [
     "displayName", "description", "status", "embeddingProvider", "embeddingModel", "embeddingServiceId",
     "distanceMetric", "storeConfiguration", "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold",
-    "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "hybridSearch", "keywordWeight",
+    "systemPrompt", "sourceFolder", "rerankModel", "rerankCandidates", "rerankMinScore", "rerankServiceId", "hybridSearch", "keywordWeight",
     "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda", "ocr", "ocrLanguages", "jsonMapping",
   ];
   return fields.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
@@ -172,7 +174,7 @@ export function changedCollectionFields(before: RagCollection, after: RagCollect
 /** Short scalar collection fields whose old and new value the audit log keeps. */
 const AUDITED_COLLECTION_VALUES = [
   "displayName", "embeddingProvider", "embeddingModel", "embeddingServiceId", "distanceMetric",
-  "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold", "rerankModel", "rerankCandidates", "rerankMinScore",
+  "chunkSize", "chunkOverlap", "retrievalK", "retrievalDistanceThreshold", "rerankModel", "rerankCandidates", "rerankMinScore", "rerankServiceId",
   "hybridSearch", "keywordWeight", "neighbourPassages", "neighbourWindow", "mmr", "mmrLambda", "ocr",
 ] as const satisfies ReadonlyArray<keyof RagCollection>;
 
@@ -764,6 +766,14 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     healthChecks: deps.healthChecks,
   }, { middleware: [requireRegistry] });
 
+  // ---- Rerank services (/v1/admin/rerank-services, routes shared with embedding and chat services) ----
+
+  registerRerankServiceRoutes(router, {
+    registry: deps.registry!,
+    runtimeConfig,
+    healthChecks: deps.healthChecks,
+  }, { middleware: [requireRegistry] });
+
   // ---- Retrieval models (/v1/admin/retrieval-models) ----
 
   registerLocalModelRoutes(router, { localModels: deps.localModels });
@@ -856,6 +866,33 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
   }
 
   /**
+   * The reranker a collection uses, as the effective combination of its settings (a create's input, or a patch
+   * merged on the collection). With no rerank service the model must be a built-in one — the schema only checks
+   * length, because with a service the model is whatever the service hosts. A service without a model names
+   * nothing to rerank with, so the two are only ever set together; a service given must exist for the tenant.
+   */
+  async function validateRerankSelection(
+    context: RequestContext,
+    effective: { rerankModel?: string | null; rerankServiceId?: string | null },
+  ): Promise<void> {
+    const model = effective.rerankModel ?? null;
+    const serviceId = effective.rerankServiceId ?? null;
+    if (serviceId && !model) {
+      throw new HttpError(400, "INVALID_REQUEST_BODY", "rerankServiceId needs a rerankModel: the model the service reranks with.");
+    }
+    if (!serviceId && model && !builtinRerankModelIds().includes(model)) {
+      throw new HttpError(
+        400,
+        "INVALID_REQUEST_BODY",
+        `rerankModel must be one of: ${builtinRerankModelIds().join(", ")} — or any model a rerank service hosts, with rerankServiceId.`,
+      );
+    }
+    if (serviceId && model && !(await deps.registry!.getRerankService(context, serviceId))) {
+      throw new HttpError(404, "RERANK_SERVICE_NOT_FOUND", `Rerank service ${serviceId} was not found.`);
+    }
+  }
+
+  /**
    * A collection for the admin API: with the prompt it answers with and where that comes from (its own, the
    * tenant's default or the built-in one), so the panel never works the chain out itself.
    */
@@ -877,15 +914,17 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     return { keywordIndex: ready ? ("ready" as const) : ("missing" as const) };
   }
 
-  /** The state of a collection's rerank model (download/load), omitted when it has none. */
+  /** The state of a collection's rerank model (download/load), omitted when it has none — and when it reranks
+      through a service: the service's reachability is the services list's answer, not a download state. */
   function rerankModelStateFields(collection: RagCollection) {
-    if (!collection.rerankModel) return {};
+    if (!collection.rerankModel || collection.rerankServiceId) return {};
     return { rerankModelState: rerankModelState(collection.rerankModel, runtimeConfig.embedding.cacheDir) };
   }
 
-  /** Starts downloading/loading a collection's rerank model in the background so the first search is not slow. */
+  /** Starts downloading/loading a collection's rerank model in the background so the first search is not slow.
+      An external reranker needs nothing prepared (prepareRerankModel would no-op on its unknown id anyway). */
   function prepareCollectionRerankModel(collection: RagCollection): void {
-    if (!collection.rerankModel) return;
+    if (!collection.rerankModel || collection.rerankServiceId) return;
     (deps.prepareRerankModel ?? prepareRerankModel)(collection.rerankModel, runtimeConfig.embedding.cacheDir, {
       threads: runtimeConfig.embedding.builtinThreads,
     });
@@ -1001,6 +1040,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
       assertChunkSettings(input);
       const provider = input.embeddingProvider ?? defaultEmbeddingTarget().provider;
       input.embeddingServiceId = (await chooseEmbeddingService(context, provider, parsed.data.embeddingServiceId, "create")) ?? undefined;
+      await validateRerankSelection(context, input);
 
       await assertEmbeddingAvailable({
         runtimeConfig,
@@ -1312,6 +1352,7 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         parsed.data.embeddingServiceId,
         "create",
       )) ?? undefined;
+      await validateRerankSelection(context, input);
       // The prompt is stored the way the create route stores it, so the impact names the change a create would make.
       input.systemPrompt = (await storedCollectionSystemPrompt(context, parsed.data.systemPrompt)) ?? undefined;
       const validation = await validateCollectionDraft(
@@ -1340,12 +1381,17 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         });
       }
 
+      const updatePatch = await withUpdateEmbeddingService(context, collection, {
+        ...parsed.data,
+        // Stored the way the PATCH route stores it, so the impact names the change a PATCH would make.
+        systemPrompt: await storedCollectionSystemPrompt(context, parsed.data.systemPrompt),
+      });
+      await validateRerankSelection(context, {
+        rerankModel: updatePatch.rerankModel !== undefined ? updatePatch.rerankModel : (collection.rerankModel ?? null),
+        rerankServiceId: updatePatch.rerankServiceId !== undefined ? updatePatch.rerankServiceId : (collection.rerankServiceId ?? null),
+      });
       const validation = await validateCollectionDraft(
-        buildUpdateValidationDraft(collection, await withUpdateEmbeddingService(context, collection, {
-          ...parsed.data,
-          // Stored the way the PATCH route stores it, so the impact names the change a PATCH would make.
-          systemPrompt: await storedCollectionSystemPrompt(context, parsed.data.systemPrompt),
-        })),
+        buildUpdateValidationDraft(collection, updatePatch),
         runtimeConfig,
         deps.registry!,
         context,
@@ -1378,6 +1424,10 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
         ...parsed.data,
         sourceFolder: await changedSourceFolder(res, context, existing, parsed.data.sourceFolder),
         systemPrompt: await storedCollectionSystemPrompt(context, parsed.data.systemPrompt),
+      });
+      await validateRerankSelection(context, {
+        rerankModel: patch.rerankModel !== undefined ? patch.rerankModel : (existing.rerankModel ?? null),
+        rerankServiceId: patch.rerankServiceId !== undefined ? patch.rerankServiceId : (existing.rerankServiceId ?? null),
       });
       const collection = await deps.registry!.updateCollection(context, collectionId, patch);
       // The audit log names the settings that changed, with old and new values for the short ones.

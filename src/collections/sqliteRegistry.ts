@@ -104,6 +104,7 @@ type CollectionRow = {
   system_prompt: string | null;
   source_folder: string | null;
   rerank_model: string | null;
+  rerank_service_id: string | null;
   rerank_candidates: number | null;
   rerank_min_score: number | null;
   hybrid_search: number;
@@ -201,7 +202,7 @@ type AccessKeyRow = {
 };
 
 /** Tables of service connections; the name is never taken from input. */
-type ServiceConnectionTable = "embedding_services" | "chat_services";
+type ServiceConnectionTable = "embedding_services" | "chat_services" | "rerank_services";
 
 type AdminUserRow = {
   username: string;
@@ -371,6 +372,7 @@ function initializeSchema(db: SqliteDatabase): void {
       rerank_model TEXT,
       rerank_candidates INTEGER,
       rerank_min_score REAL,
+      rerank_service_id TEXT,
       hybrid_search INTEGER NOT NULL DEFAULT 0,
       keyword_weight REAL,
       neighbour_passages INTEGER NOT NULL DEFAULT 0,
@@ -559,6 +561,21 @@ function initializeSchema(db: SqliteDatabase): void {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_services_tenant_name
       ON chat_services(tenant_id, display_name);
 
+    CREATE TABLE IF NOT EXISTS rerank_services (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      api_key TEXT,
+      max_parallel_requests INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_rerank_services_tenant_name
+      ON rerank_services(tenant_id, display_name);
+
     CREATE TABLE IF NOT EXISTS chat_settings (
       tenant_id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL,
@@ -682,6 +699,8 @@ function migrateSchema(db: SqliteDatabase): void {
   ensureColumn(db, "collections", "system_prompt", "TEXT");
   // A collection's optional reranker (query time only, never a re-index).
   ensureColumn(db, "collections", "rerank_model", "TEXT");
+  // The reranker can be an external service (a rerank_services row) instead of a built-in model.
+  ensureColumn(db, "collections", "rerank_service_id", "TEXT");
   ensureColumn(db, "collections", "rerank_candidates", "INTEGER");
   ensureColumn(db, "collections", "rerank_min_score", "REAL");
   // Hybrid search: keyword (BM25) results fused with the vector results at query time, never a re-index.
@@ -1328,6 +1347,30 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     this.deleteServiceConnection("chat_services", context, serviceId);
   }
 
+  async listRerankServices(context: RequestContext): Promise<ServiceConnection[]> {
+    return this.listServiceConnections("rerank_services", context);
+  }
+
+  async getRerankService(context: RequestContext, serviceId: string): Promise<ServiceConnection | null> {
+    return this.getServiceConnection("rerank_services", context, serviceId);
+  }
+
+  async createRerankService(context: RequestContext, input: CreateServiceConnectionInput): Promise<ServiceConnection> {
+    return this.createServiceConnection("rerank_services", context, input);
+  }
+
+  async updateRerankService(
+    context: RequestContext,
+    serviceId: string,
+    patch: UpdateServiceConnectionPatch,
+  ): Promise<ServiceConnection> {
+    return this.updateServiceConnection("rerank_services", context, serviceId, patch);
+  }
+
+  async deleteRerankService(context: RequestContext, serviceId: string): Promise<void> {
+    this.deleteServiceConnection("rerank_services", context, serviceId);
+  }
+
   async getChatSettings(context: RequestContext): Promise<ChatSettings | null> {
     const row = this.db
       .prepare("SELECT * FROM chat_settings WHERE tenant_id = ?")
@@ -1560,6 +1603,18 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         (embedding_provider = 'openai-compatible' AND embedding_service_id = @serviceId)
         OR (active_embedding_provider = 'openai-compatible' AND active_embedding_service_id = @serviceId)
       )
+      ORDER BY display_name COLLATE NOCASE
+    `).all({ tenantId: context.tenantId, serviceId }) as Array<{ id: string; display_name: string }>;
+    return rows.map((row) => ({ id: row.id, displayName: row.display_name }));
+  }
+
+  async listCollectionsUsingRerankService(
+    context: RequestContext,
+    serviceId: string,
+  ): Promise<Array<{ id: string; displayName: string }>> {
+    const rows = this.db.prepare(`
+      SELECT id, display_name FROM collections
+      WHERE tenant_id = @tenantId AND status != 'archived' AND rerank_service_id = @serviceId
       ORDER BY display_name COLLATE NOCASE
     `).all({ tenantId: context.tenantId, serviceId }) as Array<{ id: string; display_name: string }>;
     return rows.map((row) => ({ id: row.id, displayName: row.display_name }));
@@ -2035,6 +2090,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         rerank_model,
         rerank_candidates,
         rerank_min_score,
+        rerank_service_id,
         hybrid_search,
         keyword_weight,
         neighbour_passages,
@@ -2067,6 +2123,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
         @rerankModel,
         @rerankCandidates,
         @rerankMinScore,
+        @rerankServiceId,
         @hybridSearch,
         @keywordWeight,
         @neighbourPassages,
@@ -2100,6 +2157,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
       rerankModel: input.rerankModel ?? null,
       rerankCandidates: input.rerankCandidates ?? null,
       rerankMinScore: input.rerankMinScore ?? null,
+      rerankServiceId: input.rerankServiceId ?? null,
       hybridSearch: input.hybridSearch ? 1 : 0,
       keywordWeight: input.keywordWeight ?? null,
       neighbourPassages: input.neighbourPassages ? 1 : 0,
@@ -2161,6 +2219,7 @@ class SqliteCollectionRegistry implements CollectionRegistry, AdminUserStore, Se
     addNullablePatch("rerankModel", "rerank_model", patch.rerankModel, updates, values);
     addNullablePatch("rerankCandidates", "rerank_candidates", patch.rerankCandidates, updates, values);
     addNullablePatch("rerankMinScore", "rerank_min_score", patch.rerankMinScore, updates, values);
+    addNullablePatch("rerankServiceId", "rerank_service_id", patch.rerankServiceId, updates, values);
     addPatch("hybridSearch", "hybrid_search", patch.hybridSearch === undefined ? undefined : patch.hybridSearch ? 1 : 0, updates, values);
     addNullablePatch("keywordWeight", "keyword_weight", patch.keywordWeight, updates, values);
     addPatch("neighbourPassages", "neighbour_passages", patch.neighbourPassages === undefined ? undefined : patch.neighbourPassages ? 1 : 0, updates, values);
@@ -3425,6 +3484,7 @@ function mapCollectionRow(row: CollectionRow, vectorStore: string, previousVecto
     systemPrompt: row.system_prompt ?? undefined,
     sourceFolder: row.source_folder ?? null,
     rerankModel: row.rerank_model ?? undefined,
+    rerankServiceId: row.rerank_service_id ?? undefined,
     rerankCandidates: row.rerank_candidates ?? undefined,
     rerankMinScore: row.rerank_min_score ?? undefined,
     hybridSearch: row.hybrid_search === 1,

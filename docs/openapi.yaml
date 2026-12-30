@@ -2855,6 +2855,155 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /v1/admin/rerank-services:
+    get:
+      tags: [Admin Rerank Services]
+      operationId: listRerankServices
+      summary: List the tenant's rerank services
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+      responses:
+        "200":
+          description: Services and management warnings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatServicesListResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+    post:
+      tags: [Admin Rerank Services]
+      operationId: createRerankService
+      summary: Add a rerank service (admin; takes effect at once)
+      description: >-
+        An external reranker — any service answering the shared rerank shape (POST {baseUrl}/rerank with
+        {model, query, documents, top_n}, as Jina, Cohere and the OpenAI-compatible serving stacks do).
+        A collection uses it through rerankServiceId + rerankModel.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmbeddingServiceCreateRequest"
+      responses:
+        "201":
+          description: Created (warnings include a duplicate URL)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatServiceResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+  /v1/admin/rerank-services/test:
+    post:
+      tags: [Admin Rerank Services]
+      operationId: testRerankService
+      summary: Check a saved or unsaved rerank service with a free GET /models (never reranks)
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmbeddingServiceTestRequest"
+      responses:
+        "200":
+          description: Reachability and the models the service lists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmbeddingServiceTestResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+  /v1/admin/rerank-services/{serviceId}:
+    parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [Admin Rerank Services]
+      operationId: updateRerankService
+      summary: Change a rerank service's name, URL or key (the next search uses it)
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmbeddingServiceUpdateRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatServiceResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+    delete:
+      tags: [Admin Rerank Services]
+      operationId: deleteRerankService
+      summary: Delete a rerank service (409 while a collection reranks through it)
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XTenantId"
+        - $ref: "#/components/parameters/XUserId"
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/XAdminActionToken"
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "409":
+          $ref: "#/components/responses/ApiError"
   /v1/admin/chat-settings:
     get:
       tags: [Admin Chat Services]
@@ -3410,7 +3559,7 @@ components:
       name: x-admin-action-token
       in: header
       required: false
-      description: Required on POST/PATCH/PUT/DELETE admin mutations, except login, logout, setup, action-token (which mints it), and the validation-only and connection-test endpoints (collection validate, embedding-services/test, chat-services/test, retrieval-models/check).
+      description: Required on POST/PATCH/PUT/DELETE admin mutations, except login, logout, setup, action-token (which mints it), and the validation-only and connection-test endpoints (collection validate, embedding-services/test, chat-services/test, rerank-services/test, retrieval-models/check).
       schema:
         type: string
     LocalModelOwner:
@@ -3608,7 +3757,7 @@ components:
       description: What the session may do. For display; the server checks each request.
       items:
         type: string
-        enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, evaluateCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
+        enum: [read, createCollection, validateCollection, updateCollection, reindexCollection, evaluateCollection, cancelJob, deleteCollection, deleteJob, bulkDeleteJobs, manageDocuments, manageEmbeddingServices, manageRetrievalModels, manageChatServices, manageRerankServices, manageAccessKeys, manageUsers, manageSettings, manageSourceFolders]
     AdminServerInfoResponse:
       type: object
       required: [version, release, uploads, jobStatuses, embeddingProviders, distanceMetrics, servicePresets, generation, builtinThreads, sourceFolders, ocr, jsonMapping]
@@ -5644,8 +5793,9 @@ components:
         rerankModel:
           type: [string, "null"]
           description: >-
-            A reranker from GET /v1/admin/models (rerankModels); null = off, any other id is 400. The model
-            downloads in the background when a collection turns it on. Applies at once, never needs a re-index.
+            The reranker: with no rerankServiceId one of GET /v1/admin/models (rerankModels), downloading in the
+            background when a collection turns it on; with a rerankServiceId any model that service hosts.
+            null = off. Applies at once, never needs a re-index.
         rerankCandidates:
           type: [integer, "null"]
           minimum: 5
@@ -5658,6 +5808,11 @@ components:
           description: >-
             Passages scoring lower are left out; null = no filter. If none is left the search finds nothing, as when
             the distance threshold removes everything.
+        rerankServiceId:
+          type: [string, "null"]
+          description: >-
+            The rerank services entry the model is reranked at (an external reranker); null = the built-in reranker.
+            Only ever set together with rerankModel; the service must exist (404 otherwise). Query-time only.
         hybridSearch:
           type: boolean
           description: >-
@@ -5791,8 +5946,9 @@ components:
         rerankModel:
           type: [string, "null"]
           description: >-
-            A reranker from GET /v1/admin/models (rerankModels); null = off, any other id is 400. The model
-            downloads in the background when a collection turns it on. Applies at once, never needs a re-index.
+            The reranker: with no rerankServiceId one of GET /v1/admin/models (rerankModels), downloading in the
+            background when a collection turns it on; with a rerankServiceId any model that service hosts.
+            null = off. Applies at once, never needs a re-index.
         rerankCandidates:
           type: [integer, "null"]
           minimum: 5
@@ -5805,6 +5961,11 @@ components:
           description: >-
             Passages scoring lower are left out; null = no filter. If none is left the search finds nothing, as when
             the distance threshold removes everything.
+        rerankServiceId:
+          type: [string, "null"]
+          description: >-
+            The rerank services entry the model is reranked at (an external reranker); null = the built-in reranker.
+            Only ever set together with rerankModel; the service must exist (404 otherwise). Query-time only.
         hybridSearch:
           type: boolean
           description: >-
@@ -5995,8 +6156,9 @@ components:
         rerankModel:
           type: [string, "null"]
           description: >-
-            A reranker from GET /v1/admin/models (rerankModels); null = off, any other id is 400. The model
-            downloads in the background when a collection turns it on. Applies at once, never needs a re-index.
+            The reranker: with no rerankServiceId one of GET /v1/admin/models (rerankModels), downloading in the
+            background when a collection turns it on; with a rerankServiceId any model that service hosts.
+            null = off. Applies at once, never needs a re-index.
         rerankCandidates:
           type: [integer, "null"]
           minimum: 5
@@ -6009,6 +6171,11 @@ components:
           description: >-
             Passages scoring lower are left out; null = no filter. If none is left the search finds nothing, as when
             the distance threshold removes everything.
+        rerankServiceId:
+          type: [string, "null"]
+          description: >-
+            The rerank services entry the model is reranked at (an external reranker); null = the built-in reranker.
+            Only ever set together with rerankModel; the service must exist (404 otherwise). Query-time only.
         hybridSearch:
           type: boolean
           description: >-

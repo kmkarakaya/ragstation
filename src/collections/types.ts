@@ -166,13 +166,16 @@ export type RagCollection = {
    */
   sourceFolder: string | null;
   /**
-   * Optional reranker (query time only, never a re-index): a built-in rerank model id; absent = off.
+   * Optional reranker (query time only, never a re-index): a rerank model id; absent = off.
    * rerankCandidates: passages reranked per search (absent = DEFAULT_RERANK_CANDIDATES);
    * rerankMinScore: 0..1, passages scoring lower are dropped (absent = no filter).
+   * rerankServiceId: a rerank services entry — the model is reranked for at that service instead of in-process
+   * (absent = the built-in reranker, the model one of its ids). Only meaningful together with rerankModel.
    */
   rerankModel?: string;
   rerankCandidates?: number;
   rerankMinScore?: number;
+  rerankServiceId?: string;
   /**
    * Hybrid search (query time only, never a re-index): keyword (BM25) results fused with the vector results.
    * keywordWeight: weight of the keyword ranking in the fusion; null = the default (KEYWORD_WEIGHT_DEFAULT).
@@ -415,6 +418,7 @@ export type CreateCollectionInput = {
   rerankModel?: string | null;
   rerankCandidates?: number | null;
   rerankMinScore?: number | null;
+  rerankServiceId?: string | null;
   hybridSearch?: boolean;
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
@@ -449,6 +453,8 @@ export type UpdateCollectionPatch = {
   rerankModel?: RagCollection["rerankModel"] | null;
   rerankCandidates?: RagCollection["rerankCandidates"] | null;
   rerankMinScore?: RagCollection["rerankMinScore"] | null;
+  /** null: the built-in reranker again. Only meaningful together with rerankModel. */
+  rerankServiceId?: RagCollection["rerankServiceId"] | null;
   hybridSearch?: RagCollection["hybridSearch"];
   /** null: back to the default weight. */
   keywordWeight?: RagCollection["keywordWeight"];
@@ -626,6 +632,10 @@ export type ChatService = ServiceConnection;
 export type CreateChatServiceInput = CreateServiceConnectionInput;
 export type UpdateChatServicePatch = UpdateServiceConnectionPatch;
 
+export type RerankService = ServiceConnection;
+export type CreateRerankServiceInput = CreateServiceConnectionInput;
+export type UpdateRerankServicePatch = UpdateServiceConnectionPatch;
+
 /** A tenant's choice of chat service and model for answer generation (/query). */
 export type ChatSettings = {
   tenantId: string;
@@ -713,6 +723,14 @@ export interface CollectionRegistry extends Partial<LocalModelStore> {
   updateChatService(context: RequestContext, serviceId: string, patch: UpdateChatServicePatch): Promise<ChatService>;
   /** Deletes a service; throws when it does not exist. Callers check that the tenant's chat settings do not use it. */
   deleteChatService(context: RequestContext, serviceId: string): Promise<void>;
+  listRerankServices(context: RequestContext): Promise<RerankService[]>;
+  getRerankService(context: RequestContext, serviceId: string): Promise<RerankService | null>;
+  createRerankService(context: RequestContext, input: CreateRerankServiceInput): Promise<RerankService>;
+  updateRerankService(context: RequestContext, serviceId: string, patch: UpdateRerankServicePatch): Promise<RerankService>;
+  /** Deletes a service; throws when it does not exist. Callers check that no collection reranks through it. */
+  deleteRerankService(context: RequestContext, serviceId: string): Promise<void>;
+  /** Visible collections whose reranker is the service ("in use" against its deletion). */
+  listCollectionsUsingRerankService(context: RequestContext, serviceId: string): Promise<Array<{ id: string; displayName: string }>>;
   /** The tenant's chat choice, or null when it follows the server's chat LLM (.env / config). */
   getChatSettings(context: RequestContext): Promise<ChatSettings | null>;
   setChatSettings(context: RequestContext, input: { serviceId: string; model: string }): Promise<ChatSettings>;

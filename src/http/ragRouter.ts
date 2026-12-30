@@ -6,7 +6,7 @@ import { HttpError } from "./errors.js";
 import { config, MAX_RETRIEVAL_K, type ResolvedConfig } from "../config.js";
 import type { RequestContext } from "./requestContext.js";
 import { listVisibleRagCollections, requireVisibleRagCollection, resolveReadableCollection } from "../collections/resolveReadableCollection.js";
-import { collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
+import { collectionRerankRunner, collectionSearchSettings, questionAuditDetails, searchCollection } from "../collections/searchCollection.js";
 import { normalizeMetadataFilter } from "../metadataFilter.js";
 import { resolveSearchFiles } from "../documents/searchFiles.js";
 import { auditSafeText } from "../observability/auditThrottle.js";
@@ -235,6 +235,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         keywordIndex: deps.keywordIndex,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         retrieve: deps.ragHandlers?.retrieveSources,
+        registry: deps.registry,
       });
 
       sendResult(res, stream, forCaller(context, {
@@ -320,6 +321,7 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         systemPrompt: systemPrompt.text,
         retrievalDistanceThreshold: collection.retrievalDistanceThreshold,
         ...collectionSearchSettings(collection),
+        ...(await collectionRerankRunner(collection, deps.registry, context).then((runner) => runner ? { rerankRunner: runner } : {})),
         keywordIndex: deps.keywordIndex,
         vectorStoreAdapter: deps.vectorStoreAdapter,
         context,

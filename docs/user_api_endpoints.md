@@ -926,7 +926,7 @@ An operator or an admin can turn on MMR diversity per collection ([MMR diversity
 
 ### Reranking
 
-An admin can turn on a built-in reranker per collection ([Reranking](./admin_api_endpoints.md#reranking)). Then `retrieve` and `query` (JSON and `text/event-stream`) behave as follows; a collection without a reranker is unchanged and has none of these fields.
+An admin can turn on a reranker per collection — the built-in cross-encoder or an external rerank service ([Reranking](./admin_api_endpoints.md#reranking)); which one is the collection's setting and invisible here, because both answer under the same contract: Then `retrieve` and `query` (JSON and `text/event-stream`) behave as follows; a collection without a reranker is unchanged and has none of these fields.
 
 - How a search runs, for example with `k` 5 and `rerankCandidates` 10:
   1. The search fetches the 30 closest chunks (three times the larger of `k` and `rerankCandidates`, at most 150).

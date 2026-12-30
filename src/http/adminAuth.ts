@@ -34,6 +34,7 @@ export type AdminCapability =
   | "manageEmbeddingServices"
   | "manageRetrievalModels"
   | "manageChatServices"
+  | "manageRerankServices"
   | "manageAccessKeys"
   | "manageUsers"
   | "manageSettings"
@@ -114,6 +115,7 @@ const ADMIN_CAPABILITIES: AdminCapability[] = [
   "manageEmbeddingServices",
   "manageRetrievalModels",
   "manageChatServices",
+  "manageRerankServices",
   "manageAccessKeys",
   "manageUsers",
   "manageSettings",
@@ -186,6 +188,12 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "GET", pattern: /^\/v1\/admin\/chat-settings\/system-prompt\/?$/, capability: "read", actionTokenRequired: false },
   { method: "PUT", pattern: /^\/v1\/admin\/chat-settings\/system-prompt\/?$/, capability: "manageChatServices", actionTokenRequired: true },
   { method: "DELETE", pattern: /^\/v1\/admin\/chat-settings\/system-prompt\/?$/, capability: "manageChatServices", actionTokenRequired: true },
+  { method: "GET", pattern: /^\/v1\/admin\/rerank-services\/?$/, capability: "read", actionTokenRequired: false },
+  // A connection test only reads GET /models (like the other services): no action token, but admins only.
+  { method: "POST", pattern: /^\/v1\/admin\/rerank-services\/test\/?$/, capability: "manageRerankServices", actionTokenRequired: false },
+  { method: "POST", pattern: /^\/v1\/admin\/rerank-services\/?$/, capability: "manageRerankServices", actionTokenRequired: true },
+  { method: "PATCH", pattern: /^\/v1\/admin\/rerank-services\/[^/]+\/?$/, capability: "manageRerankServices", actionTokenRequired: true },
+  { method: "DELETE", pattern: /^\/v1\/admin\/rerank-services\/[^/]+\/?$/, capability: "manageRerankServices", actionTokenRequired: true },
   { method: "GET", pattern: /^\/v1\/admin\/audit-log\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/audit-log\/operations\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/audit-log\/access-keys\/?$/, capability: "read", actionTokenRequired: false },

@@ -31,7 +31,7 @@ Notes:
 
 - `x-tenant-id` and `x-user-id` matter only on the public `/v1/rag` API, and only when it does not require an access key (Settings > Apps & websites).
 - `/v1/admin/**` derives tenant (`default`) and user from the authenticated session and ignores incoming `x-tenant-id` and `x-user-id`.
-- Validation endpoints (`POST .../validate`) and the connection tests (`POST /v1/admin/embedding-services/test`, `POST /v1/admin/chat-services/test`) need no action token because they do not change stored state; the tests still need their capability (admins).
+- Validation endpoints (`POST .../validate`) and the connection tests (`POST /v1/admin/embedding-services/test`, `POST /v1/admin/chat-services/test`, `POST /v1/admin/rerank-services/test`) need no action token because they do not change stored state; the tests still need their capability (admins).
 
 ## Collection Configuration Fields
 
@@ -518,7 +518,8 @@ A collection can rerank its search results with a built-in cross-encoder model: 
 
 | Field | Meaning |
 | --- | --- |
-| `rerankModel` | A model id from [`GET /v1/admin/models`](#get-v1adminmodels) (`rerankModels`); `null` = off. Any other id is `400 INVALID_REQUEST_BODY`. |
+| `rerankModel` | With no `rerankServiceId`: a model id from [`GET /v1/admin/models`](#get-v1adminmodels) (`rerankModels`), any other id is `400 INVALID_REQUEST_BODY`. With a `rerankServiceId`: any model that service hosts. `null` = off. |
+| `rerankServiceId` | The id of a [rerank service](#rerank-services) the model is reranked at (an external reranker); `null` = the built-in reranker. Only ever set together with `rerankModel` (a service without a model is `400`); a service that does not exist is `404 RERANK_SERVICE_NOT_FOUND`. |
 | `rerankCandidates` | How many passages are scored per search, 5-50; `null` = the server default (`GET /v1/admin/server-info` `reranking.defaultCandidates`). At least `retrievalK` are always scored. |
 | `rerankMinScore` | 0-1; passages scoring lower are left out; `null` = no filter. If none is left, the search finds nothing, exactly as when the distance threshold removes everything. |
 
@@ -526,6 +527,7 @@ A collection can rerank its search results with a built-in cross-encoder model: 
 - Admin responses for a collection with `rerankModel` set include `rerankModelState`: `{ "state": "not_downloaded" | "downloading" | "loading" | "ready" | "failed", "error"?: string }`.
 - Until the model is `ready`, searches keep working: the passages come back in vector order (fused order with [hybrid search](#hybrid-search)) and the response says `rerank.applied: false` with a `reason` (see [user_api_endpoints.md](./user_api_endpoints.md#reranking)).
 - How a reranked search runs and how much it costs under load: [concurrency.md](./concurrency.md#reranking).
+- **External reranker**: with `rerankServiceId` set, the candidates are reranked by that service instead of the built-in model — the same fallback contract applies (a service that is unreachable, too slow or answers wrongly keeps the search in vector order with `rerank.applied: false` and the reason; document text is never sent anywhere else). A collection's `rerankModelState` is omitted for a service model: the service's reachability is what the services list answers, not a download state. Switching between the built-in reranker and a service — or between services — is query-time only and never needs a re-index.
 
 ## Hybrid search
 
@@ -1267,6 +1269,32 @@ Any signed-in user. The tenant's default prompt, with what an editor needs:
 
 Restores the built-in prompt as the default → `200`, the same shape as GET (`source: "builtin"`). Needs `manageChatServices` and an action token. Audited as `chat_system_prompt_reset`.
 
+## Rerank services
+
+A rerank service is an external reranker a collection can use instead of the built-in cross-encoder ([Reranking](#reranking)): any service answering the shared rerank shape — `POST {baseUrl}/rerank` with `{ "model", "query", "documents", "top_n" }` and a `{ "results": [{ "index", "relevance_score" }] }` answer, as Jina, Cohere and the OpenAI-compatible serving stacks (TEI, vLLM, Infinity) do. The endpoints are the shared service-connection endpoints, so everything said about [embedding services](#embedding-services) applies: tenant-scoped, keys in plain text in the registry but never returned, `http`/`https` only, redirects never followed, a duplicate base URL is a warning not an error, and changes take effect on the next search without a restart.
+
+Which service a collection reranks through is a collection setting (`rerankServiceId` + `rerankModel`, see [Reranking](#reranking)) — unlike the chat choice there is no tenant-wide default reranker. Deleting a service that collections still use is `409 RERANK_SERVICE_IN_USE`; a service deleted out from under a collection never breaks its searches — they keep vector order with `rerank.applied: false` and the reason. Managing services needs the `manageRerankServices` capability (admin role).
+
+### `GET /v1/admin/rerank-services`
+
+→ `200`: `{ "services": [...], "warnings": [...] }`, the shared service shape (`id`, `name`, `baseUrl`, `apiKeyConfigured`, `maxParallelRequests`, `collections`, `createdAt`, `updatedAt`; never the key).
+
+### `POST /v1/admin/rerank-services`
+
+`{ "name", "baseUrl", "apiKey"?, "maxParallelRequests"? }` → `201` with the service. Needs an action token.
+
+### `POST /v1/admin/rerank-services/test`
+
+`{ "serviceId" }` or `{ "baseUrl", "apiKey"? }` → `200` `{ id, name, ok, reachable, authOk, models, error? }`: a free `GET {baseUrl}/models` check, never a rerank. No action token (nothing is stored).
+
+### `PATCH /v1/admin/rerank-services/:serviceId`
+
+`{ "name"?, "baseUrl"?, "apiKey"?, "maxParallelRequests"? }` → `200`; `apiKey: null` removes the key. Needs an action token; audited with the changed fields (the key only as changed/removed, never its value).
+
+### `DELETE /v1/admin/rerank-services/:serviceId`
+
+→ `204`; `409 RERANK_SERVICE_IN_USE` while a collection reranks through it (`details.collections`). Needs an action token.
+
 ## Documents of a collection
 
 Upload, list, open, replace and delete the documents of a collection. Every collection's uploaded documents live in its own folder, `data/collections/<collection id>` (a collection can instead read a [server folder](#server-folders), read-only). The admin panel's Documents tab uses exactly these endpoints.
@@ -1867,6 +1895,8 @@ Rules:
 | `NOT_ENOUGH_DISK_SPACE` | `507` | Not enough free disk space to download the retrieval model |
 | `CHAT_SERVICE_NOT_FOUND` | `404` | The chat service does not exist for this tenant (also `PUT /chat-settings` with an unknown `serviceId`) |
 | `CHAT_SERVICE_IN_USE` | `409` | The chat service is the tenant's chat choice (`details.chatSettings`) |
+| `RERANK_SERVICE_NOT_FOUND` | `404` | The rerank service does not exist for this tenant (also when a collection names an unknown `rerankServiceId`) |
+| `RERANK_SERVICE_IN_USE` | `409` | The rerank service is still the reranker of collections (`details.collections`) |
 | `CHAT_MODEL_MISSING` | `422` | `PUT /chat-settings`: the chat service does not offer the model (`details.availableModels`) |
 | `ACCESS_KEY_NOT_FOUND` | `404` | The access key does not exist for this tenant (or, for snippets, not for this collection) |
 | `COLLECTION_STORAGE_INCONSISTENT` | `503` | Document delete: the document's chunks could not be removed from the search index (the vector store unreachable); nothing was deleted, retry later |

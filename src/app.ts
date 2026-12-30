@@ -94,6 +94,8 @@ export type AppDependencies = {
     checkChatProvider?: typeof checkChatProvider;
     /** Free GET /models check of one chat service (POST /v1/admin/chat-services/test, GET /v1/admin/models). */
     checkChatConnection?: typeof listChatConnectionModels;
+    /** Free GET /models check of one rerank service (POST /v1/admin/rerank-services/test). */
+    checkRerankConnection?: typeof import("./http/rerankServiceRoutes.js").listRerankConnectionModels;
   };
   /** Removes a deleted document's chunks from the active index (the vector store). */
   documentIndex?: {

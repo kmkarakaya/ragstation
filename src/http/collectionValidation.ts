@@ -67,6 +67,7 @@ export type CollectionValidationDraft = {
   rerankModel?: string | null;
   rerankCandidates?: number | null;
   rerankMinScore?: number | null;
+  rerankServiceId?: string | null;
   hybridSearch?: boolean;
   keywordWeight?: number | null;
   neighbourPassages?: boolean;
@@ -96,7 +97,7 @@ function makeIssue(
   return recommendedAction ? { code, message, recommendedAction } : { code, message };
 }
 
-const RERANK_FIELDS = ["rerankModel", "rerankCandidates", "rerankMinScore"];
+const RERANK_FIELDS = ["rerankModel", "rerankCandidates", "rerankMinScore", "rerankServiceId"];
 
 const IMMEDIATE_FIELDS = new Set([
   "displayName",
@@ -107,6 +108,7 @@ const IMMEDIATE_FIELDS = new Set([
   "rerankModel",
   "rerankCandidates",
   "rerankMinScore",
+  "rerankServiceId",
   "hybridSearch",
   "keywordWeight",
   "neighbourPassages",
@@ -146,6 +148,7 @@ const VALIDATION_FIELD_ORDER = [
   "rerankModel",
   "rerankCandidates",
   "rerankMinScore",
+  "rerankServiceId",
   "hybridSearch",
   "keywordWeight",
   "neighbourPassages",
@@ -223,6 +226,7 @@ export function buildCreateCollectionInput(
     rerankModel: input.rerankModel,
     rerankCandidates: input.rerankCandidates,
     rerankMinScore: input.rerankMinScore,
+    rerankServiceId: input.rerankServiceId,
     hybridSearch: input.hybridSearch ?? runtimeConfig.collectionDefaults.hybridSearch,
     keywordWeight: input.keywordWeight,
     neighbourPassages: input.neighbourPassages ?? runtimeConfig.collectionDefaults.neighbourPassages,
@@ -290,6 +294,7 @@ export function buildCreateValidationDraft(
     rerankModel: input.rerankModel ?? null,
     rerankCandidates: input.rerankCandidates ?? null,
     rerankMinScore: input.rerankMinScore ?? null,
+    rerankServiceId: input.rerankServiceId ?? null,
     hybridSearch: input.hybridSearch ?? false,
     keywordWeight: input.keywordWeight ?? null,
     neighbourPassages: input.neighbourPassages ?? false,

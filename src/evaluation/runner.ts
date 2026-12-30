@@ -10,6 +10,7 @@ import type { KeywordIndex } from "../keywordIndex/store.js";
 import { RagQueryError, retrieveSources, vectorStoreErrorToRagQueryError, type RetrievalResult } from "../rag.js";
 import { DEFAULT_RERANK_CANDIDATES } from "../reranking/models.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
+import { resolveRerankRunner } from "../reranking/services.js";
 import { erroredQuestionResult, measureQuestion, summarizeResults } from "./measure.js";
 import { effectiveSearchSettings } from "./overrides.js";
 import { EVAL_CONSECUTIVE_ERROR_LIMIT, EVAL_MEASURE_DEPTH, type EvalOverrides, type EvalQuestionResult, type EvalRun } from "./types.js";
@@ -172,12 +173,24 @@ async function executeEvalRun(
     // reranker and sizes its candidate pools by k, which no arithmetic on the deep ordering reproduces.
     // With a reranker the measured depth is its pool, as a live search sizes it: a deeper k would widen the pool
     // and hide what rerankCandidates does. A pool holds at least 5, so hit@5 stays hit@5.
+    // A collection reranking through an external service is measured through it too — never silently in vector
+    // order — when the run searches with the collection's own reranker. An override switching the model switches
+    // the measurement to the built-in reranker, as the override's promise is. The searched object carries the
+    // service only then, so both searches — the measured one (given the runner below) and the live one (whose
+    // searchCollection resolves it from the registry) — rerank the same way.
+    const useExternalRerank = Boolean(settings.rerankModel
+      && settings.rerankModel === collection.rerankModel
+      && collection.rerankServiceId);
+    const evalRerankRunner = useExternalRerank
+      ? await resolveRerankRunner({ registry: deps.registry, context, serviceId: collection.rerankServiceId! })
+      : undefined;
     const measureK = settings.rerankModel
       ? Math.max(settings.rerankCandidates ?? DEFAULT_RERANK_CANDIDATES, settings.retrievalK)
       : Math.max(EVAL_MEASURE_DEPTH, settings.retrievalK);
     // Neighbouring passages add context around the passages found and never change them.
     const searched: RagCollection = { ...indexed, ...settings, rerankModel: settings.rerankModel ?? undefined,
-      rerankCandidates: settings.rerankCandidates ?? undefined, rerankMinScore: settings.rerankMinScore ?? undefined, neighbourPassages: false };
+      rerankCandidates: settings.rerankCandidates ?? undefined, rerankMinScore: settings.rerankMinScore ?? undefined, neighbourPassages: false,
+      rerankServiceId: useExternalRerank ? collection.rerankServiceId : undefined };
     const passagesOf = (search: RetrievalResult) => {
       assertRequestedStepsRan(search);
       return search.sources.flatMap((source) =>
@@ -209,6 +222,7 @@ async function executeEvalRun(
           vectorStoreAdapter: deps.vectorStoreAdapter,
           context,
           collectionVerified: true,
+          ...(evalRerankRunner ? { rerankRunner: evalRerankRunner } : {}),
         }));
         const startedAt = Date.now();
         const { result: live } = await searchCollection(question.question, {
@@ -219,6 +233,7 @@ async function executeEvalRun(
           keywordIndex: deps.keywordIndex,
           vectorStoreAdapter: deps.vectorStoreAdapter,
           retrieve,
+          registry: deps.registry,
         });
         const elapsed = (live as { timings?: { totalMs?: number } }).timings?.totalMs ?? Date.now() - startedAt;
         results.push(measureQuestion(question, measured, passagesOf(live), settings.retrievalDistanceThreshold, Math.round(elapsed)));

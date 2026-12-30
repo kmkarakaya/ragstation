@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -570,6 +570,59 @@ describe("the evaluation API", () => {
       headers: tenantHeaders,
     });
     assert.equal(bad.status, 400);
+  });
+
+  it("a collection reranking through an external service is measured through it, and an override leaves it out", async () => {
+    const { registry: reg } = await start();
+    const service = await reg.createRerankService(tenantA, { displayName: "Reranker", baseUrl: "http://reranker/v1", apiKey: "k1" });
+    const collection = await seedReadyCollection(reg);
+    await reg.updateCollection(tenantA, collection.id, { rerankModel: "ext-reranker-x", rerankServiceId: service.id } as never);
+    await call("PUT", `/v1/admin/collections/${collection.id}/evaluation/questions`, {
+      body: { questions: [QUESTIONS[0]] },
+      headers: tenantHeaders,
+    });
+    retrieveAnswer = () => ({ sources: [] });
+
+    const run = async (overrides?: Record<string, unknown>) => {
+      retrieveCalls = [];
+      const started = await call("POST", `/v1/admin/collections/${collection.id}/evaluation/runs`, {
+        body: overrides ? { overrides } : {},
+        headers: tenantHeaders,
+      });
+      assert.equal(started.status, 201);
+      await waitFor(async () => {
+        const poll = await call("GET", `/v1/admin/collections/${collection.id}/evaluation/runs/${started.body.run.id}`, { headers: tenantHeaders });
+        return poll.body.run.status === "done" || poll.body.run.status === "failed";
+      }, "evaluation run finishes", 30_000, 100);
+      return started.body.run.id;
+    };
+
+    // The collection's own reranker: both searches go through the external service — the measured one is given
+    // the runner directly, the live one resolves it inside searchCollection. Never silently in vector order.
+    await run();
+    assert.equal(retrieveCalls.length, 2);
+    for (const [i, what] of [[0, "measured"], [1, "live"]] as const) {
+      const options = retrieveCalls[i].options as { rerank?: { model?: string }; rerankRunner?: unknown };
+      assert.equal(options.rerank?.model, "ext-reranker-x", `${what} search scores with the service's model`);
+      assert.equal(typeof options.rerankRunner, "function", `${what} search carries the external runner`);
+    }
+
+    // An override switching the reranker off: no rerank object, no runner, in either search.
+    await run({ rerankModel: null });
+    for (const [i, what] of [[0, "measured"], [1, "live"]] as const) {
+      const options = retrieveCalls[i].options as { rerank?: unknown; rerankRunner?: unknown };
+      assert.equal(options.rerank, undefined, `${what}: switched off is switched off`);
+      assert.equal(options.rerankRunner, undefined, `${what}: no external runner`);
+    }
+
+    // An override naming another model reads in built-in terms (the override's promise): the rerank object is
+    // there, but the external service is not — a different model is never sent to a service it was not chosen for.
+    await run({ rerankModel: DEFAULT_BUILTIN_RERANK_MODEL });
+    for (const [i, what] of [[0, "measured"], [1, "live"]] as const) {
+      const options = retrieveCalls[i].options as { rerank?: { model?: string }; rerankRunner?: unknown };
+      assert.equal(options.rerank?.model, DEFAULT_BUILTIN_RERANK_MODEL, `${what}: the override's model`);
+      assert.equal(options.rerankRunner, undefined, `${what}: the service stays out of it`);
+    }
   });
 
   it("question ids the client sends are kept, so a question can be followed across edits and runs", async () => {
