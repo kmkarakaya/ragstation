@@ -13,6 +13,7 @@ import { loadCollections } from "./views/collections.js";
 import { bindDocumentsTabEvents } from "./views/documents.js";
 import { bindSourceFolderEvents } from "./views/sourceFolder.js";
 import { setupChatbotTab } from "./views/chatbot.js";
+import { setupEvaluationTab } from "./views/evaluation.js";
 import { setupUseInAppTab } from "./views/useInApp.js";
 import { embeddingModelHint, embeddingModelOptions, loadModelDiscovery, reconcileEmbeddingModelField, saveCollection, syncEmbeddingReindexNote, syncJsonMetadataInputState, syncModelDiscoveryPanel } from "./views/editor.js";
 import { loadHealth } from "./views/health.js";
@@ -354,6 +355,7 @@ export function bindEvents() {
     setupUseInAppTab();
     setupPlaygroundFiles();
     setupChatbotTab();
+    setupEvaluationTab();
     bindEmbeddingServicesEvents();
     bindLocalModelsEvents();
 

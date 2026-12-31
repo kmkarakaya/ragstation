@@ -809,6 +809,7 @@
                 <button type="button" role="tab" aria-controls="tab-ready" aria-selected="true" data-tab="ready" class="tab-btn active px-4 py-2 text-sm font-medium border-b-2 border-indigo-600 text-indigo-600">Status</button>
                 <button type="button" role="tab" aria-controls="tab-files" aria-selected="false" data-tab="files" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Documents</button>
                 <button type="button" role="tab" aria-controls="tab-playground" aria-selected="false" data-tab="playground" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Try it</button>
+                <button type="button" role="tab" aria-controls="tab-evaluation" aria-selected="false" data-tab="evaluation" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Evaluation</button>
                 <button type="button" role="tab" aria-controls="tab-keys" aria-selected="false" data-tab="keys" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Access keys</button>
                 <button type="button" role="tab" aria-controls="tab-use" aria-selected="false" data-tab="use" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">Code samples</button>
                 <button type="button" role="tab" aria-controls="tab-assistants" aria-selected="false" data-tab="assistants" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-700">MCP</button>
@@ -903,6 +904,50 @@
                         <span class="text-slate-500 italic">Results will appear here...</span>
                     </div>
                 </div>
+            </div>
+
+            <!-- Tab: Evaluation (/v1/admin/collections/:id/evaluation/...). Everything dynamic renders from
+                 evaluation.js: the question-set editor, the new-run overrides, the runs and the comparison.
+                 The static markup is the skeleton they fill, so the tab reads in the same order it is used:
+                 write the questions, run them, compare two runs. -->
+            <div id="tab-evaluation" role="tabpanel" aria-label="Evaluation" class="tab-content hidden space-y-8">
+                <p class="text-sm text-slate-600">Measure whether search finds the right passage in this collection's own documents: a set of questions with the document each answer is in, run through the real retrieval path. Two runs of one set answer which settings suit this collection best.</p>
+                <p id="evalRoleNote" class="hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"></p>
+
+                <section class="space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold uppercase text-slate-500">Question set</h3>
+                        <span id="evalQuestionsStatus" class="text-xs text-slate-500"></span>
+                    </div>
+                    <div id="evalQuestionsError" class="hidden rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"></div>
+                    <div id="evalQuestionsEditor" class="space-y-3"></div>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button id="evalAddQuestion" type="button" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Add question</button>
+                        <button id="evalSaveQuestions" type="button" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">Save question set</button>
+                        <span id="evalQuestionsHint" class="text-xs text-slate-500"></span>
+                    </div>
+                </section>
+
+                <section class="space-y-3">
+                    <h3 class="text-sm font-bold uppercase text-slate-500">New run</h3>
+                    <p class="text-xs text-slate-500">Every setting starts as the collection's own; change only what this run should do differently. Nothing is saved to the collection.</p>
+                    <div id="evalOverridesForm" class="grid grid-cols-1 gap-3 sm:grid-cols-2"></div>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button id="evalStartRun" type="button" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">Start run</button>
+                        <span id="evalStartError" class="text-xs text-rose-700"></span>
+                    </div>
+                    <div id="evalRunProgress" class="hidden rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900"></div>
+                </section>
+
+                <section class="space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold uppercase text-slate-500">Runs</h3>
+                        <span id="evalRunsHint" class="text-xs text-slate-500"></span>
+                    </div>
+                    <div id="evalRunsError" class="hidden rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"></div>
+                    <div id="evalRunsList" class="space-y-2"></div>
+                    <div id="evalComparison" class="space-y-4"></div>
+                </section>
             </div>
 
             <!-- Tab: Access keys (/v1/admin/collections/:id/access-keys). The code that carries a key is in the

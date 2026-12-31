@@ -124,7 +124,7 @@ describe("admin panel MCP test", () => {
   it("gives the MCP content a tab of its own, after the code tab, and shows nothing MCP in the key and code tabs", async () => {
     const html = await readAdminFile("index.html");
     const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(tabs, ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"],
+    assert.deepEqual(tabs, ["ready", "files", "playground", "evaluation", "keys", "use", "assistants", "chatbot", "editor"],
       "the MCP tab sits between the Code samples tab and the Chatbot prompt tab");
     assert.ok(html.includes('id="tab-assistants" role="tabpanel"'));
     // Every MCP item is in the new tab and in no other place of the page: once, not twice.

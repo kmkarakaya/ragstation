@@ -157,7 +157,7 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("Add one under Embedding services in the left menu"));
   });
 
-  it("names the collection's eight tabs in order, and the bar wraps instead of scrolling", async () => {
+  it("names the collection's nine tabs in order, and the bar wraps instead of scrolling", async () => {
     const html = await readAdminFile("index.html");
     const bar = html.slice(html.indexOf('<div role="tablist"'), html.indexOf("</div>", html.indexOf('data-tab="editor"')));
     const buttons = [...bar.matchAll(/<button[^>]*data-tab="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map((match) => ({
@@ -167,11 +167,11 @@ describe("admin panel static contract", () => {
     }));
 
     assert.deepEqual(buttons.map((button) => button.label),
-      ["Status", "Documents", "Try it", "Access keys", "Code samples", "MCP", "Chatbot prompt", "Settings"],
+      ["Status", "Documents", "Try it", "Evaluation", "Access keys", "Code samples", "MCP", "Chatbot prompt", "Settings"],
       "the tabs, in the order the bar shows them");
     // The ids are the panel's own, and the names behind the addresses in admin/js/router.js.
     assert.deepEqual(buttons.map((button) => button.tab),
-      ["ready", "files", "playground", "keys", "use", "assistants", "chatbot", "editor"]);
+      ["ready", "files", "playground", "evaluation", "keys", "use", "assistants", "chatbot", "editor"]);
     for (const button of buttons) {
       assert.equal(button.controls, `tab-${button.tab}`, `the ${button.label} tab selects its own panel`);
       assert.ok(html.includes(`id="tab-${button.tab}" role="tabpanel"`), `the ${button.label} panel is in the page`);
@@ -193,7 +193,7 @@ describe("admin panel static contract", () => {
     assert.ok(html.includes('id="tab-use" role="tabpanel"'));
     assert.ok(js.includes('keys: "access-keys"'), "the keys tab has its own route");
     assert.ok(js.includes('use: "use-in-your-app"'), "and the code tab keeps the route the API tab had");
-    assert.ok(js.includes("elements.playgroundTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
+    assert.ok(js.includes("elements.playgroundTabBtn, elements.evaluationTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn]"), "hidden while a collection is being created");
     // One key list for both tabs and for the MCP tab's picker: the fetch of the keys is one function, called by
     // whichever tab is opened, and the access key form's dot marks the tab the form now sits in.
     assert.ok(view.includes("export async function loadAccessKeysTab()"), "the keys tab has its own loader");
@@ -239,6 +239,41 @@ describe("admin panel static contract", () => {
     assert.ok(js.includes("/chat-settings/system-prompt"));
     assert.ok(card.includes('canAdminAction("manageChatServices")') && card.includes('method: "DELETE"'));
     assert.ok(!js.includes("__NO_ANSWER_FROM_CONTEXT__"), "the no-answer signal comes from the API");
+  });
+
+  it("measures retrieval in the Evaluation tab through the evaluation API", async () => {
+    const [html, js] = await Promise.all([readAdminFile("index.html"), readAdminScripts()]);
+    const tab = await readAdminFile("js/views/evaluation.js");
+
+    // The tab sits right after Try it, as the design review settled, and has its own route and help topic.
+    assert.ok(html.indexOf('data-tab="playground"') < html.indexOf('data-tab="evaluation"') && html.indexOf('data-tab="evaluation"') < html.indexOf('data-tab="keys"'));
+    assert.ok(html.includes('id="tab-evaluation" role="tabpanel"'));
+    assert.ok(js.includes('evaluation: "evaluation"'), "the tab has its own route");
+    assert.ok(js.includes('evaluation: { label: "Evaluation"'), "and its own help topic");
+    // A client of the evaluation API alone: the question set read and replaced, the run started, polled,
+    // cancelled and deleted — every write with an action token, as everywhere in the panel.
+    assert.ok(tab.includes('/evaluation`') || tab.includes("/evaluation"), "the routes are the collection's evaluation routes");
+    assert.ok(tab.includes('`${evaluationBaseUrl(collection.id)}/questions`'));
+    assert.ok(tab.includes('method: "PUT"'), "the question set is replaced as one set");
+    assert.ok(tab.includes('`${evaluationBaseUrl(collection.id)}/runs`'));
+    assert.ok(tab.includes("cancel"), "a run can be cancelled");
+    assert.ok((tab.match(/adminMutationRequest/g) ?? []).length >= 4, "questions, start, cancel and delete all go through the action-token mutation");
+    // The capability is the API's own: reads stay open to every role, the writes follow evaluateCollection.
+    assert.ok(tab.includes('canAdminAction("evaluateCollection")'));
+    // Nothing is copied into the panel: the reranker models come from the model discovery, the ranges from
+    // server-info, the field labels are the form's own list.
+    assert.ok(tab.includes("state.modelDiscovery?.rerankModels"), "reranker models come from GET /v1/admin/models");
+    assert.ok(tab.includes("state.serverInfo?.reranking") && tab.includes("state.serverInfo?.hybridSearch") && tab.includes("state.serverInfo?.mmr"), "ranges come from server-info");
+    assert.ok(!tab.includes("jina-reranker") && !tab.includes("bge-reranker"), "no model id is hard-coded");
+    // The question set joins the unsaved-changes tracking of the panel, its dot on the Evaluation tab.
+    assert.ok(tab.includes('id: "evaluation-questions"'));
+    assert.ok(tab.includes('dot: { tab: "evaluation" }'));
+    assert.ok(tab.includes('scope: "inspector"'));
+    // The comparison is display, not a verdict: aligned by the question id the API keeps stable, and the
+    // settings diff is read from the runs' own recorded settings — a run without them is marked, never guessed.
+    assert.ok(tab.includes("alignRunResults"));
+    assert.ok(tab.includes("diffRunSettings"));
+    assert.ok(tab.includes("not comparable"));
   });
 
   it("manages embedding services through the embedding services API in their own view", async () => {

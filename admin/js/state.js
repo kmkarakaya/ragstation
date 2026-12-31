@@ -317,6 +317,7 @@ export const elements = {
     tabContents: document.querySelectorAll(".tab-content"),
     readyTabBtn: document.querySelector('.tab-btn[data-tab="ready"]'),
     playgroundTabBtn: document.querySelector('.tab-btn[data-tab="playground"]'),
+    evaluationTabBtn: document.querySelector('.tab-btn[data-tab="evaluation"]'),
     filesTabBtn: document.querySelector('.tab-btn[data-tab="files"]'),
     keysTabBtn: document.querySelector('.tab-btn[data-tab="keys"]'),
     useTabBtn: document.querySelector('.tab-btn[data-tab="use"]'),

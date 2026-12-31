@@ -34,6 +34,7 @@ export const HELP_TOPICS = {
         ready: { label: "Status", path: "docs/user_api_endpoints.md#get-v1ragcollectionscollectionidready" },
         files: { label: "Documents", path: "README.md#level-2--search-your-own-documents" },
         playground: { label: "Try it", path: "docs/user_api_endpoints.md#post-v1ragcollectionscollectionidretrieve" },
+        evaluation: { label: "Evaluation", path: "docs/admin_api_endpoints.md#evaluation" },
         keys: { label: "Access keys", path: "docs/user_api_endpoints.md#access-keys-websites-and-cors" },
         use: { label: "Code samples", path: "README.md#put-a-collection-into-an-app-or-a-website" },
         assistants: { label: "MCP", path: "docs/user_api_endpoints.md#mcp-server-post-v1ragmcp" },

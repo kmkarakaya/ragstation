@@ -10,6 +10,7 @@ import { API, elements, state } from "../state.js";
 import { disposeScope, guardNavigation } from "../unsavedUi.js";
 import { chatServiceName, loadChatSettings } from "./chatSettings.js";
 import { loadChatbotTab, resetChatbotTab } from "./chatbot.js";
+import { loadEvaluationTab, resetEvaluationTab } from "./evaluation.js";
 import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } from "./collections.js";
 import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
@@ -324,6 +325,7 @@ export async function openInspector(id, options = {}) {
         clearEditorForm();
         resetFilesTab();
         resetChatbotTab();
+        resetEvaluationTab();
         resetAccessKeyForm();
         elements.inspectorTitle.textContent = "New collection";
         clearNode(elements.inspectorStatusBadge);
@@ -357,6 +359,7 @@ export async function openInspector(id, options = {}) {
     elements.btnSave.textContent = "Save changes";
     resetFilesTab();
     resetChatbotTab();
+    resetEvaluationTab();
     resetAccessKeyForm();
     resetReadinessAndPlayground("Readiness has not been loaded yet.");
     resetPhysicalCollectionsSection({ message: "Loading the index versions..." });
@@ -451,6 +454,7 @@ export function activateTab(tabName) {
     if (tabName === "use" && state.selectedCollection) loadCodeTab();
     if (tabName === "assistants" && state.selectedCollection) loadAssistantsTab();
     if (tabName === "chatbot" && state.selectedCollection) loadChatbotTab();
+    if (tabName === "evaluation" && state.selectedCollection) void loadEvaluationTab();
 }
 
 export function switchTab(tabName) {
@@ -474,7 +478,7 @@ export function switchTab(tabName) {
 }
 
 export function setCollectionTabsEnabled(enabled) {
-    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn].forEach((button) => {
+    [elements.readyTabBtn, elements.filesTabBtn, elements.playgroundTabBtn, elements.evaluationTabBtn, elements.keysTabBtn, elements.useTabBtn, elements.assistantsTabBtn, elements.chatbotTabBtn].forEach((button) => {
         if (!button) return;
         button.classList.toggle("hidden", !enabled);
         button.disabled = !enabled;
