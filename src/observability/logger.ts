@@ -220,6 +220,14 @@ export function getHttpOperationTarget(req: Request): { operation: string; colle
       };
     }
 
+    const tryMatch = /^\/v1\/admin\/collections\/([^/]+)\/try$/.exec(req.path);
+    if (tryMatch) {
+      return {
+        collectionId: decodeURIComponent(tryMatch[1] ?? ""),
+        operation: "try",
+      };
+    }
+
     const reindexMatch = /^\/v1\/admin\/collections\/([^/]+)\/reindex$/.exec(req.path);
     if (reindexMatch) {
       return {

@@ -55,6 +55,7 @@ async function codeRoutes(): Promise<{ routes: Set<string>; anyMethods: Set<stri
     "src/http/chatRoutes.ts",
     "src/http/localModelRoutes.ts",
     "src/http/evaluationRoutes.ts",
+    "src/http/tryRoutes.ts",
   ];
   for (const file of adminFiles) routes.push(...literalRoutes(await read(file), "/v1/admin"));
   routes.push(...literalRoutes(await read("src/http/ragRouter.ts"), "/v1/rag"));

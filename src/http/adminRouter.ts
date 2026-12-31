@@ -63,6 +63,7 @@ import { registerAccessKeyRoutes } from "./accessKeyRoutes.js";
 import { registerLocalModelRoutes } from "./localModelRoutes.js";
 import { registerSnippetRoutes } from "./snippetRoutes.js";
 import { registerEvaluationRoutes } from "./evaluationRoutes.js";
+import { registerTryRoutes } from "./tryRoutes.js";
 import { assertEmbeddingAvailable } from "./modelAvailability.js";
 import { vectorStoreAdapterFor } from "../vectorStores/index.js";
 import type { VectorStoreAdapter } from "../vectorStores/types.js";
@@ -794,6 +795,18 @@ export function createAdminRouter(deps: AppDependencies, runtimeConfig: Resolved
     retrieve: deps.evaluation?.retrieve,
     enqueue: deps.evaluation?.enqueue,
     requireVisibleCollection,
+  }, { middleware: [requireRegistry] });
+
+  // ---- Trying search settings in the Try it tab (/v1/admin/collections/:id/try) ----
+
+  registerTryRoutes(router, {
+    registry: deps.registry!,
+    runtimeConfig,
+    keywordIndex: deps.keywordIndex,
+    vectorStoreAdapter,
+    jobRunner: deps.jobRunner,
+    logEvent: deps.logEvent,
+    ragHandlers: deps.ragHandlers,
   }, { middleware: [requireRegistry] });
 
   /**

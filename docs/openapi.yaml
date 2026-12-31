@@ -1810,6 +1810,60 @@ paths:
           $ref: "#/components/responses/ApiError"
         "409":
           $ref: "#/components/responses/ApiError"
+  /v1/admin/collections/{collectionId}/try:
+    post:
+      tags: [Admin Collections]
+      operationId: tryCollectionSearch
+      summary: Try one search with other query-time settings (read)
+      description: >-
+        Runs one search with other query-time settings than the collection's own — the panel's Try it tab —
+        and writes nothing: saving the values that worked is a separate, explicit collection update. The search
+        is the one retrieval pipeline of `POST /v1/rag/collections/{id}/retrieve`, never a second implementation,
+        and the answer has the same shape (streaming with `Accept: text/event-stream` included). `overrides` is
+        the evaluation overrides' own object — same keys, ranges and errors — laid over the collection's settings
+        for this one search (absent keys keep the collection's; an explicit null means the default or the feature
+        off); absent overrides, the try is exactly the retrieve the public API answers. A try has no side effects:
+        an override naming a reranker that is not downloaded on the server is 422 RERANK_MODEL_NOT_DOWNLOADED —
+        downloading stays under Retrieval models. Signed-in panel users only, every role that may read the
+        collection (an access key always searches with the collection's own settings, through the public API).
+        The audit log records the search as the operation `try`, with the overrides, so it can be told apart
+        from an ordinary search.
+      security:
+        - AdminSessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/CollectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrySearchRequest"
+      responses:
+        "200":
+          description: Retrieved source chunks, as /retrieve answers them
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetrieveResponse"
+            text/event-stream:
+              schema:
+                type: string
+                description: "event: stage (RequestStageEvent), then event: result (RetrieveResponse) or event: error (ApiErrorResponse)."
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "422":
+          $ref: "#/components/responses/ApiError"
+
   /v1/admin/collections/{collectionId}/validate:
     post:
       tags: [Admin Collections]
@@ -6958,6 +7012,30 @@ components:
       type: object
       additionalProperties: false
       properties:
+        overrides:
+          $ref: "#/components/schemas/EvaluationOverrides"
+    TrySearchRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+        k:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many passages the answer carries; the collection's retrievalK — or an overridden one — when absent.
+        files:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          description: Search within these documents only, exactly as /retrieve's files.
+        metadata:
+          type: object
+          description: The metadata conditions the chunks must satisfy, exactly as /retrieve's metadata.
         overrides:
           $ref: "#/components/schemas/EvaluationOverrides"
     EvaluationSummary:
