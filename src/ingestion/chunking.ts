@@ -10,7 +10,7 @@ import { OCR_LANGUAGE_DATA_VARIANT } from "../ocr/settings.js";
  * Recorded in the index snapshot; an incremental re-index copies chunks only from an index built with the same
  * version. Raise it whenever a change would turn the same file into different chunks or metadata.
  */
-export const INDEX_FORMAT_VERSION = 4;
+export const INDEX_FORMAT_VERSION = 5;
 
 /**
  * Packages whose code turns a file into chunks: the splitter, the LangChain loaders and the parsers behind them.

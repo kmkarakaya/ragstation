@@ -247,13 +247,19 @@ export async function loadFileDocuments({ filePath, extension, sourceType, ocr, 
   let parts = read.documents
     .map((document) => normalizeDocument(document, format))
     .filter((document): document is Document => document !== null);
-  if (format.joinPages && parts.length > 1) parts = [joinPages(parts)];
+  if (format.joinPages && parts.length > 1) {
+    // Only the pages join: a document the reader already shaped for another chunking mode (a PDF's tables are
+    // rows-mode, so their rows never spread across a page break) keeps its own document.
+    const pages = parts.filter((part) => part.metadata.chunking === undefined);
+    const shaped = parts.filter((part) => part.metadata.chunking !== undefined);
+    parts = [...(pages.length > 1 ? [joinPages(pages)] : pages), ...shaped];
+  }
 
   const documents = parts.map((document, index) => new Document({
     pageContent: document.pageContent,
     metadata: {
       ...document.metadata,
-      chunking: format.chunking,
+      chunking: document.metadata.chunking ?? format.chunking,
       documentId: `file:${hashPath(filePath)}:${index}`,
       sourcePath: filePath,
       sourceType,

@@ -148,6 +148,51 @@
     }
   },
   {
+    "id": "pdf-table-part-weight",
+    "question": "How much does the XR-200 coupling weigh?",
+    "expect": {
+      "file": "parts-catalog.pdf",
+      "contains": "XR-200",
+      "page": 1
+    }
+  },
+  {
+    "id": "pdf-table-part-price",
+    "question": "What is the price of the ZT-55 gasket?",
+    "expect": {
+      "file": "parts-catalog.pdf",
+      "contains": "ZT-55",
+      "page": 1
+    }
+  },
+  {
+    "id": "pdf-table-part-stock",
+    "question": "How many QN-7 valves are in stock?",
+    "expect": {
+      "file": "parts-catalog.pdf",
+      "contains": "QN-7",
+      "page": 1
+    }
+  },
+  {
+    "id": "pdf-table-reverse-weight",
+    "question": "Which spare part weighs 3.4 kg?",
+    "expect": {
+      "file": "parts-catalog.pdf",
+      "contains": "BM-12",
+      "page": 1
+    }
+  },
+  {
+    "id": "pdf-table-narrative-control",
+    "question": "When are the catalog prices renegotiated?",
+    "expect": {
+      "file": "parts-catalog.pdf",
+      "contains": "every spring",
+      "page": 1
+    }
+  },
+  {
     "id": "docx-sick-leave",
     "question": "How many days of sick leave are employees entitled to?",
     "expect": {

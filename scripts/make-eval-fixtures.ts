@@ -109,7 +109,7 @@ Report any suspected security incident within 2 hours to the security desk at se
 // ---------------------------------------------------------------------------------------------------------------
 // employee-handbook.pdf (hand-written PDF 1.4)
 // ---------------------------------------------------------------------------------------------------------------
-type PdfLine = { text: string; size?: number; y?: number };
+type PdfLine = { text: string; size?: number; y?: number } | { raw: string };
 
 const PAGE_TOP = 740;
 const LINE_STEP = 16;
@@ -123,6 +123,12 @@ function pageStream(lines: PdfLine[]): string {
   let y = PAGE_TOP;
   const ops: string[] = [];
   for (const line of lines) {
+    if ("raw" in line) {
+      // Vector drawing operators and absolutely positioned text, for the ruled table of the parts catalog: the
+      // table detection reads exactly these operators, so the fixture draws its grid the way a real generator does.
+      ops.push(line.raw);
+      continue;
+    }
     const size = line.size ?? 11;
     if (line.y !== undefined) y = line.y;
     ops.push(`BT /F1 ${size} Tf 72 ${y} Td (${pdfEscape(line.text)}) Tj ET`);
@@ -224,6 +230,46 @@ const HANDBOOK_PAGES: PdfLine[][] = [
     l("Anyone who sees behaviour that conflicts with our values can call the Speak-Up"),
     l("line. Calls are answered by an external service and can be anonymous."),
   ],
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// parts-catalog.pdf: a ruled table between narrative paragraphs, drawn with the line operators a real generator
+// emits. The numbers carry no unit in their cells — the unit is in the header, exactly as in real catalogs — so a
+// row read as bare flow text ("XR-200 coupling 0.8 45 310") does not say which number is the weight, while a row
+// read as a table row does ("Weight (kg): 0.8").
+// ---------------------------------------------------------------------------------------------------------------
+function catalogTableOps(): string[] {
+  const ops: string[] = ["1 w"];
+  const cols = [72, 216, 312, 408, 504];
+  const rows = [600, 576, 552, 528, 504, 480];
+  for (const x of cols) ops.push(`${x} ${rows[0]} m ${x} ${rows[rows.length - 1]} l S`);
+  for (const y of rows) ops.push(`${cols[0]} ${y} m ${cols[cols.length - 1]} ${y} l S`);
+  const data = [
+    ["Part", "Weight (kg)", "Price (EUR)", "Stock"],
+    ["XR-200 coupling", "0.8", "45", "310"],
+    ["ZT-55 gasket", "0.05", "6", "2400"],
+    ["BM-12 rotor", "3.4", "210", "25"],
+    ["QN-7 valve", "1.2", "88", "140"],
+  ];
+  data.forEach((row, r) => {
+    row.forEach((cell, c) => {
+      ops.push(`BT /F1 11 Tf ${cols[c]! + 6} ${rows[r]! - 17} Td (${pdfEscape(cell)}) Tj ET`);
+    });
+  });
+  return ops;
+}
+
+const CATALOG_PAGE: PdfLine[] = [
+  { text: "Lumora Systems Spare Parts Catalog", size: 20 },
+  l("Service edition, valid for all regions"),
+  gap(),
+  l("The table below lists the spare parts kept at the central warehouse. Weights are"),
+  l("per piece and include the packaging. Prices are net prices before the regional"),
+  l("surcharge and are renegotiated every spring."),
+  { raw: catalogTableOps().join("\n") },
+  { text: "Parts marked as consumables are not part of this table; they are ordered through", y: 430 },
+  l("the maintenance portal. Warranty replacements of any part above are free within"),
+  l("the first two years after the machine's installation date."),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -639,6 +685,7 @@ async function main(): Promise<void> {
   write("welcome.txt", WELCOME_TXT);
   write("security-policy.md", SECURITY_MD);
   write("employee-handbook.pdf", buildPdf(HANDBOOK_PAGES));
+  write("parts-catalog.pdf", buildPdf([CATALOG_PAGE]));
   write("benefits.docx", await buildDocx());
   write("sales-kickoff.pptx", await buildPptx());
   write("support-faq.html", SUPPORT_HTML);

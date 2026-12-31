@@ -575,7 +575,7 @@ Notes:
 
   | Format | Fields |
   |---|---|
-  | PDF | `pageNumber`, and `pageEnd` when the passage runs onto a later page |
+  | PDF | `pageNumber`, and `pageEnd` when the passage runs onto a later page; a passage of a table also `rowStart` / `rowEnd` (1 = the first row after the header row) |
   | PPTX | `slideNumber` (slide text and speaker notes), and `section`: the slide's title |
   | Markdown, DOCX, HTML, EPUB | `section`: the headings above the passage, outermost first, joined with ` > ` (left out under no heading) |
   | CSV, XLSX | `rowStart`, `rowEnd` (1 = the first row after the header row); XLSX also `sheet` |
@@ -821,7 +821,7 @@ that the field can never hold is not refused: `"ocr": false` is accepted and mat
 | `slideNumber` | number | PPTX | 1-based, in presentation order |
 | `section` | string | Markdown, DOCX, PPTX, HTML, EPUB | the heading path, outermost first, joined with ` > ` — equality is of the whole path, there is no "contains" |
 | `sheet` | string | XLSX | the sheet's name |
-| `rowStart`, `rowEnd` | number | CSV, XLSX | the first and last data row of the chunk, 1 = the row after the header |
+| `rowStart`, `rowEnd` | number | CSV, XLSX, PDF tables | the first and last data row of the chunk, 1 = the row after the header |
 | `recordId` | string | JSON, JSON Lines | the record's id, or its position when it has none |
 | `sourceType` | string | every chunk | `text`, `markdown`, `pdf`, `image`, `doc`, `docx`, `pptx`, `html`, `epub`, `csv`, `xlsx`, `json`, `jsonl` |
 | `ocr` | boolean | chunks read by OCR | only ever stored as `true` — see below |

@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import { Document } from "@langchain/core/documents";
 import { BaseDocumentLoader } from "@langchain/core/document_loaders/base";
-import { PDFParse } from "pdf-parse";
+import { PDFParse, type TableArray } from "pdf-parse";
 import type { FileReadOptions, FileReadResult, FileWarning } from "../formats.js";
+import { tableDocument } from "./rows.js";
 import { ocrNeedOfPages, type OcrNeed } from "../ocrNeed.js";
 import {
   createTesseractOcrSession,
@@ -54,6 +55,61 @@ export function ocrRenderWidth(width: number, height: number): number {
 }
 
 type PdfTextPage = { num: number; text: string };
+
+/** Whitespace-collapsed comparison form of a line, for matching a text-flow line to a table row. */
+function normalizedFlowLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The line a table row reads as in the page's plain text flow: its cells in reading order, space-joined (verified
+ * against the output of real generators — the flow renders one visual row of a table as one such line). Null when
+ * a cell spans several lines: the flow then breaks the row across lines that hold pieces of several rows, so no
+ * line matches it and the row's text stays in the flow (a documented leftover, never a wrong removal).
+ */
+function rowAsFlowLine(row: string[]): string | null {
+  if (row.some((cell) => cell.includes("\n"))) return null;
+  const line = normalizedFlowLine(row.join(" "));
+  return line.length > 0 ? line : null;
+}
+
+/**
+ * The page's text with the lines of its tables taken out: every flow line that is exactly a table row (its cells
+ * in order) is removed, so the table's text is indexed once — as the rows of the table document — instead of
+ * twice. What does not match exactly stays, erring toward duplication rather than loss.
+ */
+export function subtractTableRows(text: string, tables: TableArray[]): string {
+  const rowLines = new Set<string>();
+  for (const table of tables) {
+    for (const row of table) {
+      const flowLine = rowAsFlowLine(row);
+      if (flowLine) rowLines.add(flowLine);
+    }
+  }
+  if (rowLines.size === 0) return text;
+  return text
+    .split("\n")
+    .filter((line) => !rowLines.has(normalizedFlowLine(line)))
+    .join("\n");
+}
+
+/**
+ * The tables of one page as rows-mode documents — the same shape CSV and XLSX tables become (renderTableRows:
+ * the first row names the columns, every data row one `Header: value` line), so a question about one row finds it
+ * with its column names attached. A table with only one row has no data rows and is skipped. Each document carries
+ * the page number, so a chunk of it cites "page N, rows X-Y"; the chunking mode travels in the metadata because a
+ * file's pages join into one text document while its tables must stay rows of their own.
+ */
+function tableDocumentsOfPage(pageNumber: number, tables: TableArray[], source: string): Document[] {
+  const documents: Document[] = [];
+  for (const table of tables) {
+    if (table.length < 2) continue;
+    const [header, ...rows] = table;
+    const document = tableDocument(header!, rows, { source, pageNumber, chunking: "rows" });
+    if (document) documents.push(document);
+  }
+  return documents;
+}
 
 type RecognizedPage = OcrRecognition & { failed?: false };
 
@@ -204,13 +260,25 @@ export class PdfPageLoader extends BaseDocumentLoader {
 
       this.ocrNeed = ocrNeedOfPages(candidates.length);
 
-      return pages
+      // The tables of the text layer, per page. The detection reads the page's vector drawing operators, so it
+      // finds bordered tables (the two ways real generators draw them: one line grid, or one rectangle per cell)
+      // and cannot see a borderless one — its text then simply stays in the flow, as it always has. A failure of
+      // the detection itself must never cost the text: the file then reads exactly as before tables were read.
+      let tablesByPage = new Map<number, TableArray[]>();
+      try {
+        const tableResult = await parser.getTable();
+        tablesByPage = new Map(tableResult.pages.map((pageTables) => [pageTables.num, pageTables.tables]));
+      } catch {
+        tablesByPage = new Map();
+      }
+
+      const pageDocuments = pages
         .map((page: PdfTextPage) => {
           const ocr = recognized.get(page.num);
           const useOcr = Boolean(ocr && ocr.text.trim().length > page.text.trim().length);
           const text = useOcr ? ocr!.text : page.text;
           return new Document({
-            pageContent: text,
+            pageContent: subtractTableRows(text, tablesByPage.get(page.num) ?? []),
             metadata: {
               source: this.filePath,
               loc: { pageNumber: page.num },
@@ -222,6 +290,10 @@ export class PdfPageLoader extends BaseDocumentLoader {
           });
         })
         .filter((page) => page.pageContent.trim().length > 0);
+
+      const tableDocuments = pages.flatMap((page: PdfTextPage) =>
+        tableDocumentsOfPage(page.num, tablesByPage.get(page.num) ?? [], this.filePath));
+      return [...pageDocuments, ...tableDocuments];
     } finally {
       await session?.close().catch(() => undefined);
       await parser.destroy();
