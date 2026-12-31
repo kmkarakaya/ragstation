@@ -20,6 +20,7 @@ import { activateTab, deleteCollection, handleOverlayClick, reindexCollection, r
 import { changeJobsStatusFilter, closeJobDetail, getVisibleSelectableJobIds, goToNextJobsPage, goToPreviousJobsPage, loadJobs, refreshJobsList, removeSelectedJobs, renderJobs } from "./views/jobs.js";
 import { runPlayground, setPlaygroundMode } from "./views/playground.js";
 import { setupPlaygroundFiles } from "./views/playgroundFiles.js";
+import { setupPlaygroundSettings } from "./views/playgroundSettings.js";
 import { bindLocalModelsEvents } from "./views/localModels.js";
 import { bindEmbeddingServicesEvents } from "./views/services.js";
 
@@ -353,6 +354,7 @@ export function bindEvents() {
     bindSourceFolderEvents();
     setupUseInAppTab();
     setupPlaygroundFiles();
+    setupPlaygroundSettings();
     setupChatbotTab();
     bindEmbeddingServicesEvents();
     bindLocalModelsEvents();

@@ -761,7 +761,7 @@ describe("admin panel static contract", () => {
     const playground = await readAdminFile("js/views/playground.js");
     // The playground asks for the stage stream and shows what the server says it is doing.
     assert.ok(js.includes('requestHeaders(url, fetchInit, "text/event-stream")'), "Stream requests ask for text/event-stream");
-    assert.ok(playground.includes("apiStreamRequest(collectionRetrieveUrl") && playground.includes("apiStreamRequest(collectionQueryUrl"));
+    assert.ok(playground.includes("apiStreamRequest(url,") && playground.includes("collectionRetrieveUrl(state.selectedCollection)") && playground.includes("apiStreamRequest(collectionQueryUrl"));
     assert.ok(playground.includes("processing.textContent = describeStage(event)"));
     // The generic slow notice is only a fallback for when no stage arrived.
     assert.ok(playground.includes("if (!stageSeen) processing.textContent"));
@@ -773,6 +773,38 @@ describe("admin panel static contract", () => {
     const health = await readAdminFile("js/views/health.js");
     assert.ok(health.includes("`${API.admin}/runtime`") && health.includes("renderRuntimeCard(grid, state.runtime)"));
     assert.ok(!/queued\.query\s*\+|queued\.document\s*\+/.test(health), "The panel should not add up queue counts");
+  });
+
+  it("wires the try-it settings row: the form, the try endpoint and the save, nothing hard-coded", async () => {
+    const html = await readAdminFile("index.html");
+    const settings = await readAdminFile("js/views/playgroundSettings.js");
+    const playground = await readAdminFile("js/views/playground.js");
+    const api = await readAdminFile("js/api.js");
+    const main = await readAdminFile("js/main.js");
+    const inspector = await readAdminFile("js/views/inspector.js");
+    // The row's own elements exist in the playground tab.
+    for (const id of ["pgSettingsDetails", "pgSettingsSummary", "pgSettingsForm", "btnPgSaveSettings", "pgSettingsError"]) {
+      assert.ok(html.includes(`id="${id}"`), `the HTML carries ${id}`);
+    }
+    // The trial search goes to the admin try endpoint, never to a panel-built search of its own.
+    assert.ok(api.includes("adminCollectionTryUrl") && api.includes("/try`"), "the try endpoint's URL helper");
+    assert.ok(playground.includes("adminCollectionTryUrl(state.selectedCollection.id)"), "a run with trial values posts to the try endpoint");
+    assert.ok(playground.includes("{ ...body, overrides }"), "the overrides ride on the retrieve body");
+    // Every override key the form reads is one the try endpoint takes (the contract parity itself is pinned in
+    // admin.playgroundSettings.test.ts against docs/openapi.yaml).
+    for (const key of ["hybridSearch", "keywordWeight", "rerankModel", "rerankCandidates", "rerankMinScore", "mmr", "mmrLambda", "retrievalK", "retrievalDistanceThreshold"]) {
+      assert.ok(settings.includes(`"${key}"`), `the form reads ${key}`);
+    }
+    // Saving is the collection update every editor save uses — validated first — never a write inside the try.
+    assert.ok(settings.includes('validateCollectionOnServer("update", collection.id'), "the save validates as a collection update first");
+    assert.ok(settings.includes('method: "PATCH"') && settings.includes("adminCollectionUrl(collection.id)"), "the save is the ordinary collection PATCH");
+    assert.ok(!settings.includes("TryUrl("), "the save never writes through the try endpoint");
+    // Retrieve-only, like the K field; wired into startup and the tab's activation.
+    assert.ok(settings.includes('state.playgroundMode !== "retrieve"'), "the row hides in Query mode");
+    assert.ok(main.includes("setupPlaygroundSettings()"), "main wires the row");
+    assert.ok(inspector.includes("renderPlaygroundSettingsForm()"), "the form is built when the tab activates");
+    // A trial run's result says what was tried, so the numbers cannot be read as the collection's own behaviour.
+    assert.ok(playground.includes('createMetaItem("Tried settings"'), "the result names the trial values");
   });
 
   it("works offline: no CDN, the Tailwind CSS is built locally", async () => {

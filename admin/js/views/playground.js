@@ -1,11 +1,12 @@
-import { apiStreamRequest, collectionQueryUrl, collectionRetrieveUrl, normalizeError } from "../api.js";
-import { SLOW_SERVER_TEXT, appendChildren, appendJsonDetails, clearNode, createEl, createMetaItem, formatMetric, renderErrorBox, setButtonLoading, showToast, startSlowNotice } from "../dom.js";
+import { adminCollectionTryUrl, apiStreamRequest, collectionQueryUrl, collectionRetrieveUrl, normalizeError } from "../api.js";
+import { SLOW_SERVER_TEXT, appendChildren, appendJsonDetails, clearNode, createEl, createMetaItem, formatMetric, formatValidationFieldLabel, renderErrorBox, setButtonLoading, showToast, startSlowNotice } from "../dom.js";
 import { describeSearchedFiles, playgroundSearchBody } from "../playgroundFilesModel.js";
 import { elements, state } from "../state.js";
 import { chatServiceName } from "./chatSettings.js";
 import { providerName } from "./editor.js";
 import { getCapabilityState, updatePlaygroundCapabilityState } from "./inspector.js";
 import { chosenPlaygroundFiles } from "./playgroundFiles.js";
+import { playgroundTrialOverrides, syncPlaygroundSettingsMode } from "./playgroundSettings.js";
 
 export function setPlaygroundMode(mode) {
     state.playgroundMode = mode;
@@ -20,6 +21,7 @@ export function setPlaygroundMode(mode) {
     });
     // The number of results only applies to Retrieve.
     elements.pgKField?.classList.toggle("invisible", mode !== "retrieve");
+    syncPlaygroundSettingsMode();
     updatePlaygroundCapabilityState();
 }
 
@@ -291,12 +293,24 @@ function formatLeftOut(data) {
     return data?.nearestLeftOutDistance === undefined ? String(count) : `${count} (nearest ${formatMetric(data.nearestLeftOutDistance)})`;
 }
 
-export function renderRetrieveResult(data) {
+/** The trial values of a run through the try endpoint, in words: "Hybrid search off, Results per search (K) 12". */
+export function describeTrialOverrides(overrides) {
+    if (!overrides || typeof overrides !== "object") return "";
+    return Object.entries(overrides)
+        .map(([key, value]) => `${formatValidationFieldLabel(key)} ${value === null ? "off" : value === true ? "on" : value === false ? "off" : value}`)
+        .join(", ");
+}
+
+export function renderRetrieveResult(data, trialOverrides = null) {
     clearNode(elements.pgResult);
     const container = createEl("div", "space-y-4 font-sans");
     container.appendChild(createEl("h4", "text-sm font-bold text-slate-800", "Retrieve Result"));
     const meta = createEl("div", "grid grid-cols-1 gap-3 sm:grid-cols-2");
     meta.appendChild(createMetaItem("Question", data?.question || elements.pgQuestion.value.trim(), "sm:col-span-2"));
+    // A trial run looks exactly like a retrieve — the settings it ran with are not the collection's own, so the
+    // result says what was tried, or the numbers could be read as the collection's behaviour.
+    const trial = describeTrialOverrides(trialOverrides);
+    if (trial) meta.appendChild(createMetaItem("Tried settings", `${trial} — this run only, nothing saved`, "sm:col-span-2"));
     meta.appendChild(createMetaItem("K", data?.k));
     meta.appendChild(createMetaItem("Source count", data?.sourceCount ?? data?.sources?.length ?? 0));
     meta.appendChild(createMetaItem("Threshold", formatMetric(data?.distanceScoreThreshold)));
@@ -342,9 +356,12 @@ export function renderQueryResult(data) {
 
 export function renderPlaygroundError(error) {
     clearNode(elements.pgResult);
-    const status = normalizeError(error).status;
-    // 422: the question ran but there was nothing to answer from; 503: a dependency is not available now.
-    const title = status === 422 ? "No answer" : status === 503 ? "Not available right now" : "Request failed";
+    const normalized = normalizeError(error);
+    // 422: the question ran but there was nothing to answer from — except the trial's own 422, a reranker that
+    // is not downloaded, where nothing ran at all; 503: a dependency is not available now.
+    const title = normalized.code === "RERANK_MODEL_NOT_DOWNLOADED" ? "The trial cannot run"
+        : normalized.status === 422 ? "No answer"
+        : normalized.status === 503 ? "Not available right now" : "Request failed";
     renderErrorBox(elements.pgResult, error, title);
 }
 
@@ -395,12 +412,18 @@ export async function runPlayground() {
     try {
         if (state.playgroundMode === "retrieve") {
             const body = playgroundSearchBody({ question, k: retrieveK }, chosenFiles);
-            const data = await apiStreamRequest(collectionRetrieveUrl(state.selectedCollection), {
+            // Values set in the search-settings row turn the run into a try: the admin endpoint runs the same
+            // search with them instead of the collection's own and writes nothing. Without them the run is the
+            // retrieve it always was.
+            const overrides = playgroundTrialOverrides();
+            const trial = Object.keys(overrides).length > 0;
+            const url = trial ? adminCollectionTryUrl(state.selectedCollection.id) : collectionRetrieveUrl(state.selectedCollection);
+            const data = await apiStreamRequest(url, {
                 method: "POST",
-                body: JSON.stringify(body),
+                body: JSON.stringify(trial ? { ...body, overrides } : body),
                 onStage,
             });
-            renderRetrieveResult(data);
+            renderRetrieveResult(data, trial ? overrides : null);
         } else {
             const body = playgroundSearchBody({ question }, chosenFiles);
             const data = await apiStreamRequest(collectionQueryUrl(state.selectedCollection), {

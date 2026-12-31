@@ -892,6 +892,23 @@
                         <div id="pgFilesList" class="mt-1 max-h-64 space-y-1 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-2 hidden" role="group" aria-labelledby="pgFilesIntro"></div>
                         <p id="pgFilesNote" class="text-xs text-slate-500"></p>
                     </div>
+                    <!-- Trying search settings (POST /v1/admin/collections/:id/try): the trial values ride on the
+                         next retrieve run only; nothing is written until the save button sends them as a normal
+                         collection update. Retrieve mode only — a query-mode try is not part of the API. -->
+                    <details id="pgSettingsDetails" class="rounded-xl border border-slate-200 bg-white">
+                        <summary class="cursor-pointer select-none px-3 py-2 text-xs font-semibold text-slate-600">
+                            Search settings: <span id="pgSettingsSummary">as the collection</span>
+                        </summary>
+                        <div class="space-y-3 border-t border-slate-100 p-3">
+                            <p class="text-xs text-slate-500">These values apply to the next retrieve run instead of the collection's own settings, and to that run only — nothing is written. The save button writes the values set here as the collection's settings, as a normal collection update.</p>
+                            <div id="pgSettingsForm" class="grid grid-cols-2 gap-3 sm:grid-cols-3"></div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button id="btnPgSaveSettings" type="button" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Save as the collection's settings</button>
+                                <span id="pgSettingsSaveHint" class="text-xs text-slate-400"></span>
+                                <span id="pgSettingsError" class="text-xs text-rose-700"></span>
+                            </div>
+                        </div>
+                    </details>
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                         <div id="pgKField" class="w-full sm:w-36">
                             <label class="block text-xs font-bold text-slate-500 uppercase mb-1" for="pgK">Results (K)</label>

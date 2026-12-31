@@ -14,6 +14,7 @@ import { loadAdminCollectionDetail, loadCollections, mergeCollectionIntoState } 
 import { loadCollectionFiles, resetFilesTab } from "./documents.js";
 import { clearEditorForm, embeddingServiceName, hasUnsavedCollectionChanges, hasValidationBlockers, hasValidationWarnings, loadConfigDefaults, loadModelDiscovery, providerName, setupEditorTab, validateCollectionOnServer } from "./editor.js";
 import { loadPlaygroundDocuments, resetPlaygroundFiles } from "./playgroundFiles.js";
+import { renderPlaygroundSettingsForm } from "./playgroundSettings.js";
 import { appendIssueSection } from "./health.js";
 import { loadJobs } from "./jobs.js";
 import { loadAccessKeysTab, loadAssistantsTab, loadCodeTab, resetAccessKeyForm } from "./useInApp.js";
@@ -446,6 +447,9 @@ export function activateTab(tabName) {
         // The document picker needs the collection's files, read with the panel's session (GET
         // /v1/admin/collections/:id/files). It is a request parameter, not a form: no unsaved-changes guard.
         if (state.selectedCollection) void loadPlaygroundDocuments();
+        // Built here, not at startup: the fields' limits come from server-info and the reranker list from the
+        // model discovery, both loaded with the inspector. Builds once; later activations are a no-op.
+        renderPlaygroundSettingsForm();
     }
     if (tabName === "keys" && state.selectedCollection) loadAccessKeysTab();
     if (tabName === "use" && state.selectedCollection) loadCodeTab();

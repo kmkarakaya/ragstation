@@ -139,6 +139,9 @@ const ADMIN_ROUTE_PATTERNS: Array<{
   { method: "PATCH", pattern: /^\/v1\/admin\/collections\/[^/]+\/?$/, capability: "updateCollection", actionTokenRequired: true },
   { method: "DELETE", pattern: /^\/v1\/admin\/collections\/[^/]+\/?$/, capability: "deleteCollection", actionTokenRequired: true },
   { method: "POST", pattern: /^\/v1\/admin\/collections\/[^/]+\/reindex\/?$/, capability: "reindexCollection", actionTokenRequired: true },
+  // Trying search settings (the panel's Try it tab): one read-only search — it writes nothing, so no action
+  // token, and every role that may read the collection may try, exactly as it may already retrieve in the tab.
+  { method: "POST", pattern: /^\/v1\/admin\/collections\/[^/]+\/try\/?$/, capability: "read", actionTokenRequired: false },
   { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/files\/?$/, capability: "read", actionTokenRequired: false },
   // Opening a document is a read, like the listing: every role that may list may open, no action token.
   { method: "GET", pattern: /^\/v1\/admin\/collections\/[^/]+\/file-content\/?$/, capability: "read", actionTokenRequired: false },

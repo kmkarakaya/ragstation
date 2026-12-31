@@ -20,6 +20,7 @@ import { buildCollectionReadinessPayload } from "./collectionReadiness.js";
 import type { RagCollection } from "../collections/types.js";
 import { openStageStream, wantsStageStream, type StageStream } from "./stageStream.js";
 import { createMcpEndpoint } from "../mcp/server.js";
+import { createRequestAbortSignal, executeRetrieveSearch } from "./retrieveExecution.js";
 
 function mapToPublicCollectionDTO(c: RagCollection) {
   return {
@@ -36,19 +37,6 @@ function mapToPublicCollectionDTO(c: RagCollection) {
     queryUrl: `/v1/rag/collections/${c.id}/query`,
     retrieveUrl: `/v1/rag/collections/${c.id}/retrieve`,
   };
-}
-
-function createRequestAbortSignal(req: Request, res: Response): AbortSignal {
-  const controller = new AbortController();
-
-  req.on("aborted", () => controller.abort());
-  res.on("close", () => {
-    if (!res.writableEnded) {
-      controller.abort();
-    }
-  });
-
-  return controller.signal;
 }
 
 /**
@@ -169,19 +157,17 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
 
   // With `Accept: text/event-stream` the work is streamed: stage events, then one result or error event.
   // Errors found before the work starts (body, access, readiness) are normal HTTP errors in both modes.
+  // The search itself is executeRetrieveSearch (src/http/retrieveExecution.ts) — the one retrieval pipeline,
+  // shared with the panel's try endpoint so the two can never drift apart.
   router.post("/collections/:collectionId/retrieve", requireRegistry, async (req, res, next) => {
     const requestStartedAt = Date.now();
-    let stream: StageStream | null = null;
     try {
       const parsed = retrieveRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new HttpError(400, "INVALID_REQUEST_BODY", "Invalid retrieve payload", { issues: parsed.error.issues });
       }
 
-      const context = res.locals.requestContext as RequestContext;
-      
       const abortSignal = createRequestAbortSignal(req, res);
-
       const collection = await resolveCollection(req, { registry: deps.registry! }, runtimeConfig, {
         abortSignal,
         timeoutMs: runtimeConfig.ragTimeoutMs,
@@ -189,70 +175,19 @@ export function createRagRouter(deps: AppDependencies, runtimeConfig: ResolvedCo
         vectorStoreAdapter: deps.vectorStoreAdapter,
         jobQueuePosition: deps.jobRunner?.queuePosition?.bind(deps.jobRunner),
       });
-      // Reads always use the embedding the active index was built with (and its service), never the default.
-      const embedding = await resolveEmbeddingTarget({
-        registry: deps.registry,
-        runtimeConfig,
-        context,
-        target: activeEmbeddingTarget(collection),
-      });
-      res.locals.collectionId = collection.id;
-      res.locals.physicalCollection = collection.activePhysicalCollection;
 
-      // The documents this search reads: the request's names, checked against the collection's document list and
-      // turned into the paths the chunks store. Before the stream opens, so a name that is not there is a 400 in
-      // both modes, not an error event of a stream that already started.
-      const searched = parsed.data.files
-        ? await resolveSearchFiles({ runtimeConfig, collection, files: parsed.data.files })
-        : undefined;
-      // The metadata conditions the chunks must satisfy, validated and translated to the stored keys. Like the file
-      // names above, before the stream opens: a malformed condition is a 400 in both modes, not an error event of a
-      // stream that already started.
-      const metadataFilter = normalizeMetadataFilter(parsed.data.metadata);
-      if (wantsStageStream(req)) stream = openStageStream(res);
-
-      // What the search learns goes into this request's one audit row (written by the request log, also on failure).
-      const audit = questionAuditDetails(parsed.data.question, runtimeConfig);
-      // Which documents were searched, so an operator can tell a filtered search from a whole-collection one.
-      if (searched) audit.files = searched.files.map((name) => auditSafeText(name, 255));
-      // The audit row keeps the request's own field paths (already bounded: few keys, short values), not the hashed
-      // keys the search runs on.
-      if (metadataFilter && parsed.data.metadata) audit.metadataFilter = parsed.data.metadata;
-      res.locals.auditDetails = audit;
-      // resolveCollection already checked that the active physical collection is readable in the vector store.
-      const { k, result } = await searchCollection(parsed.data.question, {
+      await executeRetrieveSearch({
+        req, res, next, deps, runtimeConfig,
         collection,
-        embedding,
-        k: parsed.data.k,
-        sourceFiles: searched,
-        metadataFilter,
-        runtimeConfig,
-        context,
-        abortSignal,
-        audit,
-        onStage: stream?.stage,
-        requestStartedAt,
-        keywordIndex: deps.keywordIndex,
-        vectorStoreAdapter: deps.vectorStoreAdapter,
-        retrieve: deps.ragHandlers?.retrieveSources,
-      });
-
-      sendResult(res, stream, forCaller(context, {
         question: parsed.data.question,
-        k,
-        ...(searched ? { files: searched.files } : {}),
-        sourceCount: result.sources.length,
-        ...result,
-        collectionId: collection.id,
-        collectionDisplayName: collection.displayName,
-        activeVersion: collection.activeVersion,
-        embeddingProvider: embedding.provider,
-        embeddingModel: embedding.model,
-        ...(embedding.serviceId ? { embeddingServiceId: embedding.serviceId } : {}),
-      }));
+        k: parsed.data.k,
+        files: parsed.data.files,
+        metadata: parsed.data.metadata,
+        abortSignal,
+        requestStartedAt,
+      });
     } catch (error) {
-      if (stream) stream.fail(error);
-      else next(error);
+      next(error);
     }
   });
 

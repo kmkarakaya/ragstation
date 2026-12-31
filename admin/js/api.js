@@ -19,6 +19,11 @@ export function adminCollectionUrl(id) {
     return `${API.admin}/collections/${id}`;
 }
 
+/** One trial search with other query-time settings (POST), signed-in roles only; never writes. */
+export function adminCollectionTryUrl(id) {
+    return `${API.admin}/collections/${id}/try`;
+}
+
 /** The tenant's default system prompt for Query answers (GET/PUT/DELETE). */
 export function adminChatSystemPromptUrl() {
     return `${API.admin}/chat-settings/system-prompt`;
