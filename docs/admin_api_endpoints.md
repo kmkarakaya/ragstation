@@ -57,7 +57,8 @@ Example response:
   },
   "modelDefaults": {
     "embeddingProvider": "builtin",
-    "embeddingModel": "onnx-community/embeddinggemma-2-ONNX"
+    "embeddingModel": "onnx-community/embeddinggemma-2-ONNX",
+    "rerankModel": ""
   }
 }
 ```
@@ -65,7 +66,7 @@ Example response:
 Notes:
 
 - `collectionDefaults` are the Settings values of the group *New collections* ([server settings](#server-settings)); a change applies to the next collection you create and never to existing ones. `jsonMapping` is the fixed default JSON record mapping (there is no server-wide setting for it); a collection can choose its own.
-- `modelDefaults` is the embedding a **new** collection gets when it names none: the built-in model. Services for `openai-compatible` collections come from the [embedding services endpoints](#embedding-services). Every existing collection keeps its own stored provider and model.
+- `modelDefaults` is the embedding and the reranker a **new** collection gets when it names none: the server-wide defaults (the settings `defaultEmbeddingModel` / `defaultRerankModel` of the group *New collections*), or the built-in embedding model and no reranker (`rerankModel` empty) when none is configured. The embedding default may be an in-server model or an embedding service with a model — then `embeddingProvider` is `openai-compatible` and `embeddingServiceId` / `embeddingServiceName` describe the service. The defaults are creation-time only: every existing collection keeps its own stored provider, model and reranker. A creation that names any embedding of its own (provider, model or service) never uses the default, and an explicit `rerankModel` (`null` included) never does either. If the configured model or service is gone later, a creation relying on the default is **refused** (422 `DEFAULT_EMBEDDING_MODEL_MISSING` / `DEFAULT_EMBEDDING_SERVICE_MISSING` / `DEFAULT_RERANK_MODEL_MISSING`, the message naming the missing default and where to change it) instead of falling back silently — and this endpoint reports the same situation ahead of time as `embeddingDefaultMissing` / `rerankDefaultMissing`, so a create form can warn before the attempt.
 - There is no chat block: the chat LLM is not a collection setting. Which one answers `/query` for a tenant is read with [`GET /v1/admin/chat-settings`](#chat-services-and-the-chat-choice).
 - This endpoint is intended for create-form visibility only; all settings are at [`GET /v1/admin/settings`](#server-settings).
 - Use this together with `GET /v1/admin/models` so the create form can show both backend defaults and runtime model suggestions.
@@ -253,7 +254,7 @@ If a service is unreachable or rejects the API key, the endpoint still returns `
 
 Notes:
 
-- `default` is the embedding a new collection gets when it names none: the built-in model (same as `GET /v1/admin/config/defaults` `modelDefaults`).
+- `default` is the embedding a new collection gets when it names none: the server-wide default or the built-in model (same as `GET /v1/admin/config/defaults` `modelDefaults`).
 - The bundled admin panel (`/admin`) uses this for the Embedding Provider select and the model suggestions in the collection form; its collection health view shows the active embedding (`modelAvailability.embeddingProvider` / `embeddingModel`) from the collection readiness endpoint.
 - `providers.builtin.models` is the full built-in catalog; any other built-in model name is rejected with `422 UNAVAILABLE_MODEL`.
 - Each service's `models` come from a free, cached `GET {baseUrl}/models`. It lists every model the service offers (it cannot tell embedding models from chat models), so it can change without a code deploy.

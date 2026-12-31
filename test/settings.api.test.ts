@@ -10,6 +10,9 @@ import { createAdminAuthService } from "../src/http/adminAuth.js";
 import { getHttpOperationTarget, type OperationalLogEvent } from "../src/observability/logger.js";
 import { effectiveSettings, loadStoredSettings, SETTING_DEFINITIONS, validateSettingsChange } from "../src/settings.js";
 import { seedAdminUsers, TEST_PASSWORD } from "./helpers/authSession.js";
+import { addTestEmbeddingService } from "./helpers/chatChoice.js";
+import { formatServiceEmbeddingDefault } from "../src/embeddings/defaultEmbeddingSetting.js";
+import { describeSettings } from "../src/settings.js";
 
 describe("settings (src/settings.ts)", () => {
   it("has a definition for every default, and valid defaults", () => {
@@ -54,6 +57,63 @@ describe("settings (src/settings.ts)", () => {
     assert.equal(runtimeConfig.rateLimitMaxRequestsPerWindow, 5);
     assert.equal(logged.length, 2);
     assert.match(logged[0], /retrievalK is ignored/);
+  });
+
+  it("the model defaults take catalog ids or empty, and saving rejects an unknown model", () => {
+    const current = effectiveSettings([]);
+    assert.deepEqual(validateSettingsChange(current, { defaultRerankModel: "Horizon-Labs/multilingual-reranker-small" }), [
+      { key: "defaultRerankModel", value: "Horizon-Labs/multilingual-reranker-small" },
+    ]);
+    assert.deepEqual(validateSettingsChange(current, { defaultEmbeddingModel: "onnx-community/embeddinggemma-2-ONNX" }), [
+      { key: "defaultEmbeddingModel", value: "onnx-community/embeddinggemma-2-ONNX" },
+    ]);
+    // Empty means: the built-in embedding default / no reranker.
+    assert.deepEqual(validateSettingsChange(current, { defaultRerankModel: "", defaultEmbeddingModel: "" }), [
+      { key: "defaultRerankModel", value: "" },
+      { key: "defaultEmbeddingModel", value: "" },
+    ]);
+    assert.throws(
+      () => validateSettingsChange(current, { defaultRerankModel: "not-a-model" }),
+      (error: any) => error.issues[0].key === "defaultRerankModel" && /unknown reranker model/.test(error.message),
+    );
+    assert.throws(
+      () => validateSettingsChange(current, { defaultEmbeddingModel: "not-a-model" }),
+      (error: any) => error.issues[0].key === "defaultEmbeddingModel" && /unknown embedding model/.test(error.message),
+    );
+    assert.throws(
+      () => validateSettingsChange(current, { defaultRerankModel: 5 }),
+      (error: any) => error.issues[0].key === "defaultRerankModel",
+    );
+  });
+
+  it("describeSettings lists service + model pairs as labelled options of the embedding default", () => {
+    const pairValue = formatServiceEmbeddingDefault("ollama-office-a1b2c3", "bge-m3");
+    const described = describeSettings([], {
+      embeddingServicePairs: [{ serviceId: "ollama-office-a1b2c3", serviceName: "Office Ollama", model: "bge-m3" }],
+    });
+    const entry = described.groups.flatMap((group) => group.settings).find((setting) => setting.key === "defaultEmbeddingModel") as any;
+    assert.ok(entry.options.includes(pairValue), "the pair is an option");
+    assert.equal(entry.optionLabels[pairValue], "Office Ollama · bge-m3");
+    // A saved value whose target is gone stays an option, so the dropdown can show what is saved.
+    const withMissing = describeSettings(
+      [{ key: "defaultEmbeddingModel", value: "service:gone-x1y2z3:bge-m3", updatedAt: "t", updatedBy: "u" }],
+      { embeddingServicePairs: [] },
+    );
+    const missingEntry = withMissing.groups.flatMap((group) => group.settings).find((setting) => setting.key === "defaultEmbeddingModel") as any;
+    assert.ok(missingEntry.options.includes("service:gone-x1y2z3:bge-m3"));
+  });
+
+  it("the model settings keep a stored value at startup even before the model catalog loads", async () => {
+    // effectiveSettings runs before createLocalModelService fills the catalog of added models; the schema checks
+    // the shape only (strictness is save-time), so a valid stored value is never dropped there.
+    const runtimeConfig = structuredClone(config);
+    await loadStoredSettings({
+      listServerSettings: async () => [
+        { key: "defaultRerankModel", value: "Horizon-Labs/multilingual-reranker-small", updatedAt: "t", updatedBy: "u" },
+      ],
+      saveServerSettings: async () => {},
+    }, runtimeConfig, () => {});
+    assert.equal(runtimeConfig.collectionDefaults.defaultRerankModel, "Horizon-Labs/multilingual-reranker-small");
   });
 });
 
@@ -308,6 +368,86 @@ describe("settings API (GET/PUT /v1/admin/settings)", () => {
     assert.equal((await put(admin, { neighbourPassages: "yes" })).status, 400);
     await put(admin, { neighbourPassages: null });
     assert.equal(runtimeConfig.collectionDefaults.neighbourPassages, true);
+  });
+
+  it("defaultRerankModel is empty (no reranker) by default, and a change reaches the create defaults at once", async () => {
+    assert.equal(SETTING_DEFAULTS.defaultRerankModel, "");
+    const definition = SETTING_DEFINITIONS.find((entry) => entry.key === "defaultRerankModel");
+    assert.deepEqual([definition?.group, definition?.type], ["collections", "choice"]);
+    await start();
+    const admin = await login("admin");
+    const read = await call("GET", "/v1/admin/settings", undefined, { cookie: admin });
+    const entry = setting(read.body, "defaultRerankModel");
+    assert.equal(entry.value, "");
+    // The options come from the server's live catalog, empty first; the panel keeps no list of its own.
+    assert.equal(entry.options[0], "");
+    assert.ok(entry.options.includes("Horizon-Labs/multilingual-reranker-small"));
+    assert.equal(entry.emptyOptionLabel, "No reranker");
+    assert.equal((await call("GET", "/v1/admin/config/defaults", undefined, { cookie: admin })).body.modelDefaults.rerankModel, "");
+
+    await put(admin, { defaultRerankModel: "Horizon-Labs/multilingual-reranker-small" });
+    assert.equal(runtimeConfig.collectionDefaults.defaultRerankModel, "Horizon-Labs/multilingual-reranker-small");
+    assert.equal(
+      (await call("GET", "/v1/admin/config/defaults", undefined, { cookie: admin })).body.modelDefaults.rerankModel,
+      "Horizon-Labs/multilingual-reranker-small",
+    );
+    assert.equal((await put(admin, { defaultRerankModel: "not-a-model" })).status, 400);
+    await put(admin, { defaultRerankModel: null });
+    assert.equal(runtimeConfig.collectionDefaults.defaultRerankModel, "");
+  });
+
+  it("defaultEmbeddingModel is empty (the built-in default) by default, and a change reaches the create defaults at once", async () => {
+    assert.equal(SETTING_DEFAULTS.defaultEmbeddingModel, "");
+    const definition = SETTING_DEFINITIONS.find((entry) => entry.key === "defaultEmbeddingModel");
+    assert.deepEqual([definition?.group, definition?.type], ["collections", "choice"]);
+    await start();
+    const admin = await login("admin");
+    const read = await call("GET", "/v1/admin/settings", undefined, { cookie: admin });
+    const entry = setting(read.body, "defaultEmbeddingModel");
+    assert.equal(entry.value, "");
+    assert.equal(entry.options[0], "");
+    assert.ok(entry.options.includes("onnx-community/embeddinggemma-2-ONNX"));
+    assert.equal((await call("GET", "/v1/admin/config/defaults", undefined, { cookie: admin })).body.modelDefaults.embeddingModel, "onnx-community/embeddinggemma-2-ONNX");
+
+    // The only catalog embedding model is the built-in one; the value round-trips and the create default follows it.
+    await put(admin, { defaultEmbeddingModel: "onnx-community/embeddinggemma-2-ONNX" });
+    assert.equal(runtimeConfig.collectionDefaults.defaultEmbeddingModel, "onnx-community/embeddinggemma-2-ONNX");
+    assert.equal((await put(admin, { defaultEmbeddingModel: "not-a-model" })).status, 400);
+    await put(admin, { defaultEmbeddingModel: null });
+    assert.equal(runtimeConfig.collectionDefaults.defaultEmbeddingModel, "");
+  });
+
+  it("defaultEmbeddingModel accepts a service + model pair when the service exists, refuses one when not", async () => {
+    await start();
+    const admin = await login("admin");
+    const service = await addTestEmbeddingService(registry!, { displayName: "Office Ollama" });
+    const pairValue = formatServiceEmbeddingDefault(service.id, "bge-m3");
+
+    // An unknown service is refused with an issue on the setting.
+    const unknown = await put(admin, { defaultEmbeddingModel: formatServiceEmbeddingDefault("no-such-service-a1b2c3", "bge-m3") });
+    assert.equal(unknown.status, 400);
+    assert.match(JSON.stringify(unknown.body), /unknown embedding service/);
+
+    // A malformed value is refused too.
+    assert.equal((await put(admin, { defaultEmbeddingModel: "service:no-model-part" })).status, 400);
+
+    // An existing service + model pair round-trips, and the create defaults resolve to the triple.
+    assert.equal((await put(admin, { defaultEmbeddingModel: pairValue })).status, 200);
+    assert.equal(runtimeConfig.collectionDefaults.defaultEmbeddingModel, pairValue);
+    const defaults = (await call("GET", "/v1/admin/config/defaults", undefined, { cookie: admin })).body.modelDefaults;
+    assert.equal(defaults.embeddingProvider, "openai-compatible");
+    assert.equal(defaults.embeddingModel, "bge-m3");
+    assert.equal(defaults.embeddingServiceId, service.id);
+    assert.equal(defaults.embeddingServiceName, "Office Ollama");
+    assert.equal(defaults.embeddingDefaultMissing, undefined);
+
+    // The service deleted: the create defaults carry the missing note instead of resolving.
+    const deletePath = "/v1/admin/embedding-services/" + service.id;
+    const token = (await call("POST", "/v1/admin/auth/action-token", { method: "DELETE", path: deletePath }, { cookie: admin })).body.actionToken;
+    const deleted = await call("DELETE", deletePath, undefined, { cookie: admin, "x-admin-action-token": token ?? "" });
+    assert.ok([200, 204].includes(deleted.status), "the service is deleted (got " + deleted.status + ")");
+    const missing = (await call("GET", "/v1/admin/config/defaults", undefined, { cookie: admin })).body.modelDefaults;
+    assert.match(missing.embeddingDefaultMissing ?? "", new RegExp(service.id));
   });
 
   it("checkForUpdates is on by default, in Housekeeping, and server-info.release follows it at once", async () => {

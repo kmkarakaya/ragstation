@@ -254,6 +254,8 @@ export const SETTING_DEFAULTS = {
   hybridSearch: true,
   neighbourPassages: true,
   distanceMetric: "l2" as DistanceMetric,
+  defaultEmbeddingModel: "",
+  defaultRerankModel: "",
   temperature: null as number | null,
   maxTokens: null as number | null,
   maxContextTokens: null as number | null,
@@ -283,6 +285,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     retrievalDistanceThreshold: defaults.retrievalDistanceThreshold,
     hybridSearch: defaults.hybridSearch,
     neighbourPassages: defaults.neighbourPassages,
+    defaultEmbeddingModel: defaults.defaultEmbeddingModel,
+    defaultRerankModel: defaults.defaultRerankModel,
     timeoutMs: defaults.stepTimeoutMs,
   };
 

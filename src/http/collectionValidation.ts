@@ -16,6 +16,9 @@ import {
 import { describeEmbeddingReadiness } from "../readiness.js";
 import { resolveEmbeddingTarget } from "../embeddings/services.js";
 import { normalizeEmbeddingServiceId } from "../collections/indexState.js";
+import { getBuiltinEmbeddingModelSpec } from "../embeddings/models.js";
+import { parseDefaultEmbeddingSetting } from "../embeddings/defaultEmbeddingSetting.js";
+import { getBuiltinRerankModelSpec } from "../reranking/models.js";
 import { normalizeOcrLanguages, sameOcrLanguages } from "../ocr/settings.js";
 import { normalizeJsonMapping, sameJsonMapping, type JsonMapping } from "../ingestion/jsonMapping.js";
 import { recommendedActionFor, unique } from "../readiness.js";
@@ -220,7 +223,9 @@ export function buildCreateCollectionInput(
     description: input.description,
     embeddingServiceId: input.embeddingServiceId,
     systemPrompt: input.systemPrompt,
-    rerankModel: input.rerankModel,
+    // undefined = not chosen: the server-wide default applies — a configured default whose model is gone refuses
+    // the creation (defaultRerankForCreate), never a silent fallback; null stays the explicit "no reranker".
+    rerankModel: input.rerankModel !== undefined ? input.rerankModel : defaultRerankForCreate(runtimeConfig),
     rerankCandidates: input.rerankCandidates,
     rerankMinScore: input.rerankMinScore,
     hybridSearch: input.hybridSearch ?? runtimeConfig.collectionDefaults.hybridSearch,
@@ -243,8 +248,150 @@ export function buildCreateCollectionInput(
 }
 
 /**
- * A new collection that names no provider uses the built-in model. With openai-compatible the model must be given
- * (it depends on the chosen embedding service).
+ * A creation request "names its own embedding" when it carries any of the three embedding fields; the server-wide
+ * default never overrides an explicit choice, not even a partial one.
+ */
+function namesOwnEmbedding(request: {
+  embeddingProvider?: EmbeddingProvider;
+  embeddingModel?: string;
+  embeddingServiceId?: string;
+}): boolean {
+  return request.embeddingProvider !== undefined || request.embeddingModel !== undefined || request.embeddingServiceId !== undefined;
+}
+
+const MISSING_DEFAULT_SUFFIX = " Change the default under Settings → New collections, or name the collection's own in the creation request.";
+
+/**
+ * The embedding a new collection inherits from the server-wide default (the setting `defaultEmbeddingModel`):
+ * the target it encodes — or null when no default applies, because none is configured or the request names an
+ * embedding of its own. A default whose target is gone refuses the creation with a 422 naming the missing default
+ * and where to change it; there is never a silent fallback.
+ */
+export async function creationEmbeddingDefault(
+  request: {
+    embeddingProvider?: EmbeddingProvider;
+    embeddingModel?: string;
+    embeddingServiceId?: string;
+  },
+  runtimeConfig: ResolvedConfig,
+  deps: {
+    registry?: Pick<CollectionRegistry, "getEmbeddingService">;
+    context?: RequestContext;
+  },
+): Promise<{ provider: EmbeddingProvider; model: string; serviceId?: string } | null> {
+  if (namesOwnEmbedding(request)) return null;
+  const setting = parseDefaultEmbeddingSetting(runtimeConfig.collectionDefaults.defaultEmbeddingModel ?? "");
+  if (setting === null) {
+    throw new HttpError(
+      422,
+      "DEFAULT_EMBEDDING_MODEL_MISSING",
+      `The default embedding model of new collections, "${runtimeConfig.collectionDefaults.defaultEmbeddingModel}", is neither a model id nor a service pair.${MISSING_DEFAULT_SUFFIX}`,
+    );
+  }
+  if (setting.kind === "none") return null;
+  if (setting.kind === "local") {
+    if (!getBuiltinEmbeddingModelSpec(setting.model)) {
+      throw new HttpError(
+        422,
+        "DEFAULT_EMBEDDING_MODEL_MISSING",
+        `The default embedding model of new collections, "${setting.model}", is not a model this server knows.${MISSING_DEFAULT_SUFFIX}`,
+      );
+    }
+    return { provider: "builtin", model: setting.model };
+  }
+  const service = deps.registry && deps.context
+    ? await deps.registry.getEmbeddingService(deps.context, setting.serviceId)
+    : null;
+  if (!service) {
+    throw new HttpError(
+      422,
+      "DEFAULT_EMBEDDING_SERVICE_MISSING",
+      `The default embedding of new collections is the model "${setting.model}" on the embedding service "${setting.serviceId}", which does not exist.${MISSING_DEFAULT_SUFFIX}`,
+    );
+  }
+  return { provider: "openai-compatible", model: setting.model, serviceId: setting.serviceId };
+}
+
+/**
+ * The reranker a creation inherits when it names none: the server-wide default (the setting `defaultRerankModel`).
+ * A configured default whose model is gone refuses the creation — never a silent fallback; an explicit rerankModel
+ * (null included) always bypasses the default.
+ */
+function defaultRerankForCreate(runtimeConfig: ResolvedConfig): string | undefined {
+  const configured = runtimeConfig.collectionDefaults.defaultRerankModel;
+  if (!configured) return undefined;
+  if (!getBuiltinRerankModelSpec(configured)) {
+    throw new HttpError(
+      422,
+      "DEFAULT_RERANK_MODEL_MISSING",
+      `The default reranker of new collections, "${configured}", is not a model this server knows. Change the default under Settings → New collections, or choose the collection's own reranker.`,
+    );
+  }
+  return configured;
+}
+
+/**
+ * What the server-wide model defaults resolve to for a creation that names nothing of its own, for clients that
+ * build a creation form (GET /v1/admin/config/defaults): the target as configured, plus a missing note when its
+ * target is gone — the creation of a collection relying on it is refused with a 422, so the client can warn
+ * before the attempt.
+ */
+export type CreationModelDefaultsDescription = {
+  embeddingProvider: EmbeddingProvider;
+  embeddingModel: string;
+  embeddingServiceId?: string;
+  embeddingServiceName?: string;
+  /** Which default target is gone (set only then): the creation of a collection relying on it is refused. */
+  embeddingDefaultMissing?: string;
+  /** "" = no reranker default. */
+  rerankModel: string;
+  rerankDefaultMissing?: string;
+};
+
+export async function describeCreationModelDefaults(
+  runtimeConfig: ResolvedConfig,
+  deps: {
+    registry?: Pick<CollectionRegistry, "getEmbeddingService">;
+    context?: RequestContext;
+  },
+): Promise<CreationModelDefaultsDescription> {
+  const description: CreationModelDefaultsDescription = {
+    embeddingProvider: "builtin",
+    embeddingModel: DEFAULT_BUILTIN_EMBEDDING_MODEL,
+    rerankModel: "",
+  };
+  const embeddingSetting = parseDefaultEmbeddingSetting(runtimeConfig.collectionDefaults.defaultEmbeddingModel ?? "");
+  if (embeddingSetting === null) {
+    description.embeddingDefaultMissing = `the setting value "${runtimeConfig.collectionDefaults.defaultEmbeddingModel}" is neither a model id nor a service pair`;
+  } else if (embeddingSetting.kind === "local") {
+    description.embeddingModel = embeddingSetting.model;
+    if (!getBuiltinEmbeddingModelSpec(embeddingSetting.model)) {
+      description.embeddingDefaultMissing = `the model "${embeddingSetting.model}" is not a model this server knows`;
+    }
+  } else if (embeddingSetting.kind === "service") {
+    description.embeddingProvider = "openai-compatible";
+    description.embeddingModel = embeddingSetting.model;
+    description.embeddingServiceId = embeddingSetting.serviceId;
+    const service = deps.registry && deps.context
+      ? await deps.registry.getEmbeddingService(deps.context, embeddingSetting.serviceId)
+      : null;
+    if (service) description.embeddingServiceName = service.displayName;
+    else description.embeddingDefaultMissing = `the embedding service "${embeddingSetting.serviceId}" does not exist`;
+  }
+  const rerankDefault = runtimeConfig.collectionDefaults.defaultRerankModel;
+  if (rerankDefault) {
+    description.rerankModel = rerankDefault;
+    if (!getBuiltinRerankModelSpec(rerankDefault)) {
+      description.rerankDefaultMissing = `the model "${rerankDefault}" is not a model this server knows`;
+    }
+  }
+  return description;
+}
+
+/**
+ * The legacy resolution of a creation's embedding when no server-wide default applies: the built-in provider and
+ * its model unless the request says otherwise. The server-wide default is applied by the caller
+ * (creationEmbeddingDefault), never here.
  */
 function defaultEmbeddingForCreate(
   input: Partial<CreateCollectionInput>,
@@ -253,7 +400,10 @@ function defaultEmbeddingForCreate(
   if (input.embeddingModel) {
     return { embeddingProvider: provider, embeddingModel: input.embeddingModel };
   }
-  return { embeddingProvider: provider, embeddingModel: provider === "builtin" ? DEFAULT_BUILTIN_EMBEDDING_MODEL : "" };
+  return {
+    embeddingProvider: provider,
+    embeddingModel: provider === "builtin" ? DEFAULT_BUILTIN_EMBEDDING_MODEL : "",
+  };
 }
 
 export function buildCreateValidationDraft(

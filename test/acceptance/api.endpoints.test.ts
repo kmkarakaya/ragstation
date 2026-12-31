@@ -2121,10 +2121,11 @@ describe("v1 admin and rag api endpoints", () => {
       ocrLanguages: [...DEFAULT_OCR_LANGUAGES],
       jsonMapping: DEFAULT_JSON_MAPPING,
     });
-    // New collections use the built-in model unless they name an embedding service.
+    // New collections use the built-in model unless they name an embedding service; no default reranker.
     assert.deepEqual(body.modelDefaults, {
       embeddingProvider: "builtin",
       embeddingModel: builtinEmbeddingModelIds()[0],
+      rerankModel: "",
     });
     // The chat LLM is the tenant's choice (GET /v1/admin/chat-settings), not a config default.
     assert.equal("chat" in body, false);

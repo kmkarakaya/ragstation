@@ -1031,14 +1031,18 @@ paths:
           $ref: "#/components/responses/ApiError"
         "422":
           description: >-
-            UNAVAILABLE_MODEL, EMBEDDING_PROVIDER_NOT_CONFIGURED or SOURCE_FOLDERS_NOT_CONFIGURED (sourceFolder was sent
-            but RAG_SOURCE_FOLDERS_DIR is unset or its folder does not exist); nothing is created. The embedding preflight
-            never downloads a model or runs an embedding, and the optional chat LLM is not checked.
+            UNAVAILABLE_MODEL, EMBEDDING_PROVIDER_NOT_CONFIGURED, SOURCE_FOLDERS_NOT_CONFIGURED (sourceFolder was sent
+            but RAG_SOURCE_FOLDERS_DIR is unset or its folder does not exist) or a missing server-wide default; nothing is
+            created. The embedding preflight never downloads a model or runs an embedding, and the optional chat LLM is not checked.
             UNAVAILABLE_MODEL: no embedding model for the openai-compatible provider, a built-in model outside the
             built-in catalog (details.availableModels is the catalog), or a model the embedding service does not
             offer (details.availableModels from its GET /models); details.recommendedActions explains the fix.
             A built-in model that is not downloaded yet is accepted (it downloads on the first indexing).
             EMBEDDING_PROVIDER_NOT_CONFIGURED: openai-compatible was chosen without a service and the tenant has no embedding service yet (400 when it has several and none was named).
+            DEFAULT_EMBEDDING_MODEL_MISSING / DEFAULT_EMBEDDING_SERVICE_MISSING / DEFAULT_RERANK_MODEL_MISSING: the creation
+            named no embedding or reranker of its own and so relied on the server-wide default (the settings, New collections),
+            whose model or service is gone — the creation is refused, never silently fallen back; the message names the missing
+            default and where to change it. A request naming its own embedding model or reranker (rerankModel null included) is not affected.
           content:
             application/json:
               schema:
@@ -1093,7 +1097,10 @@ paths:
         "413":
           $ref: "#/components/responses/ApiError"
         "422":
-          description: EMBEDDING_PROVIDER_NOT_CONFIGURED (openai-compatible was chosen without a service and the tenant has no embedding service yet)
+          description: >-
+            EMBEDDING_PROVIDER_NOT_CONFIGURED (openai-compatible was chosen without a service and the tenant has no embedding service yet),
+            or the missing server-wide default errors of the create route (POST /v1/admin/collections): validation predicts exactly
+            what the creation would do, refusal included.
           content:
             application/json:
               schema:
@@ -6217,14 +6224,34 @@ components:
         modelDefaults:
           type: object
           description: >-
-            The embedding a NEW collection gets when it names none: the built-in model. Existing
-            collections keep their own stored provider and model.
-          required: [embeddingProvider, embeddingModel]
+            The embedding and the reranker a NEW collection gets when it names none: the server-wide
+            defaults (the settings defaultEmbeddingModel / defaultRerankModel, New collections), or
+            the built-in embedding model and no reranker when none is configured. The embedding default may
+            be an in-server model or an embedding service with a model (then embeddingServiceId/Name are set).
+            A configured default whose target is gone comes with a missing note: the creation of a collection
+            relying on it is refused (422), so the client can warn before the attempt. Existing collections
+            keep their own stored provider, model and reranker.
+          required: [embeddingProvider, embeddingModel, rerankModel]
           properties:
             embeddingProvider:
               $ref: "#/components/schemas/EmbeddingProvider"
             embeddingModel:
               type: string
+            embeddingServiceId:
+              type: string
+              description: Set when the default embedding is a service + model pair.
+            embeddingServiceName:
+              type: string
+              description: The display name of that service, when it exists.
+            embeddingDefaultMissing:
+              type: string
+              description: Which default target is gone (set only then); creation relying on it is refused.
+            rerankModel:
+              type: string
+              description: The default reranker of a new collection; empty = no default (no reranker).
+            rerankDefaultMissing:
+              type: string
+              description: Which reranker default target is gone (set only then).
     CollectionValidationIssue:
       type: object
       required: [code, message]
@@ -7356,6 +7383,8 @@ components:
             - distanceMetric
             - hybridSearch
             - neighbourPassages
+            - defaultEmbeddingModel
+            - defaultRerankModel
             - temperature
             - maxTokens
             - maxContextTokens
@@ -7382,6 +7411,23 @@ components:
           type: array
           items:
             type: string
+          description: >-
+            The choices of a choice setting. For the model defaults the server fills this list live
+            (models added under Retrieval models join it), so a client never keeps its own copy.
+            For defaultEmbeddingModel the list also holds the embedding services' service + model pairs
+            as service:<service-id>:<model>; a saved value whose target is gone stays an option so the
+            client can show what is saved.
+        optionLabels:
+          type: object
+          additionalProperties:
+            type: string
+          description: >-
+            Human labels of the options that need one, keyed by the option value — for the service + model
+            pairs of defaultEmbeddingModel ("<service name> · <model>"); the bare values are service ids,
+            which a user never reads. Absent when no option needs a label.
+        emptyOptionLabel:
+          type: string
+          description: What the empty option ("") of a choice means, e.g. "No reranker".
         optional:
           type: boolean
           description: True when the value may be empty (null), which means the provider's default or no limit.

@@ -345,21 +345,35 @@ export function syncConfigDefaultsPanel() {
         return;
     }
 
+    // A service + model default reads as "<model> via <service>"; an in-server one as the model alone.
+    const embeddingSummary = modelDefaults.embeddingServiceName
+        ? `${formatConfigDefault(modelDefaults.embeddingModel)} via ${modelDefaults.embeddingServiceName}`
+        : `${formatConfigDefault(modelDefaults.embeddingProvider)} / ${formatConfigDefault(modelDefaults.embeddingModel)}`;
     const summaryParts = [
         `Distance metric: ${formatConfigDefault(collectionDefaults.distanceMetric)}`,
         `Chunk size/overlap: ${formatConfigDefault(collectionDefaults.chunkSize)}/${formatConfigDefault(collectionDefaults.chunkOverlap)}`,
         `Retrieval K: ${formatConfigDefault(collectionDefaults.retrievalK)}`,
         `Threshold: ${formatConfigDefault(collectionDefaults.retrievalDistanceThreshold)}`,
         `JSON text/id fields: ${formatConfigDefault(collectionDefaults.jsonMapping?.textField)} / ${formatConfigDefault(collectionDefaults.jsonMapping?.idField)}`,
-        `Embedding: ${formatConfigDefault(modelDefaults.embeddingProvider)} / ${formatConfigDefault(modelDefaults.embeddingModel)}`,
+        `Embedding: ${embeddingSummary}`,
     ];
 
+    // A default whose target is gone refuses every creation relying on it — the warning belongs here, before the attempt.
+    const missingNotes = [
+        modelDefaults.embeddingDefaultMissing ? `Embedding default missing: ${modelDefaults.embeddingDefaultMissing}` : "",
+        modelDefaults.rerankDefaultMissing ? `Reranker default missing: ${modelDefaults.rerankDefaultMissing}` : "",
+    ].filter(Boolean);
+
     if (elements.configDefaultsStatus) {
-        elements.configDefaultsStatus.textContent = "Loaded";
-        elements.configDefaultsStatus.className = "rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700";
+        elements.configDefaultsStatus.textContent = missingNotes.length ? "Missing default" : "Loaded";
+        elements.configDefaultsStatus.className = missingNotes.length
+            ? "rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-700"
+            : "rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700";
     }
     if (elements.configDefaultsSummary) {
-        elements.configDefaultsSummary.textContent = summaryParts.join(" | ");
+        elements.configDefaultsSummary.textContent = missingNotes.length
+            ? `${missingNotes.join(" — ")}. Change it under Settings → New collections, or choose this collection's own. | ${summaryParts.join(" | ")}`
+            : summaryParts.join(" | ");
     }
 
     setCreateFieldDefault("distanceMetric", `Server default: ${formatConfigDefault(collectionDefaults.distanceMetric)}`);
@@ -368,7 +382,9 @@ export function syncConfigDefaultsPanel() {
     setCreateFieldDefault("retrievalK", `Server default: ${formatConfigDefault(collectionDefaults.retrievalK)}`);
     setCreateFieldDefault("retrievalDistanceThreshold", `Server default: ${formatConfigDefault(collectionDefaults.retrievalDistanceThreshold)}`);
     setCreateFieldDefault("embeddingProvider", "Leave it on the server default unless this collection needs another provider.");
-    setCreateFieldDefault("embeddingModel", `Server default: ${formatConfigDefault(modelDefaults.embeddingModel)}`);
+    setCreateFieldDefault("embeddingModel", modelDefaults.embeddingDefaultMissing
+        ? `Server default missing — choose this collection's own model`
+        : `Server default: ${formatConfigDefault(modelDefaults.embeddingModel)}`);
 
     if (elements.editChunkSize) elements.editChunkSize.placeholder = String(formatConfigDefault(collectionDefaults.chunkSize));
     if (elements.editChunkOverlap) elements.editChunkOverlap.placeholder = String(formatConfigDefault(collectionDefaults.chunkOverlap));
@@ -403,6 +419,11 @@ export async function loadConfigDefaults() {
             modelDefaults: {
                 embeddingProvider: typeof data?.modelDefaults?.embeddingProvider === "string" ? data.modelDefaults.embeddingProvider : "",
                 embeddingModel: typeof data?.modelDefaults?.embeddingModel === "string" ? data.modelDefaults.embeddingModel : "",
+                embeddingServiceId: typeof data?.modelDefaults?.embeddingServiceId === "string" ? data.modelDefaults.embeddingServiceId : "",
+                embeddingServiceName: typeof data?.modelDefaults?.embeddingServiceName === "string" ? data.modelDefaults.embeddingServiceName : "",
+                embeddingDefaultMissing: typeof data?.modelDefaults?.embeddingDefaultMissing === "string" ? data.modelDefaults.embeddingDefaultMissing : "",
+                rerankModel: typeof data?.modelDefaults?.rerankModel === "string" ? data.modelDefaults.rerankModel : "",
+                rerankDefaultMissing: typeof data?.modelDefaults?.rerankDefaultMissing === "string" ? data.modelDefaults.rerankDefaultMissing : "",
             },
         };
     } catch (_error) {
@@ -563,6 +584,21 @@ export function syncRerankOptions() {
     // The chosen model (set when the form is filled and on every change); "" = off.
     const current = select.dataset.value ?? select.value ?? "";
     while (select.options.length > 1) select.remove(1);
+    // Create mode: the empty choice inherits the server-wide default (the setting, New collections) when there is
+    // one, and the first option says so; without a default it stays "no reranker" as before. Edit mode always has
+    // a concrete value, so the empty choice keeps meaning off there.
+    const first = select.options[0];
+    if (first && first.value === "") {
+        const serverDefault = state.configDefaults?.modelDefaults?.rerankModel || "";
+        const createMode = !elements.editId?.value;
+        // A default whose model is gone refuses the creation relying on it; the empty choice says so instead of
+        // naming it as if it were usable.
+        first.textContent = createMode && serverDefault
+            ? (state.configDefaults?.modelDefaults?.rerankDefaultMissing
+                ? `Server default missing (${serverDefault})`
+                : `Server default (${serverDefault})`)
+            : "Off";
+    }
     for (const model of state.modelDiscovery.rerankModels) {
         const option = document.createElement("option");
         option.value = model.id;
